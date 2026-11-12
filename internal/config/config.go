@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -5449,6 +5450,13 @@ func UpdateSkills(skills SkillsConfig) error {
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
+	// A locked path may not change; a write that merely echoes the current
+	// value back is accepted, because the settings page saves the whole block.
+	if !reflect.DeepEqual(skills, cfg.Skills) {
+		if err := ErrIfLocked("Skills"); err != nil {
+			return err
+		}
+	}
 
 	old := cfg.Skills
 	cfg.Skills = skills
@@ -6210,6 +6218,13 @@ func UpdateLua(lua LuaConfig) error {
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
+	// Same rule as UpdateSkills: a changed value under a locked path is refused,
+	// an echo of the current value is not.
+	if !reflect.DeepEqual(lua, cfg.Lua) {
+		if err := ErrIfLocked("Lua"); err != nil {
+			return err
+		}
+	}
 
 	oldLua := cfg.Lua
 	cfg.Lua = lua
@@ -6623,6 +6638,14 @@ func UpdateCaveman(cm CavemanConfig) error {
 func UpdateSkillsCatalog(sc SkillsCatalogConfig) error {
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
+	}
+	// A locked catalogue setting (an extension owns the catalogue) may not
+	// change; echoing the current value back is accepted so the skills page can
+	// still save the settings the user owns.
+	if !reflect.DeepEqual(sc, cfg.SkillsCatalog) {
+		if err := ErrIfLocked("SkillsCatalog"); err != nil {
+			return err
+		}
 	}
 
 	oldSC := cfg.SkillsCatalog
