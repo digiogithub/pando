@@ -16,6 +16,14 @@ func TestIsStartupKey(t *testing.T) {
 		"Extensions.Entries.memsync.alchemai.Enabled": true,
 		"TUI.Theme":         false,
 		"extensions.memory": true,
+		"Lua.Enabled":       true,
+		"snapshots.enabled": true,
+		"lua":               true,
+		// Read on use: a change needs no restart.
+		"Sandbox.Network":            false,
+		"Container.runtime":          false,
+		"Bash.BannedCommands":        false,
+		"InternalTools.FetchEnabled": false,
 	} {
 		if got := IsStartupKey(path); got != want {
 			t.Errorf("IsStartupKey(%q) = %v, want %v", path, got, want)
