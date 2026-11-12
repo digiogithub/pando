@@ -116,6 +116,27 @@ type Info struct {
 	// Phase says when the host loads this extension. The zero value,
 	// PhaseDefault, is right for almost every extension. See Phase.
 	Phase Phase
+	// DefaultEnabled loads the extension when the configuration has no entry
+	// for it, as bundled MIT extensions already are. It lets a distribution
+	// that composes its own extensions ship them "on unless disabled" without
+	// writing an Enabled = true entry per extension into every configuration
+	// file. The extension is still subject to the license gate and to its own
+	// Validate, and an explicit Disabled entry or Enabled = false still turns
+	// it off (unless it is also Required).
+	DefaultEnabled bool
+	// Required stops the local configuration from switching the extension
+	// off. When a license provider is compiled in and entitles the extension,
+	// Extensions.Disabled and Entries."<id>".Enabled = false are ignored for
+	// it, and the manager logs that it ignored them.
+	//
+	// It exists for extensions that enforce a policy the person at the
+	// keyboard is not meant to lift (a tool allow-list, a managed settings
+	// presentation): if switching the extension off were enough, the policy
+	// would be a suggestion. Without a license provider the flag has no
+	// effect, so a build that cannot prove it is licensed never imposes an
+	// extension its user cannot turn off. A Required extension is not loaded
+	// by default on that ground alone; combine it with DefaultEnabled.
+	Required bool
 	// New builds a fresh instance. Required. The registry stores the factory,
 	// never a live instance, so each Manager gets its own instances.
 	New func() Extension
