@@ -24,6 +24,7 @@ import ModelSwitcher from '@/components/overlays/ModelSwitcher'
 import ConfigInitBanner from '@/components/overlays/ConfigInitBanner'
 import SetupWizard from '@/components/setup/SetupWizard'
 import NetworkErrorBanner from '@/components/shared/NetworkErrorBanner'
+import RestartNotice from '@/components/shared/RestartNotice'
 import PermissionDialog from '@/components/chat/PermissionDialog'
 import QuestionDialog from '@/components/chat/QuestionDialog'
 import { readWorkspaceProjectId, useProjectTabRouteSync } from '@/hooks/useProjectTabRouteSync'
@@ -154,6 +155,7 @@ export default function MainLayout() {
     <div className="shell">
       <Header isMobile={isMobile} simple={simple} hideSidebarToggle={workspaceRoute} />
       <NetworkErrorBanner />
+      <RestartNotice />
       {!workspaceRoute && <ConfigInitBanner />}
 
       <div className="shell-body">

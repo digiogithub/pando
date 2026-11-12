@@ -35,6 +35,7 @@
     "noActiveSession": "Aucune session active",
     "clickToSwitchModel": "Cliquer pour changer de modèle (Ctrl+O)",
     "connectionLost": "Connexion perdue — serveur inaccessible",
+    "restartRequired": "Les paramètres ont changé. Redémarrez Pando pour les appliquer.",
     "reload": "Recharger",
     "reloading": "Rechargement…",
     "estimatedTokens": "Estimé (mis à jour en direct pendant l’exécution de l’agent)",

@@ -278,6 +278,7 @@ func (a appModel) Init() tea.Cmd {
 	cmds = append(cmds, cmd)
 	cmd = a.waitForDesignEvent()
 	cmds = append(cmds, cmd)
+	cmds = append(cmds, waitForRestartRequired())
 	cmd = a.help.Init()
 	cmds = append(cmds, cmd)
 	cmd = a.sessionDialog.Init()

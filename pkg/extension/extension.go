@@ -63,6 +63,34 @@ const (
 	LicenseEnterprise License = "Enterprise"
 )
 
+// Phase says when the host loads an extension relative to the subsystems that
+// read configuration at start-up.
+//
+// Some settings are read once, while the host builds itself: which extensions
+// load, whether the memory store runs, which embedder it uses. A configuration
+// overlay (ConfigOverlayProvider) supplied by an ordinary extension arrives too
+// late for those, because extensions load after the host is built. An extension
+// that supplies configuration declares PhaseConfig, and the host then loads it
+// first, applies its overlay, and only then builds everything else.
+type Phase int
+
+const (
+	// PhaseDefault loads the extension after the host is built, with full
+	// access to every host service.
+	PhaseDefault Phase = iota
+	// PhaseConfig loads the extension before the host builds its subsystems.
+	//
+	// The host loads, with it, the extensions it requires and every license
+	// provider, so gating and dependencies behave exactly as in a normal load.
+	// Such an extension is provisioned and validated early but started with
+	// all the others, so it must not do network work before Start.
+	//
+	// Its Provision and ConfigOverlay must be local and fast: the overlay it
+	// serves at that point (typically a cached document) is what decides the
+	// host's start-up settings for this run.
+	PhaseConfig
+)
+
 // Info is the metadata every extension declares. The zero value is invalid:
 // ID and New are required.
 type Info struct {
@@ -85,6 +113,9 @@ type Info struct {
 	// RequiresExtensions lists other extension IDs that must be loaded before
 	// this one. Load order is derived from it.
 	RequiresExtensions []ID
+	// Phase says when the host loads this extension. The zero value,
+	// PhaseDefault, is right for almost every extension. See Phase.
+	Phase Phase
 	// New builds a fresh instance. Required. The registry stores the factory,
 	// never a live instance, so each Manager gets its own instances.
 	New func() Extension

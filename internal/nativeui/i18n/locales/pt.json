@@ -35,6 +35,7 @@
     "noActiveSession": "Nenhuma sessão ativa",
     "clickToSwitchModel": "Clique para trocar o modelo (Ctrl+O)",
     "connectionLost": "Conexão perdida — servidor inacessível",
+    "restartRequired": "As definições mudaram. Reinicie o Pando para as aplicar.",
     "reload": "Recarregar",
     "reloading": "Recarregando…",
     "estimatedTokens": "Estimado (atualiza em tempo real enquanto o agente roda)",
