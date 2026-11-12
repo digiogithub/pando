@@ -121,6 +121,9 @@ func (ch *Chat) loadModelInfo(cv *Conversation) {
 
 func (ch *Chat) modelChip(c *ui.Context, t *kit.Tokens, cv *Conversation) {
 	pk := ch.app.Picker(cv.ID)
+	if pk.Pending {
+		return // policy and modes not known yet: no model name flash (MD-3)
+	}
 	if pk.Kind == app.PickerNone {
 		return // the coder model is hidden by the UI policy (CORE-19)
 	}
