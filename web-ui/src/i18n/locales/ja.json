@@ -313,6 +313,7 @@
       "workingDirectory": "作業ディレクトリ",
       "workingDirectoryPlaceholder": "/home/user/project",
       "defaultModel": "デフォルトモデル",
+      "defaultMode": "既定の動作モード",
       "language": "言語",
       "theme": "テーマ",
       "themeLight": "ライト",

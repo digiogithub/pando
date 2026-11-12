@@ -313,6 +313,7 @@
       "workingDirectory": "Répertoire de travail",
       "workingDirectoryPlaceholder": "/home/user/projet",
       "defaultModel": "Modèle par défaut",
+      "defaultMode": "Mode de fonctionnement par défaut",
       "language": "Langue",
       "theme": "Thème",
       "themeLight": "Clair",

@@ -313,6 +313,7 @@
       "workingDirectory": "Arbeitsverzeichnis",
       "workingDirectoryPlaceholder": "/home/user/project",
       "defaultModel": "Standardmodell",
+      "defaultMode": "Standard-Betriebsmodus",
       "language": "Sprache",
       "theme": "Design",
       "themeLight": "Hell",
