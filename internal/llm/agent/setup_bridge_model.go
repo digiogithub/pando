@@ -71,6 +71,9 @@ func (b *setupBridge) SetSessionModel(sessionID, modelID string, confirmed bool)
 	if sessionID == "" {
 		return tools.SetupModelSwitch{}, fmt.Errorf("no session is attached to this call")
 	}
+	if err := config.ErrIfModelSelectionLocked(); err != nil {
+		return tools.SetupModelSwitch{}, err
+	}
 	if !config.SetupModelSwitchEnabled() {
 		return tools.SetupModelSwitch{}, fmt.Errorf(
 			"changing the model at runtime is disabled. The user can enable it by setting " +

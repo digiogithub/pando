@@ -455,6 +455,12 @@ func (s *Server) handleSetActiveModel(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "configuration not loaded")
 		return
 	}
+	// CORE-19: a model the policy hides or locks cannot be switched, Auto
+	// included.
+	if err := config.ErrIfModelSelectionLocked(); err != nil {
+		writeConfigError(w, http.StatusBadRequest, "failed to update model: "+err.Error(), err)
+		return
+	}
 
 	sessionID := strings.TrimSpace(req.SessionID)
 	if sessionID != "" && config.Get().Agents[config.AgentCoder].Model != "" {
@@ -499,6 +505,9 @@ func (s *Server) handleSetActiveModel(w http.ResponseWriter, r *http.Request) {
 // selectSessionModel applies a model selection to a single session without
 // touching the configuration. "auto" puts the session in model auto mode.
 func selectSessionModel(sessionID, model string) error {
+	if err := config.ErrIfModelSelectionLocked(); err != nil {
+		return err
+	}
 	if model == config.AutoModelID {
 		if !config.Get().ModelAutoMode.Enabled {
 			return errAutoModeDisabled

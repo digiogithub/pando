@@ -39,3 +39,12 @@ func SetModesDefault(id string) error {
 	})
 	return nil
 }
+
+// ErrIfModelSelectionLocked refuses a model switch when the coder model is
+// locked or hidden by the UI policy (CORE-19). A key a surface does not render
+// must not be switchable through another door either: the Auto selection and
+// the agent's own setup tool reach the model without writing the key, so they
+// check here instead of relying on the write path.
+func ErrIfModelSelectionLocked() error {
+	return ErrIfLocked("agents." + string(AgentCoder) + ".model")
+}
