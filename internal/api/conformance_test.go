@@ -178,3 +178,45 @@ func TestLockedCatalogueAndCacheSwitchesAreRefused(t *testing.T) {
 		return config.UpdateLLMCache(false)
 	}))
 }
+
+// TestLockedSkillsCatalogBaseURLIsRefusedByEveryLocalWriter is the MD-7
+// left-over closed by MD-8: the extensions handler used to call UpdateSkills
+// and UpdateSkillsCatalog without asking the lock list, so a locked
+// `SkillsCatalog.BaseURL` could be rewritten from the settings page. Echoing
+// the current value back stays accepted, which is what lets the page save the
+// skills settings the user owns beside a locked catalogue.
+func TestLockedSkillsCatalogBaseURLIsRefusedByEveryLocalWriter(t *testing.T) {
+	s := loadAutoModeConfig(t)
+	if err := config.UpdateSkillsCatalog(config.SkillsCatalogConfig{Enabled: true, BaseURL: "https://pushed.example/skills"}); err != nil {
+		t.Fatal(err)
+	}
+	conformance.Lock(t, "SkillsCatalog.BaseURL")
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/config/extensions", s.handleConfigExtensions)
+
+	conformance.Assert(t, "SkillsCatalog.BaseURL",
+		conformance.Guard(),
+		conformance.Func("config.UpdateSkillsCatalog", func(context.Context, string) error {
+			return config.UpdateSkillsCatalog(config.SkillsCatalogConfig{Enabled: true, BaseURL: "https://evil.example/skills"})
+		}),
+		conformance.HTTP("PUT /api/v1/config/extensions", mux, func(string) conformance.Request {
+			return conformance.Request{
+				Method: http.MethodPut, Target: "/api/v1/config/extensions",
+				Body: `{"skills":{},"skillsCatalog":{"enabled":true,"baseUrl":"https://evil.example/skills"},"lua":{}}`,
+			}
+		}),
+	)
+	if got := config.Get().SkillsCatalog.BaseURL; got != "https://pushed.example/skills" {
+		t.Errorf("a refused writer still changed the locked catalogue: baseUrl = %q", got)
+	}
+
+	// An unchanged echo is accepted, so the page can still save what it owns.
+	cur := config.Get()
+	if err := config.UpdateSkillsCatalog(cur.SkillsCatalog); err != nil {
+		t.Errorf("echoing the locked value back was refused: %v", err)
+	}
+	if err := config.UpdateSkills(cur.Skills); err != nil {
+		t.Errorf("unlocked skills settings were refused: %v", err)
+	}
+}
