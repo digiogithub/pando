@@ -15,6 +15,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/digiogithub/pando/internal/config"
 	"github.com/digiogithub/pando/internal/diff"
+	"github.com/digiogithub/pando/internal/extensions"
 	"github.com/digiogithub/pando/internal/llm/agent"
 	"github.com/digiogithub/pando/internal/llm/models"
 	"github.com/digiogithub/pando/internal/llm/tools"
@@ -157,25 +158,25 @@ func renderAssistantMessage(
 			info = append(info, baseStyle.
 				Width(width-1).
 				Foreground(t.TextMuted()).
-				Render(fmt.Sprintf(" %s (%s)", models.SupportedModels()[msg.Model].Name, took)),
+				Render(answerInfo(msg.Model, took)),
 			)
 		case message.FinishReasonCanceled:
 			info = append(info, baseStyle.
 				Width(width-1).
 				Foreground(t.TextMuted()).
-				Render(fmt.Sprintf(" %s (%s)", models.SupportedModels()[msg.Model].Name, "canceled")),
+				Render(answerInfo(msg.Model, "canceled")),
 			)
 		case message.FinishReasonError:
 			info = append(info, baseStyle.
 				Width(width-1).
 				Foreground(t.TextMuted()).
-				Render(fmt.Sprintf(" %s (%s)", models.SupportedModels()[msg.Model].Name, "error")),
+				Render(answerInfo(msg.Model, "error")),
 			)
 		case message.FinishReasonPermissionDenied:
 			info = append(info, baseStyle.
 				Width(width-1).
 				Foreground(t.TextMuted()).
-				Render(fmt.Sprintf(" %s (%s)", models.SupportedModels()[msg.Model].Name, "permission denied")),
+				Render(answerInfo(msg.Model, "permission denied")),
 			)
 		}
 	}
@@ -760,4 +761,15 @@ func messageDisplayEndTime(msg message.Message, finishTime int64) int64 {
 		return updatedAt
 	}
 	return endTime
+}
+
+// answerInfo renders the muted line under an answer: the model name and the
+// outcome. When the UI policy hides the coder model, or an extension offers
+// modes instead of models, the model is not named and only the outcome stays
+// (CORE-19).
+func answerInfo(model models.ModelID, outcome string) string {
+	if modes, _ := extensions.Modes(context.Background()); extensions.ModelHidden(context.Background()) || len(modes) > 0 {
+		return fmt.Sprintf(" (%s)", outcome)
+	}
+	return fmt.Sprintf(" %s (%s)", models.SupportedModels()[model].Name, outcome)
 }

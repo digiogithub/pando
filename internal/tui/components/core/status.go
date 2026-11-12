@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/digiogithub/pando/internal/config"
+	"github.com/digiogithub/pando/internal/extensions"
 	"github.com/digiogithub/pando/internal/llm/agent"
 	"github.com/digiogithub/pando/internal/llm/models"
 	"github.com/digiogithub/pando/internal/lsp"
@@ -542,6 +544,16 @@ func (m statusCmp) autoLabel() string {
 
 func (m statusCmp) model() string {
 	t := theme.CurrentTheme()
+
+	// Modes replace the model in what the user sees: show the mode's name,
+	// never the model behind it. A hidden coder model shows nothing at all
+	// (CORE-19).
+	if label := extensions.ModeLabel(context.Background(), m.session.ID); label != "" {
+		return styles.Padded().Background(t.Secondary()).Foreground(t.BadgeText()).Render(label)
+	}
+	if extensions.ModelHidden(context.Background()) {
+		return ""
+	}
 
 	modelName := m.sessionModel().Name
 	if modelName == "" {

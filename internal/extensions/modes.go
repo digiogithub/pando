@@ -168,3 +168,29 @@ func SetModeProvidersForTests(p []extension.ModeProvider) {
 	modesProvider = p
 	modesMu.Unlock()
 }
+
+// ModeLabel returns the end-user label of the mode in force for a session, or
+// "" when no provider offers modes.
+func ModeLabel(ctx context.Context, sessionID string) string {
+	id := SessionMode(ctx, sessionID)
+	if id == "" {
+		return ""
+	}
+	modes, _ := Modes(ctx)
+	for _, m := range modes {
+		if m.ID == id {
+			return m.Label
+		}
+	}
+	return ""
+}
+
+// CoderModelPath is the configuration path whose visibility decides whether
+// surfaces show models at all (CORE-19).
+const CoderModelPath = "agents.coder.model"
+
+// ModelHidden reports whether the UI policy hides the coder model. When it
+// does, chat surfaces drop the model switcher and every model name.
+func ModelHidden(ctx context.Context) bool {
+	return CurrentUIPolicy(ctx).IsHidden(CoderModelPath)
+}
