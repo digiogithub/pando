@@ -3625,3 +3625,39 @@ func TestPandoACPAgent_ModelSwitchRefusedWhenLocked(t *testing.T) {
 		t.Fatalf("model changed to %q despite the lock", acpSess.Model())
 	}
 }
+
+// CORE-19 / MD-3: with the coder model hidden or locked, sessions carry no
+// model state and no model option (nor the model-derived effort options);
+// a plain agent still lists its models.
+func TestPandoACPAgent_NoModelStateWhenCoderModelHidden(t *testing.T) {
+	agent := newTestPandoAgentWithModels(string(llmmodels.Claude46Sonnet),
+		ACPModelInfo{ID: string(llmmodels.Claude46Sonnet), Name: "Claude Sonnet 4.6"},
+		ACPModelInfo{ID: string(llmmodels.Claude3Haiku), Name: "Claude 3 Haiku"},
+	)
+	ctx := context.Background()
+	hasModelOption := func(opts []acpsdk.SessionConfigOption) bool {
+		raw, _ := json.Marshal(opts)
+		return strings.Contains(string(raw), `"id":"`+sessionConfigModelID+`"`)
+	}
+	resp, err := agent.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: "/tmp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Models == nil || !hasModelOption(resp.ConfigOptions) {
+		t.Fatalf("plain agent must list models: %+v", resp)
+	}
+
+	config.SetRestrictedPathSource(func() []string { return []string{"agents.coder.model"} })
+	t.Cleanup(func() { config.SetRestrictedPathSource(nil) })
+	resp, err = agent.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: "/tmp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(resp)
+	if resp.Models != nil || hasModelOption(resp.ConfigOptions) || strings.Contains(string(raw), "Claude Sonnet 4.6") || strings.Contains(string(raw), "Haiku") {
+		t.Fatalf("model leaked while hidden: %s", raw)
+	}
+	if len(resp.ConfigOptions) == 0 {
+		t.Fatal("the other options must remain")
+	}
+}

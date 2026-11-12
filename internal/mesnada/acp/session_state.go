@@ -119,8 +119,19 @@ func buildSessionModeState(svc AgentService, currentModeID string) *acpsdk.Sessi
 	}
 }
 
+// coderModelHidden reports whether the coder model is locked or hidden by the
+// UI policy (CORE-19, MD-3). The protocol has no slot for the operating modes
+// an extension may offer (its session modes are agent/ask/goal/clean), so when
+// the model is hidden the sessions simply carry no model state and no model
+// option, rather than naming a model the end user must not see.
+func coderModelHidden() bool { return config.ErrIfModelSelectionLocked() != nil }
+
 // buildSessionModelState constructs the SessionModelState from the AgentService.
+// It returns nil while the coder model is hidden.
 func buildSessionModelState(svc AgentService, currentModelID string) *acpsdk.SessionModelState {
+	if coderModelHidden() {
+		return nil
+	}
 	currentID := resolvedModelValue(svc, currentModelID)
 	available := svc.AvailableModels()
 
@@ -206,15 +217,19 @@ func buildSessionConfigOptions(svc AgentService, session *ACPServerSession) []ac
 		thinkingStreamDescription = "How reasoning would be shown if the selected model emitted thinking output"
 	}
 
-	options := []acpsdk.SessionConfigOption{
-		newSelectConfigOption(
+	modelHidden := coderModelHidden()
+	var options []acpsdk.SessionConfigOption
+	if !modelHidden {
+		options = append(options, newSelectConfigOption(
 			sessionConfigModelID,
 			"Model",
 			"The model used for this session",
 			"model",
 			resolvedModelValue(svc, currentModel),
 			buildModelConfigValues(svc),
-		),
+		))
+	}
+	options = append(options,
 		newSelectConfigOption(
 			sessionConfigModeID,
 			"Mode",
@@ -251,8 +266,10 @@ func buildSessionConfigOptions(svc AgentService, session *ACPServerSession) []ac
 				{Value: thinkingStreamModeFull, Name: "Full", Description: "Show every reasoning chunk as it arrives; may be noisy"},
 			},
 		),
-	}
+	)
 
+	// Effort and thinking options describe the selected model, so they go with it.
+	hasSelectedModel = hasSelectedModel && !modelHidden
 	if hasSelectedModel && supportsACPReasoningEffort(selectedModel) {
 		options = append(options, newSelectConfigOption(
 			sessionConfigReasoningEffortID,
