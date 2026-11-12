@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { fetchUIPolicy, pathsOverlap, routeHidden, EMPTY_UI_POLICY, type UIPolicy } from '../services/uiPolicy'
+import { fetchUIPolicy, pathCovered, pathsOverlap, routeHidden, EMPTY_UI_POLICY, type UIPolicy } from '../services/uiPolicy'
 
 interface UIPolicyState {
   policy: UIPolicy
@@ -7,6 +7,14 @@ interface UIPolicyState {
   load: () => Promise<void>
   isHidden: (path: string) => boolean
   isReadOnly: (path: string) => boolean
+  /**
+   * Whether the policy hides this path itself or an ancestor of it. For a
+   * section whose entries are hidden one by one ("mcpServers.github"), which
+   * leaves the section and the entries beside it visible.
+   */
+  isCovered: (path: string) => boolean
+  /** Whether the policy hides one entry of a map section ("mcpServers", "github"). */
+  isEntryHidden: (section: string, key: string) => boolean
   /** Whether the policy hides a navigation route ("/logs"). */
   isRouteHidden: (route: string) => boolean
 }
@@ -39,6 +47,10 @@ export const useUIPolicyStore = create<UIPolicyState>((set, get) => ({
   // the stronger statement wins. This mirrors UIPolicy.IsReadOnly in the host.
   isReadOnly: (path) =>
     !get().isHidden(path) && get().policy.readOnlySections.some((p) => pathsOverlap(p, path)),
+
+  isCovered: (path) => pathCovered(get().policy.hiddenSections, path),
+
+  isEntryHidden: (section, key) => pathCovered(get().policy.hiddenSections, `${section}.${key}`),
 
   isRouteHidden: (route) => routeHidden(get().policy.hiddenRoutes, route),
 }))

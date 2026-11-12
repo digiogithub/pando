@@ -89,3 +89,20 @@ export function pathsOverlap(a: string, b: string): boolean {
   const longer = left.length < right.length ? right : left
   return shorter.every((seg, i) => seg.toLowerCase() === longer[i].toLowerCase())
 }
+
+/**
+ * Reports whether one of the hidden paths covers a path: equal to it or an
+ * ancestor of it, segment by segment and case-insensitively. Unlike
+ * pathsOverlap it is one-directional, which is what an entry of a map needs:
+ * hiding "mcpServers.github" hides that entry, and must not hide the whole
+ * "mcpServers" section the user's own entries still live in.
+ */
+export function pathCovered(hidden: string[], path: string): boolean {
+  const target = path.trim().split('.').filter(Boolean)
+  if (target.length === 0) return false
+  return hidden.some((h) => {
+    const segs = h.trim().split('.').filter(Boolean)
+    if (segs.length === 0 || segs.length > target.length) return false
+    return segs.every((seg, i) => seg.toLowerCase() === target[i].toLowerCase())
+  })
+}
