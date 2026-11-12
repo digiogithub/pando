@@ -71,6 +71,10 @@ type Overlay struct {
 	// Additive lists dotted paths of lists that should be unioned with the
 	// loaded list rather than replacing it.
 	Additive []string
+	// Authoritative lists dotted paths of subtrees that belong entirely to this
+	// overlay: whatever else the load found under them is discarded and only
+	// the overlay's own Values remain (see applyAuthoritative).
+	Authoritative []string
 }
 
 // OverlayProvider produces an Overlay on demand. Load calls it; an error means
@@ -92,7 +96,10 @@ var (
 	overlayProviders []OverlayProvider
 	lockedKeys       []string
 	lastOverlayKeys  []string
-	overlayApplyMu   sync.Mutex
+	// authoritative are the subtrees the overlays of the last load declared
+	// entirely their own (CORE-17). Load reads them when it decodes.
+	authoritative  []authoritativeSubtree
+	overlayApplyMu sync.Mutex
 	// overlayCtx carries the caller's context into the Load triggered by
 	// ApplyOverlays, so a cancelled reapply does not sit on a provider call.
 	overlayCtx context.Context
@@ -178,6 +185,7 @@ func ClearOverlayProviders() {
 	overlayProviders = nil
 	lockedKeys = nil
 	lastOverlayKeys = nil
+	authoritative = nil
 }
 
 // HasOverlayProviders reports whether anything would be merged on the next
@@ -378,6 +386,7 @@ func applyOverlayProviders() (changedKeys []string, locksChanged bool) {
 		overlayMu.Lock()
 		lockedKeys = nil
 		lastOverlayKeys = nil
+		authoritative = nil
 		overlayMu.Unlock()
 		return nil, len(previousLocks) > 0
 	}
@@ -390,6 +399,7 @@ func applyOverlayProviders() (changedKeys []string, locksChanged bool) {
 		locked  []string
 		changed []string
 		applied int
+		owned   []authoritativeSubtree
 	)
 
 	for _, p := range providers {
@@ -399,6 +409,7 @@ func applyOverlayProviders() (changedKeys []string, locksChanged bool) {
 			continue
 		}
 		locked = append(locked, ov.Locked...)
+		owned = collectAuthoritative(owned, ov)
 		if len(ov.Values) == 0 {
 			if len(ov.Locked) > 0 {
 				applied++
@@ -425,6 +436,7 @@ func applyOverlayProviders() (changedKeys []string, locksChanged bool) {
 	overlayMu.Lock()
 	lockedKeys = locked
 	lastOverlayKeys = changed
+	authoritative = owned
 	overlayMu.Unlock()
 
 	if applied == 0 {

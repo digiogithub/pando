@@ -2315,7 +2315,7 @@ func Load(workingDir string, debug bool, logFile ...string) (*Config, error) {
 	applyRuntimeOverrides()
 
 	// Apply configuration to the struct
-	if err := viper.Unmarshal(cfg); err != nil {
+	if err := unmarshalLoaded(cfg); err != nil {
 		return cfg, fmt.Errorf("failed to unmarshal config: %w", err)
 	}
 	migrateProvidersToAccounts(cfg)
@@ -5241,6 +5241,12 @@ func UpdateLLMCache(enabled bool) error {
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
+	// Refuse up front: the write path's diff treats an explicit false as "no
+	// change" against a file that never set the key, which would let a locked
+	// switch be turned off for the rest of the run.
+	if err := ErrIfLocked("LLMCache"); err != nil {
+		return err
+	}
 
 	oldValue := cfg.LLMCache.Enabled
 	cfg.LLMCache.Enabled = enabled
@@ -5261,6 +5267,11 @@ func UpdateLLMCache(enabled bool) error {
 func UpdateModelsDev(enabled bool) error {
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
+	}
+	// Same reason as UpdateLLMCache: a locked switch is refused before the
+	// in-memory value moves.
+	if err := ErrIfLocked("ModelsDev"); err != nil {
+		return err
 	}
 
 	oldValue := cfg.ModelsDev.Enabled
