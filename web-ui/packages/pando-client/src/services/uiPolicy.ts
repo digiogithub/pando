@@ -25,6 +25,11 @@ export interface UIPolicy {
   readOnlySections: string[]
   readOnlyLabel: string
   banner: UIPolicyBanner
+  /**
+   * Pages not to offer, as UI paths without the leading slash
+   * ("orchestrator", "ext/<panel id>"). See routeHidden.
+   */
+  hiddenRoutes: string[]
 }
 
 /** The policy an unextended host has: no restriction at all. */
@@ -33,6 +38,7 @@ export const EMPTY_UI_POLICY: UIPolicy = {
   readOnlySections: [],
   readOnlyLabel: '',
   banner: { text: '', link: '' },
+  hiddenRoutes: [],
 }
 
 /**
@@ -47,7 +53,25 @@ export async function fetchUIPolicy(): Promise<UIPolicy> {
     readOnlySections: res.readOnlySections ?? [],
     readOnlyLabel: res.readOnlyLabel ?? '',
     banner: { text: res.banner?.text ?? '', link: res.banner?.link ?? '' },
+    hiddenRoutes: res.hiddenRoutes ?? [],
   }
+}
+
+/**
+ * Reports whether a route ("/logs", "orchestrator/42") is covered by one of
+ * the hidden routes: equal to it or beneath it, segment by segment and
+ * case-insensitively. Kept in step with UIPolicy.IsRouteHidden in
+ * internal/extensions. Unlike pathsOverlap it is one-directional: hiding
+ * "ext/memory" does not hide "ext".
+ */
+export function routeHidden(hidden: string[], route: string): boolean {
+  const target = route.split('/').map((s) => s.trim()).filter(Boolean)
+  if (target.length === 0) return false
+  return hidden.some((h) => {
+    const segs = h.split('/').map((s) => s.trim()).filter(Boolean)
+    if (segs.length === 0 || segs.length > target.length) return false
+    return segs.every((seg, i) => seg.toLowerCase() === target[i].toLowerCase())
+  })
 }
 
 /**

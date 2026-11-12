@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { fetchUIPolicy, pathsOverlap, EMPTY_UI_POLICY, type UIPolicy } from '../services/uiPolicy'
+import { fetchUIPolicy, pathsOverlap, routeHidden, EMPTY_UI_POLICY, type UIPolicy } from '../services/uiPolicy'
 
 interface UIPolicyState {
   policy: UIPolicy
@@ -7,6 +7,8 @@ interface UIPolicyState {
   load: () => Promise<void>
   isHidden: (path: string) => boolean
   isReadOnly: (path: string) => boolean
+  /** Whether the policy hides a navigation route ("/logs"). */
+  isRouteHidden: (route: string) => boolean
 }
 
 /**
@@ -37,4 +39,6 @@ export const useUIPolicyStore = create<UIPolicyState>((set, get) => ({
   // the stronger statement wins. This mirrors UIPolicy.IsReadOnly in the host.
   isReadOnly: (path) =>
     !get().isHidden(path) && get().policy.readOnlySections.some((p) => pathsOverlap(p, path)),
+
+  isRouteHidden: (route) => routeHidden(get().policy.hiddenRoutes, route),
 }))

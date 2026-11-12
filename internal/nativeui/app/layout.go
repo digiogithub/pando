@@ -99,6 +99,14 @@ func (r *Root) main(c *ui.Context, t *kit.Tokens, all []Area) {
 					kit.EmptyState(c, kit.IconError, "Not found", route.Path())
 					return
 				}
+				if ar.ID != "chat" && r.App.RouteHidden(route.Path()) {
+					// A hidden page is not offered in the sidebar, and a
+					// direct navigation to it (a stale link, a shortcut)
+					// shows nothing of it either (CORE-14).
+					r.header(c, t, "Not available", nil)
+					kit.EmptyState(c, kit.IconError, "Not available", route.Path())
+					return
+				}
 				if r.leavingSameArea(route, ar, all) {
 					// MyGo builds the page going away while the next one
 					// slides in; an area view is one stateful object (its
@@ -225,6 +233,9 @@ func (r *Root) sidebar(c *ui.Context, t *kit.Tokens, all []Area) {
 				if ar.Visible != nil && !ar.Visible(r.App) {
 					continue
 				}
+				if r.App.RouteHidden(ar.Path) {
+					continue
+				}
 				if prev != "" && ar.Section != prev {
 					ui.Box(c).Height(1).Margin(6, 4).Background(t.Border)
 				}
@@ -242,7 +253,7 @@ func (r *Root) sidebar(c *ui.Context, t *kit.Tokens, all []Area) {
 			}
 		})
 		for _, ar := range all {
-			if ar.Section == SectionBottom {
+			if ar.Section == SectionBottom && !r.App.RouteHidden(ar.Path) {
 				r.navItem(c, ar, active)
 			}
 		}
