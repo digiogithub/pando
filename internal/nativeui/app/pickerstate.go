@@ -37,10 +37,15 @@ type PickerState struct {
 	Selected string
 	// Label is the name of the selected mode ("" for other kinds).
 	Label string
+	// Pending is true until the first UI-policy and modes answers (success or
+	// failure) are in, so the chat draws no model name that a managed
+	// deployment would hide a moment later. A context with no client is never
+	// pending.
+	Pending bool
 }
 
 // ShowModelNames reports whether answers and chips may name a model.
-func (p PickerState) ShowModelNames() bool { return p.Kind == PickerModel }
+func (p PickerState) ShowModelNames() bool { return p.Kind == PickerModel && !p.Pending }
 
 // pickerCache is one context's cached answers.
 type pickerCache struct {
@@ -50,6 +55,7 @@ type pickerCache struct {
 	policyAt    time.Time
 	modesAt     map[string]time.Time // per session id ("" = no session)
 	selected    map[string]string
+	policyDone  bool // the first policy fetch has answered, well or not
 	fetchingPol bool
 	fetchingMod map[string]bool
 }
@@ -87,7 +93,9 @@ func (a *Context) Picker(sessionID string) PickerState {
 			st.mu.Lock()
 			st.fetchingPol = false
 			st.policyAt = time.Now()
-			changed := err == nil && st.hidden != pol.IsHidden(client.CoderModelPath)
+			firstAnswer := !st.policyDone
+			st.policyDone = true
+			changed := firstAnswer || err == nil && st.hidden != pol.IsHidden(client.CoderModelPath)
 			if err == nil {
 				st.hidden = pol.IsHidden(client.CoderModelPath)
 			}
@@ -102,8 +110,12 @@ func (a *Context) Picker(sessionID string) PickerState {
 			resp, err := a.Client.Modes(ctx, sessionID)
 			st.mu.Lock()
 			st.fetchingMod[sessionID] = false
+			_, seen := st.selected[sessionID]
 			st.modesAt[sessionID] = time.Now()
-			changed := err == nil && (st.selected[sessionID] != resp.Selected || len(st.modes.Modes) != len(resp.Modes) || st.modes.Available != resp.Available)
+			if err != nil {
+				st.selected[sessionID] = st.selected[sessionID] // mark the session answered
+			}
+			changed := !seen || err == nil && (st.selected[sessionID] != resp.Selected || len(st.modes.Modes) != len(resp.Modes) || st.modes.Available != resp.Available)
 			if err == nil {
 				st.modes, st.selected[sessionID] = resp, resp.Selected
 			}
@@ -116,7 +128,10 @@ func (a *Context) Picker(sessionID string) PickerState {
 
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	return st.snapshot(sessionID)
+	pk := st.snapshot(sessionID)
+	_, modesSeen := st.selected[sessionID]
+	pk.Pending = a.Client != nil && (!st.policyDone || !modesSeen)
+	return pk
 }
 
 // snapshot builds the answer from the cache; the caller holds mu.
