@@ -243,9 +243,14 @@ func (a *api) called(sub string) bool {
 	return false
 }
 
-func newAPI(t *testing.T) *api {
+func newAPI(t *testing.T) *api { return newAPIWith(t, `{}`, `{}`) }
+
+// newAPIWith serves fixed answers for GET /api/v1/modes and the UI policy.
+func newAPIWith(t *testing.T, modes, policy string) *api {
 	a := &api{}
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/modes", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, modes) })
+	mux.HandleFunc("GET /api/v1/config/ui-policy", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, policy) })
 	mux.HandleFunc("/api/v1/token", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"token":"tok"}`) })
 	mux.HandleFunc("GET /api/v1/commands", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `[{"name":"goal","description":"Start goal mode","acceptsArgs":true},{"name":"help","description":"Help","acceptsArgs":false}]`)
@@ -276,9 +281,11 @@ type harness struct {
 	a  *api
 }
 
-func newHarness(t *testing.T) *harness {
+func newHarness(t *testing.T) *harness { return newHarnessWith(t, `{}`, `{}`) }
+
+func newHarnessWith(t *testing.T, modes, policy string) *harness {
 	t.Helper()
-	a := newAPI(t)
+	a := newAPIWith(t, modes, policy)
 	c, err := client.New(client.Options{BaseURL: a.srv.URL})
 	if err != nil {
 		t.Fatal(err)

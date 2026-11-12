@@ -24,9 +24,24 @@ type env struct {
 }
 
 func newEnv(t *testing.T, initStatus string, version string) *env {
+	return newEnvWith(t, initStatus, version, `{}`, `{}`)
+}
+
+// newEnvWith also fixes the answers of the modes and UI policy endpoints.
+func newEnvWith(t *testing.T, initStatus, version, modes, policy string) *env {
 	t.Helper()
 	e := &env{}
 	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/modes", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(modes)) })
+	mux.HandleFunc("/api/v1/modes/active", func(w http.ResponseWriter, r *http.Request) {
+		var b map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		e.mu.Lock()
+		e.puts = append(e.puts, b)
+		e.mu.Unlock()
+		_, _ = w.Write([]byte(`{"available":true,"modes":[{"id":"code","label":"Programming"},{"id":"write","label":"Writing"}],"selected":"` + b["mode"] + `"}`))
+	})
+	mux.HandleFunc("/api/v1/config/ui-policy", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(policy)) })
 	mux.HandleFunc("/api/v1/models", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"models":[
 			{"id":"auto","name":"Auto","provider":"auto","description":"routes","badges":[],"routerHealthy":true},
@@ -149,5 +164,46 @@ func TestConfigInitBannerAndUpdateNotice(t *testing.T) {
 	e.tt.Frame()
 	if e.tt.HasText("Generate .pando.toml") {
 		t.Errorf("config banner not dismissed: %q", e.tt.Texts())
+	}
+}
+
+// MD-3: the overlay lists modes by name and never the models.
+func TestModeSwitcherReplacesModelSwitcher(t *testing.T) {
+	e := newEnvWith(t, `{"shouldGenerate":false}`, `{}`,
+		`{"available":true,"modes":[{"id":"code","label":"Programming","description":"Write code"},{"id":"write","label":"Writing","description":"Draft documents"}],"selected":"code"}`, `{}`)
+	e.a.Router.Replace("/chat/s/s1")
+	e.until(t, "modes loaded", func() bool { return e.a.Picker("s1").Kind == app.PickerMode })
+	e.tt.Key(ui.Cmd, ui.KeyO)
+	e.until(t, "modes", func() bool { return e.tt.HasText("Draft documents") })
+	if e.tt.HasText("Fast One") || e.tt.HasText("Switch Model") {
+		t.Fatalf("models shown: %q", e.tt.Texts())
+	}
+	if err := e.tt.Click("Writing"); err != nil {
+		t.Fatal(err)
+	}
+	e.until(t, "PUT modes/active", func() bool { e.mu.Lock(); defer e.mu.Unlock(); return len(e.puts) == 1 })
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.puts[0]["mode"] != "write" || e.puts[0]["sessionId"] != "s1" {
+		t.Errorf("put = %v", e.puts[0])
+	}
+}
+
+// CORE-19: a hidden coder model closes the switcher and removes its command.
+func TestModelSwitcherHiddenByPolicy(t *testing.T) {
+	e := newEnvWith(t, `{"shouldGenerate":false}`, `{}`, `{}`, `{"hiddenSections":["agents.coder.model"]}`)
+	e.a.Router.Replace("/chat/s/s1")
+	e.until(t, "policy loaded", func() bool { return e.a.Picker("s1").Kind == app.PickerNone })
+	e.tt.Key(ui.Cmd, ui.KeyO)
+	e.tt.Frame()
+	e.q.Drain()
+	e.tt.Frame()
+	if e.a.Shell().ModelSwitcherOpen || e.tt.HasText("Fast One") {
+		t.Fatalf("switcher open: %q", e.tt.Texts())
+	}
+	e.tt.Key(ui.Cmd, ui.KeyK)
+	e.until(t, "palette", func() bool { return e.tt.HasText("Quit Pando") })
+	if e.tt.HasText("Switch Model") {
+		t.Errorf("palette still offers the model switch: %q", e.tt.Texts())
 	}
 }

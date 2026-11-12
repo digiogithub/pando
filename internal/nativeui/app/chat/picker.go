@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/digiogithub/pando/internal/nativeui/app"
 	"github.com/digiogithub/pando/internal/nativeui/client"
 	"github.com/digiogithub/pando/internal/nativeui/kit"
 	"github.com/egoist/mygo/ui"
@@ -58,6 +59,9 @@ type modelState struct {
 	pending string
 	// lastRouted is the model the last prompt was routed to in auto mode.
 	lastRouted string
+	// modeOpen is the operating mode dialog (MD-3), shown instead of the
+	// model dialog when an extension offers modes.
+	modeOpen bool
 }
 
 // activeLabel is the composer chip text for the open conversation.
@@ -116,6 +120,14 @@ func (ch *Chat) loadModelInfo(cv *Conversation) {
 }
 
 func (ch *Chat) modelChip(c *ui.Context, t *kit.Tokens, cv *Conversation) {
+	pk := ch.app.Picker(cv.ID)
+	if pk.Kind == app.PickerNone {
+		return // the coder model is hidden by the UI policy (CORE-19)
+	}
+	if pk.Kind == app.PickerMode {
+		ch.modeChip(c, t, cv, pk)
+		return
+	}
 	ch.loadModelInfo(cv)
 	label := ch.modelLabel(cv)
 	if label == "" {
@@ -140,6 +152,13 @@ func (ch *Chat) modelChip(c *ui.Context, t *kit.Tokens, cv *Conversation) {
 
 func (ch *Chat) openModels() {
 	ms := &ch.model
+	switch ch.app.Picker(ch.current).Kind {
+	case app.PickerNone:
+		return
+	case app.PickerMode:
+		ms.modeOpen = true
+		return
+	}
 	ms.open, ms.query, ms.err = true, "", ""
 	if ms.loading || ch.app.Client == nil {
 		return

@@ -712,6 +712,7 @@ func (ch *Chat) Build(c *ui.Context, r *ui.Route) {
 	})
 	ch.renameDialog(c)
 	ch.modelDialog(c, t, cv)
+	ch.modeDialog(c, t, cv)
 	if !ch.headerPersona() {
 		ch.personaDialog(c, t)
 	}

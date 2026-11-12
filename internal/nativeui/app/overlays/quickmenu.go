@@ -111,6 +111,16 @@ func (q *quickMenu) rows() []pickRow {
 				title = s
 			}
 		}
+		if cm.ID == "switch-model" {
+			// The command follows what the chat offers (MD-3, CORE-19): modes
+			// by name, or nothing when the coder model is hidden.
+			switch a.Picker(a.ActiveSessionID()).Kind {
+			case app.PickerNone:
+				continue
+			case app.PickerMode:
+				title = a.T("modes.title")
+			}
+		}
 		row := pickRow{ID: "cmd:" + cm.ID, Icon: cm.Icon, Title: title, Desc: cm.Description,
 			Search: strings.Join(slices.Concat(cm.Keywords, []string{cm.Title}), " "), Run: func() { cm.Run(a) }}
 		row.Group = "Commands"
