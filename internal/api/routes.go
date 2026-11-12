@@ -226,6 +226,11 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/models", s.handleListModels)
 	mux.HandleFunc("PUT /api/v1/models/active", s.handleSetActiveModel)
 
+	// Operating modes offered by an extension (extension.ModeProvider).
+	mux.HandleFunc("GET /api/v1/modes", s.handleGetModes)
+	mux.HandleFunc("PUT /api/v1/modes/active", s.handleSetSessionMode)
+	mux.HandleFunc("PUT /api/v1/modes/default", s.handleSetDefaultMode)
+
 	// Model auto mode: config, decision-provider probes and routing playground.
 	modelrouter.StartWarmupOnReload()
 	mux.HandleFunc("/api/v1/config/model-auto-mode", s.handleConfigModelAutoMode)

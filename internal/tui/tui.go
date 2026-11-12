@@ -834,6 +834,9 @@ func (a appModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			sessionID = agent.DraftSessionID
 		}
 
+		if err := config.ErrIfModelSelectionLocked(); err != nil {
+			return a, util.ReportError(err)
+		}
 		if string(msg.Model.ID) == config.AutoModelID {
 			agent.SetSessionAutoMode(sessionID, true)
 			return a, modelChangeReport(util.ReportInfo, "Model changed to Auto for this session")
