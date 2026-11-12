@@ -56,6 +56,30 @@ type ConfigOverlay struct {
 	// nobody may change it from inside Pando.
 	Locked []string
 
+	// Authoritative lists subtrees that belong entirely to this overlay:
+	// whatever the files, the environment or another overlay put under such a
+	// path is discarded when the configuration loads, and only what Values
+	// carries there remains. A path may name a map (every entry of
+	// "mcpServers"), a list of identified entries ("providerAccounts") or a
+	// section, and is matched like Locked paths, segment by segment and case
+	// insensitively.
+	//
+	// Locking alone does not give an overlay that guarantee. Overlays are
+	// merged into the loaded configuration rather than replacing it, so an
+	// entry that exists only in the user's file stays beside the imposed ones
+	// and a lock refuses writes without removing it. Declare a subtree
+	// authoritative when the overlay's entries must be the only ones.
+	//
+	// Discarding happens at load time and again on every reload, so a local
+	// edit made to the file while the overlay is in force is dropped on the
+	// next load. Each load that drops something logs the path and the names of
+	// the entries it dropped (never their values). A path the overlay sets
+	// nothing under is emptied.
+	//
+	// Plain Pando, with no overlay that sets this field, behaves exactly as
+	// before.
+	Authoritative []string
+
 	// Additive lists the list-valued paths that should be unioned with the
 	// loaded value rather than replacing it. Use it for lists where local
 	// entries are legitimate additions (extra context paths, extra banned
