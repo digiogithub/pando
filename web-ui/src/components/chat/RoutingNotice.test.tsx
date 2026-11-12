@@ -5,6 +5,8 @@ import MessageBubble from './MessageBubble'
 import { handleSystemMessageEvent, handleDelegationEvent } from '@pando/client/hooks/routingNotice'
 import { useSessionStore } from '@pando/client/stores/sessionStore'
 import { useModelAutoModeStore } from '@pando/client/stores/modelAutoModeStore'
+import { useUIPolicyStore } from '@pando/client/stores/uiPolicyStore'
+import { EMPTY_UI_POLICY } from '@pando/client/services/uiPolicy'
 import type { Message } from '@pando/client/types'
 
 const asst: Message = {
@@ -80,5 +82,18 @@ describe('delegation notices', () => {
     expect(useSessionStore.getState().messages.map((m) => m.noticeKey).filter(Boolean)).toEqual([
       'chat.notice.conclusionQueued', 'chat.notice.conclusionInjected',
     ])
+  })
+})
+
+describe('routing notice with a hidden model (CORE-19)', () => {
+  it('does not name the model when the policy hides agents.coder.model', () => {
+    useUIPolicyStore.setState({ policy: { ...EMPTY_UI_POLICY, hiddenSections: ['agents.coder.model'] }, loaded: true })
+    const base = { session_id: 's', role: 'system' as const, created_at: new Date().toISOString() }
+    render(
+      <MessageBubble message={{ ...base, id: '1', content: [{ type: 'text', text: 'x' }],
+        routing: { kind: 'routed', model: 'gpt-4o', routeId: 'code', probability: 0.93 } }} />,
+    )
+    expect(screen.queryByTestId('routing-row')).toBeNull()
+    useUIPolicyStore.setState({ policy: EMPTY_UI_POLICY })
   })
 })
