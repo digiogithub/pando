@@ -3,6 +3,7 @@ package settings
 import (
 	"context"
 
+	"github.com/digiogithub/pando/internal/nativeui/app"
 	"github.com/digiogithub/pando/internal/nativeui/client"
 	"github.com/digiogithub/pando/internal/nativeui/i18n"
 	"github.com/digiogithub/pando/internal/nativeui/kit"
@@ -68,6 +69,28 @@ func newGeneral(s *Settings) section {
 					}
 				}
 			})
+			// MD-3: the default operating mode, by name, in place of the default
+			// model row (user-owned Modes.Default through PUT /api/v1/modes/default).
+			if pk := s.app.Picker(""); pk.Kind == app.PickerMode {
+				var labels []string
+				cur := pk.Label
+				for _, m := range pk.Modes {
+					labels = append(labels, m.Label)
+				}
+				kit.SettingsRow(c, s.app.T(g+"defaultMode"), "", func() {
+					if kit.Select(c.Key("defaultmode"), &cur, labels).Width(240).Changed() {
+						for _, m := range pk.Modes {
+							if m.Label == cur {
+								s.app.SelectMode("", m.ID, func(err error) {
+									if err != nil {
+										s.app.Toasts.Error(err.Error(), "")
+									}
+								})
+							}
+						}
+					}
+				})
+			}
 			if ver.Version != "" {
 				desc := ""
 				switch {
