@@ -3587,3 +3587,41 @@ func TestPandoACPAgent_NewSessionResponse_IncludesPersonaState(t *testing.T) {
 		t.Errorf("Expected current persona 'default', got %q", personaState.CurrentPersonaId)
 	}
 }
+
+// CORE-19: a locked or hidden coder model refuses both ACP model-switch doors,
+// and the session keeps the model it had.
+func TestPandoACPAgent_ModelSwitchRefusedWhenLocked(t *testing.T) {
+	agent := newTestPandoAgentWithModels(string(llmmodels.Claude46Sonnet),
+		ACPModelInfo{ID: string(llmmodels.Claude46Sonnet), Name: "Claude Sonnet 4.6"},
+		ACPModelInfo{ID: string(llmmodels.Claude3Haiku), Name: "Claude 3 Haiku"},
+	)
+	ctx := context.Background()
+	resp, err := agent.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: "/tmp"})
+	if err != nil {
+		t.Fatalf("NewSession failed: %v", err)
+	}
+	agent.sessionsMu.RLock()
+	acpSess := agent.sessions[resp.SessionId]
+	agent.sessionsMu.RUnlock()
+	before := acpSess.Model()
+
+	config.SetRestrictedPathSource(func() []string { return []string{"agents.coder.model"} })
+	t.Cleanup(func() { config.SetRestrictedPathSource(nil) })
+
+	if _, err := agent.SetSessionModel(ctx, acpsdk.SetSessionModelRequest{SessionId: resp.SessionId, ModelId: acpsdk.UnstableModelId(llmmodels.Claude3Haiku)}); !errors.Is(err, config.ErrKeyLocked) {
+		t.Fatalf("SetSessionModel err = %v, want a locked-key refusal", err)
+	}
+	_, err = agent.SetSessionConfigOption(ctx, acpsdk.SetSessionConfigOptionRequest{
+		ValueId: &acpsdk.SetSessionConfigOptionValueId{
+			SessionId: resp.SessionId,
+			ConfigId:  acpsdk.SessionConfigId(sessionConfigModelID),
+			Value:     acpsdk.SessionConfigValueId(string(llmmodels.Claude3Haiku)),
+		},
+	})
+	if !errors.Is(err, config.ErrKeyLocked) {
+		t.Fatalf("SetSessionConfigOption err = %v, want a locked-key refusal", err)
+	}
+	if acpSess.Model() != before {
+		t.Fatalf("model changed to %q despite the lock", acpSess.Model())
+	}
+}
