@@ -5829,12 +5829,21 @@ func firstModelForProvider(provider models.ModelProvider) (models.Model, bool) {
 	return modelList[0], true
 }
 
+// UpdateMCPServer adds or replaces one MCP server entry.
+//
+// It refuses an entry a configuration overlay locked (mcpServers.<name>, or
+// the whole mcpServers map), so a distribution that supplies some servers
+// centrally keeps them out of reach of the API, the settings screens and the
+// setup tool, while the user's own entries stay writable.
 func UpdateMCPServer(name string, server MCPServer) error {
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
 	if strings.TrimSpace(name) == "" {
 		return fmt.Errorf("MCP server name cannot be empty")
+	}
+	if err := ErrIfLocked(mcpServerPath(name)); err != nil {
+		return err
 	}
 
 	if cfg.MCPServers == nil {
@@ -5874,9 +5883,18 @@ func UpdateMCPServer(name string, server MCPServer) error {
 	return nil
 }
 
+// mcpServerPath is the dotted configuration path of one MCP server entry, the
+// path an overlay locks and a UI policy hides.
+func mcpServerPath(name string) string { return "mcpServers." + name }
+
+// DeleteMCPServer removes one MCP server entry, refusing a locked one for the
+// reason UpdateMCPServer does.
 func DeleteMCPServer(name string) error {
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
+	}
+	if err := ErrIfLocked(mcpServerPath(name)); err != nil {
+		return err
 	}
 
 	oldServer, hadServer := cfg.MCPServers[name]
@@ -6250,6 +6268,9 @@ func NormalizeContainerConfig(containerCfg ContainerConfig) (ContainerConfig, er
 func UpdateMCPGateway(gw MCPGatewayConfig) error {
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
+	}
+	if err := ErrIfLocked("mcpGateway"); err != nil {
+		return err
 	}
 
 	oldGW := cfg.MCPGateway

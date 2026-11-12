@@ -1,5 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useMCPServersStore } from '@pando/client/stores/mcpServersStore'
+import { useUIPolicyStore } from '@pando/client/stores/uiPolicyStore'
+import { pathCovered } from '@pando/client/services/uiPolicy'
 import type { MCPAuthType, MCPServerAuthConfig, MCPServerConfig, MCPToolInfo, MCPType } from '@pando/client/types'
 import KeyValueEditor, { envToKV, kvToEnv, type KVPair } from '@/components/shared/KeyValueEditor'
 import ConfirmDialog from '@/components/shared/ConfirmDialog'
@@ -218,8 +220,16 @@ function ToolsDialog({ tools, serverName, onClose }: { tools: MCPToolInfo[]; ser
 }
 
 export default function MCPServersSettings() {
-  const { servers, loading, saving, authBusy, fetchServers, saveServer, deleteServer, reloadServer, loginServer, logoutServer } =
+  const { servers: allServers, loading, saving, authBusy, fetchServers, saveServer, deleteServer, reloadServer, loginServer, logoutServer } =
     useMCPServersStore()
+  // The servers an organisation pushed are hidden entry by entry in the UI
+  // policy ("mcpServers.github"); the user sees and edits only their own. The
+  // write path refuses the hidden entries as well, so this is presentation.
+  const hiddenSections = useUIPolicyStore((s) => s.policy.hiddenSections)
+  const servers = useMemo(
+    () => allServers.filter((s) => !pathCovered(hiddenSections, `mcpServers.${s.name}`)),
+    [allServers, hiddenSections],
+  )
   const toast = useToast()
 
   const [modalOpen, setModalOpen] = useState(false)
