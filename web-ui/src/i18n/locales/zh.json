@@ -313,6 +313,7 @@
       "workingDirectory": "工作目录",
       "workingDirectoryPlaceholder": "/home/user/project",
       "defaultModel": "默认模型",
+      "defaultMode": "默认工作模式",
       "language": "语言",
       "theme": "主题",
       "themeLight": "浅色",

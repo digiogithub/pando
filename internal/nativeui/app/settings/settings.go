@@ -43,14 +43,14 @@ func categories() []category {
 		{id: "bash", labelKey: "settings.categories.bash", path: "bash", make: docSection("Bash Settings", "Banned commands are always blocked, even with user confirmation. Allowed commands run without requiring confirmation.", bashDoc)},
 		{id: "token-optimization", labelKey: "settings.categories.tokenOptimization", path: "tokenOptimization", make: newTokenOpt},
 		{id: "skills", labelKey: "settings.categories.skills", path: "skills", make: newSkills},
-		{id: "design-system", labelKey: "settings.categories.designSystem", make: newDesignSystem},
+		{id: "design-system", labelKey: "settings.categories.designSystem", path: "designSystem", make: newDesignSystem},
 		{id: "lua", labelKey: "settings.categories.lua", path: "lua", make: docSection("settings.categories.lua", "", luaDoc)},
 		{id: "self-improvement", labelKey: "settings.categories.selfImprovement", path: "evaluator", make: docSection("settings.categories.selfImprovement", "", evaluatorDoc)},
 		{id: "mesnada", labelKey: "settings.categories.mesnada", group: "services", path: "mesnada", make: newMesnada},
 		{id: "remembrances", labelKey: "settings.categories.remembrances", group: "services", path: "remembrances", make: newRemembrances},
 		{id: "snapshots", labelKey: "settings.categories.snapshots", group: "services", path: "snapshots", make: newSnapshots},
 		{id: "api-server", labelKey: "settings.categories.apiServer", group: "services", path: "server", make: newAPIServer},
-		{id: "webui-access", labelKey: "settings.categories.webuiAccess", group: "services", make: newWebUIAccess},
+		{id: "webui-access", labelKey: "settings.categories.webuiAccess", group: "services", path: "server.basicAuth", make: newWebUIAccess},
 	}
 }
 
