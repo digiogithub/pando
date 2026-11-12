@@ -761,6 +761,16 @@
       "description": "Working directory for the application",
       "type": "string"
     },
+    "modes": {
+      "description": "Operating mode preference, used when an extension offers named modes instead of a model choice",
+      "type": "object",
+      "properties": {
+        "default": {
+          "type": "string",
+          "description": "Id of the mode new sessions start in; empty means the provider default"
+        }
+      }
+    },
     "modelAutoMode": {
       "description": "Model auto mode: route each prompt to a configured model chosen by a small decision model (System One)",
       "type": "object",
