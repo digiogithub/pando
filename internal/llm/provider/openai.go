@@ -83,6 +83,7 @@ func newOpenAIClient(opts providerClientOptions) OpenAIClient {
 		decoratorMiddleware(RequestInfo{
 			Provider: string(opts.model.Provider),
 			Model:    opts.model.APIModel,
+			Agent:    opts.agent,
 		})))
 
 	// Route every event stream through Pando's SSE decoder (copilot_sse.go),

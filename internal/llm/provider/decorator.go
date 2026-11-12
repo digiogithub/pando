@@ -29,6 +29,9 @@ type RequestInfo struct {
 	Provider string
 	// Model is the API model id the request will name.
 	Model string
+	// Agent is the agent role that built the client ("coder", "title", ...).
+	// Empty when the client was built outside an agent.
+	Agent string
 }
 
 // RequestDecorator returns the headers to add to one outgoing provider
