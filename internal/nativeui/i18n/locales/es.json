@@ -42,7 +42,8 @@
     "toggleAutoApprove": "Alternar auto-aprobación (Shift+Tab)",
     "refresh": "Actualizar",
     "loadMore": "Cargar más",
-    "loading": "Cargando…"
+    "loading": "Cargando…",
+    "clickToSwitchMode": "Clic para cambiar de modo"
   },
   "nav": {
     "chat": "Chat",
@@ -1079,5 +1080,12 @@
       "settingsHint": "Puedes cambiar todo esto más adelante en Ajustes.",
       "completeFailed": "No se pudo guardar el asistente como finalizado. Revisa la conexión y pulsa Terminar de nuevo."
     }
+  },
+  "modes": {
+    "title": "Cambiar de modo",
+    "close": "Cerrar",
+    "empty": "No hay modos disponibles",
+    "switched": "Modo cambiado a {{mode}}",
+    "switchFailed": "No se pudo cambiar de modo"
   }
 }

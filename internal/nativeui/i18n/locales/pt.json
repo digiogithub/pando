@@ -42,7 +42,8 @@
     "toggleAutoApprove": "Alternar auto-aprovação (Shift+Tab)",
     "refresh": "Atualizar",
     "loadMore": "Carregar mais",
-    "loading": "A carregar…"
+    "loading": "A carregar…",
+    "clickToSwitchMode": "Clique para trocar o modo"
   },
   "nav": {
     "chat": "Chat",
@@ -835,5 +836,12 @@
     "updateWith": "Atualize com: {{command}}",
     "releaseNotes": "Notas da versão",
     "dismiss": "Dispensar"
+  },
+  "modes": {
+    "title": "Trocar de modo",
+    "close": "Fechar",
+    "empty": "Nenhum modo disponível",
+    "switched": "Modo alterado para {{mode}}",
+    "switchFailed": "Falha ao trocar de modo"
   }
 }

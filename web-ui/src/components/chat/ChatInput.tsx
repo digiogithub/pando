@@ -7,7 +7,7 @@ import { useChatDraftStore } from '@pando/client/stores/chatDraftStore'
 import { useSessionStore } from '@pando/client/stores/sessionStore'
 import { useProjectStore } from '@pando/client/stores/projectStore'
 import { useLayoutStore } from '@pando/client/stores/layoutStore'
-import { useActiveModelLabel } from '@/utils/modelLabel'
+import { usePickerState } from '@/utils/modePicker'
 import { ArrowUp, ChevronDown, Folder, Gauge, Square } from '@/components/ui/icons'
 
 const MAX_CHARS = 8000
@@ -40,7 +40,7 @@ export default function ChatInput({ onSend, streaming, onCancel, disabled, goalA
   const [slashCommands, setSlashCommands] = useState<SlashCommandItem[]>([])
 
   // Meta row + model chip data.
-  const modelLabel = useActiveModelLabel()
+  const { kind: pickerKind, label: modelLabel } = usePickerState()
   const setModelSwitcherOpen = useLayoutStore((s) => s.setModelSwitcherOpen)
   const workspace = useProjectStore((s) => s.workspace)
   const fetchWorkspace = useProjectStore((s) => s.fetchWorkspace)
@@ -190,12 +190,12 @@ export default function ChatInput({ onSend, streaming, onCancel, disabled, goalA
         <div className="chat-composer-actions">
           <span className="chat-composer-hint">{hint}</span>
           <span className="chat-spacer" />
-          {modelLabel && (
+          {pickerKind !== 'none' && modelLabel && (
             <button
               type="button"
               className="chat-chip"
               onClick={() => setModelSwitcherOpen(true)}
-              title={t('common.clickToSwitchModel')}
+              title={pickerKind === 'mode' ? t('common.clickToSwitchMode') : t('common.clickToSwitchModel')}
             >
               <span className="chat-chip-label">{modelLabel}</span>
               <ChevronDown size={14} />

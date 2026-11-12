@@ -7,7 +7,7 @@ import { isProjectChildMode } from '@pando/client/services/api'
 import ExternalAccessToggle from './ExternalAccessToggle'
 import ExtensionSlot from '@/components/extensions/ExtensionSlot'
 import MemorySyncIndicator from '@/components/extensions/MemorySyncIndicator'
-import { useActiveModelLabel } from '@/utils/modelLabel'
+import { usePickerState } from '@/utils/modePicker'
 import { Cpu, FastForward } from '@/components/ui/icons'
 
 export default function StatusBar() {
@@ -25,7 +25,7 @@ export default function StatusBar() {
   const { pathname } = useLocation()
   const onChatRoute = pathname === '/' || pathname.startsWith('/chat')
 
-  const modelLabel = useActiveModelLabel()
+  const { kind: pickerKind, label: modelLabel } = usePickerState()
 
   return (
     <footer className="shell-statusbar">
@@ -100,12 +100,12 @@ export default function StatusBar() {
         )}
 
         {/* Model selector button (hidden where the composer shows it) */}
-        {!onChatRoute && (
+        {!onChatRoute && pickerKind !== 'none' && (
           <button
             type="button"
             className="shell-status-btn"
             onClick={() => setModelSwitcherOpen(true)}
-            title={t('common.clickToSwitchModel')}
+            title={pickerKind === 'mode' ? t('common.clickToSwitchMode') : t('common.clickToSwitchModel')}
           >
             <Cpu size={12} />
             <span>{modelLabel}</span>

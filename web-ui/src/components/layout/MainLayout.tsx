@@ -22,6 +22,8 @@ import StatusBar from './StatusBar'
 import { MOBILE_QUERY, readSidebarPref, useMediaQuery, writeSidebarPref } from './shellHooks'
 import QuickMenu from '@/components/overlays/QuickMenu'
 import ModelSwitcher from '@/components/overlays/ModelSwitcher'
+import ModeSwitcher from '@/components/overlays/ModeSwitcher'
+import { usePickerState } from '@/utils/modePicker'
 import ConfigInitBanner from '@/components/overlays/ConfigInitBanner'
 import SetupWizard from '@/components/setup/SetupWizard'
 import NetworkErrorBanner from '@/components/shared/NetworkErrorBanner'
@@ -34,6 +36,7 @@ import '@/styles/shell.css'
 
 export default function MainLayout() {
   const { sidebarOpen, quickMenuOpen, modelSwitcherOpen, setSidebarOpen } = useLayoutStore()
+  const { kind: pickerKind } = usePickerState()
   // Simple chat mode keeps this shell but trims it to sessions + settings.
   const simple = useLayoutStore((s) => s.chatMode === 'simple')
   const hydrateChatMode = useLayoutStore((s) => s.hydrateChatMode)
@@ -194,7 +197,8 @@ export default function MainLayout() {
 
       {/* Overlays */}
       {quickMenuOpen && <QuickMenu />}
-      {modelSwitcherOpen && <ModelSwitcher />}
+      {modelSwitcherOpen && pickerKind === 'mode' && <ModeSwitcher />}
+      {modelSwitcherOpen && pickerKind === 'model' && <ModelSwitcher />}
       <PermissionDialog />
       <QuestionDialog />
       <SetupWizard />
