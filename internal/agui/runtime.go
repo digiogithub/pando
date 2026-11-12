@@ -295,6 +295,16 @@ func (r *Runtime) applySessionOverrides(sessionID string, profile *Profile) {
 		return
 	}
 
+	// CORE-19: while the coder model is locked or hidden, no run may pick one,
+	// neither a profile's pinned model nor Auto. The profile still scopes its
+	// persona and prompt; the model stays what the host decided.
+	if model != "" && (profile == nil || profile.Base == config.AgentCoder) {
+		if err := config.ErrIfModelSelectionLocked(); err != nil {
+			logging.Debug("agui: profile model ignored, model selection is locked", "session_id", sessionID, "error", err)
+			model = ""
+		}
+	}
+
 	// "auto" selects the model auto mode router for the session instead of
 	// pinning a concrete model (PANDO-SP-0004 R1). It is skipped when auto mode
 	// is disabled so the session keeps its configured coder model.

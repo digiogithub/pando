@@ -685,6 +685,10 @@ func (a *PandoACPAgent) SetSessionConfigOption(ctx context.Context, req acpsdk.S
 
 	switch configID {
 	case sessionConfigModelID:
+		// CORE-19: a locked or hidden coder model is not switchable here either.
+		if err := config.ErrIfModelSelectionLocked(); err != nil {
+			return acpsdk.SetSessionConfigOptionResponse{}, err
+		}
 		if err := a.validateModel(value); err != nil {
 			return acpsdk.SetSessionConfigOptionResponse{}, err
 		}
@@ -761,6 +765,11 @@ func (a *PandoACPAgent) SetSessionModel(ctx context.Context, req acpsdk.SetSessi
 
 func (a *PandoACPAgent) setSessionModel(ctx context.Context, sessionID acpsdk.SessionId, modelID string) (acpsdk.SetSessionModelResponse, error) {
 	a.logger.Printf("[ACP AGENT] SetSessionModel: SessionID=%s, ModelID=%s", sessionID, modelID)
+
+	// CORE-19: a locked or hidden coder model is not switchable by a client.
+	if err := config.ErrIfModelSelectionLocked(); err != nil {
+		return acpsdk.SetSessionModelResponse{}, err
+	}
 
 	a.sessionsMu.RLock()
 	acpSession, exists := a.sessions[sessionID]
