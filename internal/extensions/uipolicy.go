@@ -58,6 +58,9 @@ type UIPolicy struct {
 	ReadOnlyLabel string
 	// Banner is the notice shown above the settings.
 	Banner UIPolicyBanner
+	// HiddenRoutes lists the navigation destinations no surface should offer
+	// ("orchestrator", "ext/<panel id>"). See extension.UIPolicy.
+	HiddenRoutes []string
 }
 
 // UIPolicyBanner is the host-side copy of extension.UIPolicyBanner.
@@ -70,7 +73,56 @@ type UIPolicyBanner struct {
 // standalone Pando is in.
 func (p UIPolicy) Empty() bool {
 	return len(p.HiddenSections) == 0 && len(p.ReadOnlySections) == 0 &&
-		p.Banner.Text == "" && p.Banner.Link == ""
+		len(p.HiddenRoutes) == 0 && p.Banner.Text == "" && p.Banner.Link == ""
+}
+
+// IsRouteHidden reports whether a navigation route is covered by a hidden
+// route. route is a UI path with or without its leading slash ("/logs",
+// "orchestrator/123"); a hidden route covers itself and every route beneath it,
+// compared segment by segment and case-insensitively. Unlike section paths,
+// coverage is one-directional: hiding "ext/memory" does not hide "ext".
+func (p UIPolicy) IsRouteHidden(route string) bool {
+	return RouteHiddenBy(p.HiddenRoutes, route)
+}
+
+// RouteHiddenBy is IsRouteHidden over a bare list, for surfaces that hold the
+// route list without the rest of the policy (the native UI reads it from the
+// HTTP API).
+func RouteHiddenBy(hidden []string, route string) bool {
+	target := routeSegments(route)
+	if len(target) == 0 {
+		return false
+	}
+	for _, h := range hidden {
+		segs := routeSegments(h)
+		if len(segs) == 0 || len(segs) > len(target) {
+			continue
+		}
+		match := true
+		for i, seg := range segs {
+			if !strings.EqualFold(seg, target[i]) {
+				match = false
+				break
+			}
+		}
+		if match {
+			return true
+		}
+	}
+	return false
+}
+
+// routeSegments splits a route on '/' and drops empty segments, so "/logs/",
+// "logs" and " logs" are the same route.
+func routeSegments(route string) []string {
+	parts := strings.Split(strings.TrimSpace(route), "/")
+	out := parts[:0]
+	for _, s := range parts {
+		if s = strings.TrimSpace(s); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // IsHidden reports whether path is covered by a hidden section. Coverage is the
@@ -168,7 +220,7 @@ func UIPolicyResolver(mgr *extension.Manager) func(ctx context.Context) UIPolicy
 // a way nobody can predict.
 func mergeUIPolicies(ctx context.Context, providers []extension.UIPolicyProvider) UIPolicy {
 	var merged UIPolicy
-	var hidden, readOnly []string
+	var hidden, readOnly, routes []string
 	labelFrom, bannerFrom := "", ""
 
 	for _, p := range providers {
@@ -179,6 +231,7 @@ func mergeUIPolicies(ctx context.Context, providers []extension.UIPolicyProvider
 		owner := ownerName(p.ExtensionInfo().ID)
 		hidden = append(hidden, got.HiddenSections...)
 		readOnly = append(readOnly, got.ReadOnlySections...)
+		routes = append(routes, got.HiddenRoutes...)
 
 		if label := strings.TrimSpace(got.ReadOnlyLabel); label != "" {
 			if labelFrom == "" {
@@ -201,6 +254,7 @@ func mergeUIPolicies(ctx context.Context, providers []extension.UIPolicyProvider
 
 	merged.HiddenSections = uniqueSortedPaths(hidden)
 	merged.ReadOnlySections = uniqueSortedPaths(readOnly)
+	merged.HiddenRoutes = uniqueSortedRoutes(routes)
 	return merged
 }
 
@@ -231,7 +285,21 @@ func callUIPolicyProvider(parent context.Context, p extension.UIPolicyProvider) 
 		ReadOnlySections: append([]string(nil), got.ReadOnlySections...),
 		ReadOnlyLabel:    got.ReadOnlyLabel,
 		Banner:           UIPolicyBanner{Text: got.Banner.Text, Link: got.Banner.Link},
+		HiddenRoutes:     append([]string(nil), got.HiddenRoutes...),
 	}, true
+}
+
+// uniqueSortedRoutes normalises routes to their slash-free form ("/logs/"
+// becomes "logs") and then sorts and deduplicates them like section paths, so
+// two providers spelling one route differently produce one entry.
+func uniqueSortedRoutes(routes []string) []string {
+	norm := make([]string, 0, len(routes))
+	for _, r := range routes {
+		if segs := routeSegments(r); len(segs) > 0 {
+			norm = append(norm, strings.Join(segs, "/"))
+		}
+	}
+	return uniqueSortedPaths(norm)
 }
 
 // The process-wide policy. Surfaces that cannot reach the extension manager —

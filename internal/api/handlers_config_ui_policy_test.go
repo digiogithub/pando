@@ -26,6 +26,9 @@ func TestConfigUIPolicyEndpoint(t *testing.T) {
 	if got.ReadOnlyLabel != "" || got.Banner.Text != "" || got.Banner.Link != "" {
 		t.Fatalf("policy with no extension = %+v, want no label and no banner", got)
 	}
+	if !reflect.DeepEqual(got.HiddenRoutes, []string{}) {
+		t.Fatalf("hiddenRoutes with no extension = %v, want an empty list", got.HiddenRoutes)
+	}
 
 	extensions.SetUIPolicyResolver(func(context.Context) extensions.UIPolicy {
 		return extensions.UIPolicy{
@@ -36,6 +39,7 @@ func TestConfigUIPolicyEndpoint(t *testing.T) {
 				Text: "This device is managed",
 				Link: "https://example.test/settings",
 			},
+			HiddenRoutes: []string{"logs", "orchestrator"},
 		}
 	})
 
@@ -52,6 +56,9 @@ func TestConfigUIPolicyEndpoint(t *testing.T) {
 	}
 	if got.Banner.Text != "This device is managed" || got.Banner.Link != "https://example.test/settings" {
 		t.Fatalf("banner = %+v", got.Banner)
+	}
+	if !reflect.DeepEqual(got.HiddenRoutes, []string{"logs", "orchestrator"}) {
+		t.Fatalf("hiddenRoutes = %v", got.HiddenRoutes)
 	}
 }
 

@@ -6,6 +6,8 @@ import { useTheme } from '@/hooks/useTheme'
 import { useToast } from '@pando/client/stores/toastStore'
 import { loadLauncherCommands, type LauncherCommand } from '@pando/client/services/commandLauncher'
 import { isChildModeRestrictedPath, isProjectChildMode } from '@pando/client/services/api'
+import { useUIPolicyStore } from '@pando/client/stores/uiPolicyStore'
+import { routeHidden } from '@pando/client/services/uiPolicy'
 import { localBrowserStorage } from '@pando/client/services/storage'
 import { useServerStore } from '@pando/client/stores/serverStore'
 import { Kbd } from '@/components/ui'
@@ -94,6 +96,7 @@ export default function QuickMenu() {
   const [accountCommands, setAccountCommands] = useState<MenuItem[]>([])
   const startupMode = useServerStore((s) => s.startupMode)
   const childMode = startupMode === 'project-child' || isProjectChildMode()
+  const hiddenRoutes = useUIPolicyStore((s) => s.policy.hiddenRoutes)
 
   useEffect(() => {
     inputRef.current?.focus()
@@ -158,7 +161,7 @@ export default function QuickMenu() {
       action: () => { window.location.reload() },
     },
     ...accountCommands,
-  ] as MenuItem[]).filter((item) => !(childMode && item.path && isChildModeRestrictedPath(item.path)))
+  ] as MenuItem[]).filter((item) => !(childMode && item.path && isChildModeRestrictedPath(item.path)) && !(item.path && routeHidden(hiddenRoutes, item.path)))
 
   // Filter by query
   const q = query.toLowerCase()

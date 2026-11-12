@@ -59,6 +59,20 @@ type UIPolicy struct {
 	// Banner is the notice the surfaces show above the settings, explaining
 	// once what the rest of the policy does to individual fields. Optional.
 	Banner UIPolicyBanner
+
+	// HiddenRoutes lists the navigation destinations the surfaces should not
+	// offer: whole pages, not settings sections. A route is a path relative
+	// to the UI root, without the leading slash ("orchestrator", "logs",
+	// "ext/<panel id>"), matched case-insensitively segment by segment; a
+	// route covers itself and every route beneath it, so "orchestrator" also
+	// hides "orchestrator/<task>". The surfaces drop the navigation entries of
+	// a hidden route and refuse to show it when navigated to directly.
+	//
+	// Unlike a hidden section, a hidden route is presentation only: a page is
+	// a view over data the API serves to other clients too, so the host does
+	// not refuse anything on its behalf. A distribution that must keep the
+	// data from the user also hides or locks the configuration behind it.
+	HiddenRoutes []string
 }
 
 // UIPolicyBanner is the notice a surface renders above its settings.
@@ -75,7 +89,7 @@ type UIPolicyBanner struct {
 // Empty reports whether the policy asks for nothing at all.
 func (p UIPolicy) Empty() bool {
 	return len(p.HiddenSections) == 0 && len(p.ReadOnlySections) == 0 &&
-		p.Banner.Text == "" && p.Banner.Link == ""
+		len(p.HiddenRoutes) == 0 && p.Banner.Text == "" && p.Banner.Link == ""
 }
 
 // UIPolicyProvider is implemented by extensions that shape the host's settings
@@ -94,7 +108,7 @@ func (p UIPolicy) Empty() bool {
 // the host that loads it.
 //
 // When several extensions provide a policy, the host merges them: the hidden
-// and read-only sets are unioned, so any provider can hide a path and none can
+// sections, read-only sections and hidden routes are unioned, so any provider can hide a path and none can
 // unhide one, while the single-valued ReadOnlyLabel and Banner are taken from
 // the first provider in load order that sets them and later ones are dropped.
 // A policy is a restriction; merging it can only ever restrict further.

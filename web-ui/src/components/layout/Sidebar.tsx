@@ -6,6 +6,8 @@ import { useSessionStore } from '@pando/client/stores/sessionStore'
 import { useLayoutStore } from '@pando/client/stores/layoutStore'
 import { useExtensionPanelsStore } from '@pando/client/stores/extensionPanelsStore'
 import { useServerStore } from '@pando/client/stores/serverStore'
+import { useUIPolicyStore } from '@pando/client/stores/uiPolicyStore'
+import { routeHidden } from '@pando/client/services/uiPolicy'
 import { useToastStore } from '@pando/client/stores/toastStore'
 import { isChildModeRestrictedPath, isProjectChildMode } from '@pando/client/services/api'
 import { localBrowserStorage } from '@pando/client/services/storage'
@@ -98,6 +100,10 @@ export default function Sidebar({ variant = 'full', simple = false }: { variant?
     closeSidebarOnMobile()
   }
 
+  // Pages the UI policy hides (CORE-14) leave the navigation; the policy is
+  // loaded by HiddenRouteGuard, which also keeps them from being opened.
+  const hiddenRoutes = useUIPolicyStore((s) => s.policy.hiddenRoutes)
+
   const NAV_ITEMS: NavItem[] = [
     { path: '/', label: t('nav.chat'), icon: MessageSquare, end: true },
     { path: '/chat/simple', label: t('nav.simpleChat'), icon: MessageSquarePlus },
@@ -110,14 +116,14 @@ export default function Sidebar({ variant = 'full', simple = false }: { variant?
     { path: '/snapshots', label: t('nav.agentVcs'), icon: GitBranch },
     { path: '/evaluator', label: t('nav.selfImprovement'), icon: Sparkles },
     { path: '/instances', label: t('nav.instances'), icon: Server },
-  ].filter((item) => !(childMode && isChildModeRestrictedPath(item.path)))
+  ].filter((item) => !(childMode && isChildModeRestrictedPath(item.path)) && !routeHidden(hiddenRoutes, item.path))
 
   // Sidebar panels contributed by compiled-in extensions. They are appended
   // rather than merged into NAV_ITEMS above so a build can never reorder or
   // displace a core entry. Their labels come from the extension, not from
   // i18n: core has no translations for a panel it does not know about.
   const EXT_ITEMS: NavItem[] = extensionPanels
-    .filter((p) => p.slot === 'sidebar')
+    .filter((p) => p.slot === 'sidebar' && !routeHidden(hiddenRoutes, `/ext/${p.id}`))
     .map((p) => ({ path: `/ext/${p.id}`, label: p.title || p.id, icon: Puzzle }))
 
   // Inline manual rename of a session title (pencil shown on row hover).
