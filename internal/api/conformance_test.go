@@ -3,6 +3,9 @@ package api
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/digiogithub/pando/internal/config"
@@ -218,5 +221,38 @@ func TestLockedSkillsCatalogBaseURLIsRefusedByEveryLocalWriter(t *testing.T) {
 	}
 	if err := config.UpdateSkills(cur.Skills); err != nil {
 		t.Errorf("unlocked skills settings were refused: %v", err)
+	}
+}
+
+// TestExtensionsPutIsAllOrNothingWhenALaterPartIsLocked: the handler applies
+// skills, then the catalogue, then Lua. A locked Lua used to refuse only the
+// last write and leave the first two applied; the request must now change
+// nothing. Unlocked, the same kind of request applies in full as before.
+func TestExtensionsPutIsAllOrNothingWhenALaterPartIsLocked(t *testing.T) {
+	s := loadAutoModeConfig(t)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/config/extensions", s.handleConfigExtensions)
+	put := func(body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/api/v1/config/extensions", strings.NewReader(body)))
+		return rec
+	}
+
+	if rec := put(`{"skills":{"enabled":true,"paths":["/tmp/a"]},"skillsCatalog":{"enabled":true,"baseUrl":"https://a.example/skills"},"lua":{"enabled":true}}`); rec.Code != http.StatusOK {
+		t.Fatalf("unlocked PUT: status = %d body = %s", rec.Code, rec.Body.String())
+	}
+	if got := config.Get(); !got.Skills.Enabled || got.SkillsCatalog.BaseURL != "https://a.example/skills" || !got.Lua.Enabled {
+		t.Fatalf("unlocked PUT not applied in full: %+v %+v %+v", got.Skills, got.SkillsCatalog, got.Lua)
+	}
+
+	conformance.Lock(t, "Lua")
+	before := *config.Get()
+	rec := put(`{"skills":{"enabled":true,"paths":["/tmp/b"]},"skillsCatalog":{"enabled":true,"baseUrl":"https://b.example/skills"},"lua":{"enabled":false}}`)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "config_key_locked") {
+		t.Fatalf("status = %d body = %s, want a locked-key refusal", rec.Code, rec.Body.String())
+	}
+	got := config.Get()
+	if !reflect.DeepEqual(got.Skills, before.Skills) || !reflect.DeepEqual(got.SkillsCatalog, before.SkillsCatalog) || !reflect.DeepEqual(got.Lua, before.Lua) {
+		t.Fatalf("a refused request left a part applied: skills=%+v catalog=%+v lua=%+v", got.Skills, got.SkillsCatalog, got.Lua)
 	}
 }
