@@ -1,6 +1,9 @@
 package settings
 
-import "github.com/digiogithub/pando/internal/nativeui/client"
+import (
+	"github.com/digiogithub/pando/internal/nativeui/app"
+	"github.com/digiogithub/pando/internal/nativeui/client"
+)
 
 // Field constructors keep the data-driven sections short.
 func sw(path, label, desc string) Field {
@@ -47,7 +50,14 @@ func generalDoc(s *Settings) *Doc {
 		Group{Fields: []Field{
 			{Path: "home_directory", Label: g + "homeDirectory", Kind: KStatic, Width: 320},
 			{Path: "working_directory", Label: g + "workingDirectory", Kind: KText, Placeholder: g + "workingDirectoryPlaceholder", Width: 320},
-			{Path: "default_model", Label: g + "defaultModel", Kind: KModel, Width: 320},
+			{Path: "default_model", Label: g + "defaultModel", Kind: KModel, Width: 320,
+				// MD-3: when an extension offers operating modes the default
+				// mode (a General row) replaces the default model; while the
+				// answer is not in yet no model row flashes.
+				Visible: func(*Doc) bool {
+					pk := s.app.Picker("")
+					return pk.Kind != app.PickerMode && !pk.Pending
+				}},
 		}},
 		Group{Fields: []Field{
 			sw("llm_cache_enabled", g+"llmCache", g+"llmCacheDescription"),
