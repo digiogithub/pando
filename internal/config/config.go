@@ -1319,6 +1319,11 @@ type ProviderAccount struct {
 	// ExtraHeaders are sent on every request; each value may be an "env:NAME" reference.
 	ExtraHeaders map[string]string `json:"extraHeaders,omitempty" toml:"extraHeaders,omitempty"`
 	Disabled     bool              `json:"disabled,omitempty" toml:"disabled,omitempty"`
+	// PassthroughModels lists model ids (exact, or a path.Match pattern such as
+	// "gateway/*") the account serves without the catalogue knowing them. A
+	// gateway resolves such ids itself, so Pando must neither reject them as
+	// unsupported nor guess their reasoning controls. See passthrough.go.
+	PassthroughModels []string `json:"passthroughModels,omitempty" toml:"passthroughModels,omitempty"`
 }
 
 // Config is the main configuration structure for the application.
@@ -1402,6 +1407,10 @@ type Config struct {
 	PersonaAutoSelect PersonaAutoSelectConfig `json:"personaAutoSelect,omitempty"`
 	// ModelAutoMode routes each user prompt to a configured model (see model_auto_mode.go).
 	ModelAutoMode ModelAutoModeConfig `json:"modelAutoMode" mapstructure:"modelAutoMode" toml:"ModelAutoMode"`
+
+	// Modes holds the user's choice among the operating modes an extension
+	// offers (see extension.ModeProvider). It is user-owned and never managed.
+	Modes ModesConfig `json:"modes" mapstructure:"modes" toml:"Modes"`
 	// DecisionModel is the shared decision provider (see decision_model.go).
 	DecisionModel     DecisionModelConfig     `json:"decisionModel" mapstructure:"decisionModel" toml:"DecisionModel"`
 	ACP               ACPConfig               `json:"acp,omitempty" toml:"acp"`
@@ -3511,6 +3520,14 @@ func validateAgent(cfg *Config, name AgentName, agent Agent) error {
 	// 		 	endpoint should be queried to validate if the model is supported.
 	model, modelExists := models.SupportedModels()[agent.Model]
 	if !modelExists {
+		// A model an account declares as passthrough is valid without a
+		// catalogue entry (CORE-15): register a minimal one so every later
+		// lookup finds it.
+		if m, ok := registerPassthroughModel(agent.Model); ok {
+			model, modelExists = m, true
+		}
+	}
+	if !modelExists {
 		// Before discarding the user's selection, try to resolve a non-canonical or
 		// legacy model ID (e.g. a bare "gpt-5.4-mini" saved by an older web-UI) to its
 		// registered canonical form ("copilot.gpt-5.4-mini"). This keeps the configured
@@ -3596,6 +3613,12 @@ func validateAgent(cfg *Config, name AgentName, agent Agent) error {
 
 	// MaxTokens = 0 means Auto mode: budget is resolved at runtime by ResolveAgentMaxTokens.
 	// Manual overrides (MaxTokens > 0) are accepted as-is; no clamping here.
+
+	// A passthrough model's reasoning controls belong to whoever resolves it
+	// (the gateway), so there is nothing here to default, repair or clear.
+	if IsPassthroughModel(agent.Model) {
+		return nil
+	}
 
 	// Validate reasoning effort for models that support reasoning
 	if model.CanReason && provider == models.ProviderOpenAI || provider == models.ProviderLocal {
