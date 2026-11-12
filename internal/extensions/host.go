@@ -159,6 +159,8 @@ func LoadConfigPhase(ctx context.Context, opts Options) *extension.Manager {
 	if err := RegisterConfigOverlays(ctx, mgr); err != nil {
 		logging.Warn("Failed to apply configuration-phase overlays", "error", err)
 	}
+	// Before the host makes its first outbound call (CORE-22).
+	RegisterTLSTrust(mgr)
 	return mgr
 }
 
@@ -229,6 +231,7 @@ func Load(ctx context.Context, opts Options) *extension.Manager {
 	// configuration already loaded. It also points the configuration write path
 	// at the policy, so a hidden section is refused as well as not offered.
 	RegisterUIPolicy(mgr)
+	RegisterTLSTrust(mgr)
 	if n := len(extension.List()); n > 0 {
 		logging.Debug("Extension registry", "registered", n)
 	}
