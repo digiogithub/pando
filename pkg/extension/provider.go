@@ -28,6 +28,38 @@ type ProviderRequest struct {
 
 	// Model is the API model id the request will name.
 	Model string
+
+	// Agent is the agent role making the call ("coder", "task", "title",
+	// "summarizer", ...). It lets a decorator treat user-driven roles
+	// differently from internal ones. Empty when the host cannot tell.
+	Agent string
+
+	// Mode is the mode id selected for the calling session, or the user's
+	// default, as offered by a ModeProvider. Empty when no ModeProvider is
+	// loaded or none applies.
+	Mode string
+}
+
+// Mode is a named working preset an extension offers instead of a model choice.
+type Mode struct {
+	// ID is the stable, locale-independent identifier of the mode.
+	ID string
+	// Label is the end-user name, already localised by the provider.
+	Label string
+	// Description is one short sentence shown in the picker.
+	Description string
+}
+
+// ModeProvider is implemented by an extension that offers named modes. When at
+// least one loaded provider returns modes, the host's chat surfaces show a mode
+// picker (labels and descriptions only) in place of the model picker, so the
+// user chooses how the agent works without learning which model serves it.
+type ModeProvider interface {
+	Extension
+	// Modes returns the modes the current user may pick and the id of the
+	// default one ("" means the first). It is called on the UI path, so it
+	// must be cheap and must not block.
+	Modes(ctx context.Context) (modes []Mode, defaultID string)
 }
 
 // ProviderRequestDecorator is implemented by extensions that add headers to
