@@ -196,6 +196,7 @@ func newAnthropicClient(opts providerClientOptions) AnthropicClient {
 		decoratorMiddleware(RequestInfo{
 			Provider: string(opts.model.Provider),
 			Model:    opts.model.APIModel,
+			Agent:    opts.agent,
 		})))
 
 	client := anthropic.NewClient(anthropicClientOptions...)

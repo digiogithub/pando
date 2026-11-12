@@ -960,6 +960,9 @@ func New(ctx context.Context, conn *sql.DB, opts ...AppOptions) (*App, error) {
 	// Outgoing provider requests may be decorated per call. Setting nil is the
 	// same as never setting one, so this is unconditional.
 	provider.SetRequestDecorator(extensions.ProviderRequestDecorator(app.Extensions))
+	// Mode providers feed the chat surfaces' mode picker and the Mode field of
+	// the decorated requests.
+	extensions.RegisterModes(app.Extensions)
 	app.startExtensionEventFanout(ctx)
 	app.startExtensionMemoryHooks(config.Get())
 	// CORE-21: every subsystem that reads start-up settings is built. From here

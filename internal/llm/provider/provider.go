@@ -85,6 +85,18 @@ type providerClientOptions struct {
 	// last so a failing provider hands over quickly instead of backing off
 	// through all defaultMaxRetries attempts.
 	maxRetries int
+
+	// agent names the agent role the client serves; it reaches the request
+	// decorator so an extension can tell user-driven roles from internal ones.
+	agent string
+}
+
+// WithAgentName records the agent role the provider is built for, which the
+// request decorator receives as ProviderRequest.Agent.
+func WithAgentName(name string) ProviderClientOption {
+	return func(options *providerClientOptions) {
+		options.agent = name
+	}
 }
 
 // retryLimit is how many retries a request may make on this client.

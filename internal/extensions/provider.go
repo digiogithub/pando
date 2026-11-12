@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/digiogithub/pando/internal/llm/provider"
+	"github.com/digiogithub/pando/internal/llm/tools"
 	"github.com/digiogithub/pando/internal/logging"
 	"github.com/digiogithub/pando/pkg/extension"
 )
@@ -37,7 +38,11 @@ func ProviderRequestDecorator(mgr *extension.Manager) provider.RequestDecorator 
 		return nil
 	}
 	return func(ctx context.Context, info provider.RequestInfo) map[string]string {
-		req := extension.ProviderRequest{Provider: info.Provider, Model: info.Model}
+		req := extension.ProviderRequest{Provider: info.Provider, Model: info.Model, Agent: info.Agent}
+		// The mode follows the session the request belongs to, so it is read
+		// here, per call, rather than frozen into the client.
+		sid, _ := ctx.Value(tools.SessionIDContextKey).(string)
+		req.Mode = SessionMode(ctx, sid)
 		var out map[string]string
 		for _, d := range decorators {
 			headers := callProviderDecorator(ctx, d, req)
