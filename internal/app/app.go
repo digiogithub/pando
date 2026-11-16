@@ -2177,8 +2177,14 @@ func RefreshDynamicModels(ctx context.Context) {
 		}
 	}
 
+	localOwned := config.LocalRuntimesOwnedByOverlay()
 	for _, acc := range accounts {
 		if acc.Disabled {
+			continue
+		}
+		// A configuration owner that forbids local runtimes gets no model from
+		// a local account, even one that survived the load (local_runtimes.go).
+		if localOwned && config.IsLocalRuntimeType(acc.Type) {
 			continue
 		}
 

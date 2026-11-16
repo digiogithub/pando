@@ -5653,6 +5653,14 @@ func refreshConfiguredDynamicModels() {
 		logging.Debug("Failed to load model cache", "error", err)
 	}
 
+	// An overlay that owns the provider list (a Control-managed install) owns
+	// the local runtimes too: no detection, no refresh, and no model of a local
+	// runtime left from the cache or the environment (local_runtimes.go).
+	if LocalRuntimesOwnedByOverlay() {
+		forgetLocalRuntimeModels()
+		return
+	}
+
 	providerCfg, ok := cfg.Providers[models.ProviderOllama]
 	if !ok {
 		// Auto-detect Ollama if not configured
