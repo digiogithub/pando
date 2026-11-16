@@ -1,6 +1,9 @@
 package config
 
 import (
+	"errors"
+	"net"
+	"net/url"
 	"strings"
 
 	"github.com/digiogithub/pando/internal/llm/models"
@@ -62,4 +65,42 @@ func isAuthoritativePath(path string) bool {
 func forgetLocalRuntimeModels() {
 	models.ForgetModelsOfProviders(localRuntimeTypes...)
 	logging.Debug("Local model runtimes are not allowed by the configuration owner; local models forgotten")
+}
+
+// ErrLocalRuntimeNotAllowed is returned when a feature asks for a local model
+// runtime that the configuration owner has closed (LocalRuntimesOwnedByOverlay).
+var ErrLocalRuntimeNotAllowed = errors.New("local model runtimes are not allowed by the configuration owner")
+
+// DecisionRouterIsLocal reports whether a decision router runs on the device:
+// an Ollama decision model, or a custom gateway addressed at a loopback host.
+// Hosted routers (TypeSafe, a custom gateway elsewhere) are not local.
+func DecisionRouterIsLocal(r DecisionRouterConfig) bool {
+	switch r.EffectiveProvider() {
+	case DecisionProviderOllama:
+		return true
+	case DecisionProviderCustom:
+		parsed, err := url.Parse(r.EffectiveBaseURL())
+		if err != nil {
+			return true // unparsable: treat as local, the safe side
+		}
+		host := strings.ToLower(parsed.Hostname())
+		if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+			return true
+		}
+		ip := net.ParseIP(host)
+		return ip != nil && ip.IsLoopback()
+	default:
+		return false
+	}
+}
+
+// CheckDecisionRouterAllowed returns ErrLocalRuntimeNotAllowed when the decision
+// router is local and an overlay owns the provider list. Every place that builds
+// a decision provider calls it first, so a closed local runtime is refused there
+// too, not only at load.
+func CheckDecisionRouterAllowed(r DecisionRouterConfig) error {
+	if LocalRuntimesOwnedByOverlay() && DecisionRouterIsLocal(r) {
+		return ErrLocalRuntimeNotAllowed
+	}
+	return nil
 }
