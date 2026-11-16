@@ -68,6 +68,37 @@ func pruneDynamicModelsForProvider(provider ModelProvider, keepIDs map[ModelID]s
 	DeleteSupportedModels(removed...)
 }
 
+// ForgetModelsOfProviders removes every registered model of the given provider
+// types, from the dynamic registry and from the supported catalogue. Unlike
+// pruneDynamicModelsForProvider it does not keep a list of IDs and it also
+// clears models registered directly in the catalogue (a LOCAL_ENDPOINT model),
+// so a configuration owner that forbids a runtime leaves no model of it behind.
+func ForgetModelsOfProviders(providers ...ModelProvider) {
+	if len(providers) == 0 {
+		return
+	}
+	drop := make(map[ModelProvider]struct{}, len(providers))
+	for _, p := range providers {
+		drop[p] = struct{}{}
+	}
+
+	var removed []ModelID
+	for id, m := range SupportedModels() {
+		if _, ok := drop[m.Provider]; ok {
+			removed = append(removed, id)
+		}
+	}
+	dynamicModels.Range(func(key, value any) bool {
+		if _, ok := drop[value.(Model).Provider]; ok {
+			dynamicModels.Delete(key)
+			removed = append(removed, key.(ModelID))
+		}
+		return true
+	})
+	// One catalogue update for the whole removal: it is copy-on-write.
+	DeleteSupportedModels(removed...)
+}
+
 // pruneDynamicModelsForAccount removes dynamic models belonging to a specific
 // provider account whose ID is no longer returned by the latest fetch. Unlike
 // pruneDynamicModelsForProvider it is scoped by AccountID, so refreshing one
