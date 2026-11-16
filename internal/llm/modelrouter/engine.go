@@ -106,6 +106,9 @@ func NewEngine(dec config.DecisionModelConfig, opts ...EngineOption) (*Engine, e
 		o(e)
 	}
 	if e.provider == nil {
+		if err := config.CheckDecisionRouterAllowed(dec.Router); err != nil {
+			return nil, err
+		}
 		p, err := systemone.NewProvider(systemone.ProviderKind(dec.Router.EffectiveProvider()), systemone.Options{
 			BaseURL:   dec.Router.EffectiveBaseURL(),
 			APIKey:    dec.Router.EffectiveAPIKey(),
