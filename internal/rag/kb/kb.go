@@ -222,7 +222,9 @@ func (s *KBStore) addDocument(ctx context.Context, filePath, content string, met
 // and RunTx may run its closure repeatedly.
 func (s *KBStore) embedChunks(ctx context.Context, filePath, content string) ([]string, [][]float32, error) {
 	chunks := embeddings.ChunkText(content, s.chunkSize, s.chunkOverlap)
-	if len(chunks) == 0 {
+	if len(chunks) == 0 || s.embedder == nil {
+		// No embedder configured: the chunks are still stored and full-text
+		// indexed, they just take no part in the vector leg.
 		return chunks, nil, nil
 	}
 	logging.Debug("kb add: embedding start", "file_path", filePath, "chunks", len(chunks), "bytes", len(content))

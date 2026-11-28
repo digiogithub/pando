@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/digiogithub/pando/internal/db"
 	"github.com/digiogithub/pando/internal/logging"
 )
 
@@ -176,38 +177,70 @@ func (s *KBStore) upsertMemoryByKey(ctx context.Context, opts MemoryUpsertOption
 		metaJSON = string(b)
 	}
 
-	now := time.Now().UTC()
+	// Chunk and embed BEFORE the transaction, exactly like AddDocument: the
+	// embedding call is a network round trip and RunTx may retry its closure.
+	// Without chunks a keyed memory is invisible to both search legs.
+	chunks, embedVecs, err := s.embedChunks(ctx, opts.FilePath, bodyContent)
+	if err != nil {
+		return false, fmt.Errorf("kb: upsert memory key: %w", err)
+	}
+
 	ttlStr := fmt.Sprintf("%d", opts.DefaultTTLDays)
 
-	// Determine insert vs update up front: SQLite's RowsAffected() returns 1 for
-	// both branches of an INSERT ... ON CONFLICT DO UPDATE, so it cannot be used
-	// to tell them apart.
-	var existingID int64
-	existedErr := s.db.QueryRowContext(ctx,
-		`SELECT id FROM kb_documents WHERE memory_key = ?`, opts.Key).Scan(&existingID)
-	if existedErr != nil && existedErr != sql.ErrNoRows {
-		return false, fmt.Errorf("kb: upsert memory key existence check: %w", existedErr)
-	}
-	existed := existedErr == nil
+	var existed bool
+	err = db.RunTx(ctx, s.db, func(tx *sql.Tx) error {
+		now := time.Now().UTC()
 
-	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO kb_documents (file_path, content, metadata, memory_key, memory_scope,
-		    importance, source, expires_at, hits, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now', '+`+ttlStr+` days'), 0, ?, ?)
-		ON CONFLICT(memory_key) WHERE memory_key != '' DO UPDATE SET
-		    content    = excluded.content,
-		    metadata   = excluded.metadata,
-		    updated_at = excluded.updated_at,
-		    hits       = hits + 1,
-		    expires_at = MAX(expires_at, datetime('now', '+`+ttlStr+` days')),
-		    outdated   = 0
-		WHERE memory_key IS NOT NULL`,
-		opts.FilePath, bodyContent, metaJSON, opts.Key,
-		opts.Scope, opts.Importance,
-		opts.Source, now, now,
-	)
+		// Determine insert vs update up front: SQLite's RowsAffected() returns 1 for
+		// both branches of an INSERT ... ON CONFLICT DO UPDATE, so it cannot be used
+		// to tell them apart.
+		var existingID int64
+		existedErr := tx.QueryRowContext(ctx,
+			`SELECT id FROM kb_documents WHERE memory_key = ?`, opts.Key).Scan(&existingID)
+		if existedErr != nil && existedErr != sql.ErrNoRows {
+			return fmt.Errorf("kb: upsert memory key existence check: %w", existedErr)
+		}
+		existed = existedErr == nil
+
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO kb_documents (file_path, content, metadata, memory_key, memory_scope,
+			    importance, source, expires_at, hits, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now', '+`+ttlStr+` days'), 0, ?, ?)
+			ON CONFLICT(memory_key) WHERE memory_key != '' DO UPDATE SET
+			    content    = excluded.content,
+			    metadata   = excluded.metadata,
+			    updated_at = excluded.updated_at,
+			    hits       = hits + 1,
+			    expires_at = MAX(expires_at, datetime('now', '+`+ttlStr+` days')),
+			    outdated   = 0
+			WHERE memory_key IS NOT NULL`,
+			opts.FilePath, bodyContent, metaJSON, opts.Key,
+			opts.Scope, opts.Importance,
+			opts.Source, now, now,
+		); err != nil {
+			return fmt.Errorf("kb: upsert memory key db: %w", err)
+		}
+
+		var docID int64
+		var filePath string
+		if err := tx.QueryRowContext(ctx,
+			`SELECT id, file_path FROM kb_documents WHERE memory_key = ?`, opts.Key).Scan(&docID, &filePath); err != nil {
+			return fmt.Errorf("kb: upsert memory key reload: %w", err)
+		}
+
+		// Rebuild chunks, FTS rows and wiki links in the same transaction, so
+		// the searchable index always matches the stored content.
+		if err := deleteDocumentChunksTx(ctx, tx, docID); err != nil {
+			return err
+		}
+		if err := insertChunksTx(ctx, tx, docID, chunks, embedVecs, s.embeddingModel, now); err != nil {
+			return err
+		}
+		_, err := s.indexDocumentLinks(ctx, tx, docID, filePath, bodyContent)
+		return err
+	})
 	if err != nil {
-		return false, fmt.Errorf("kb: upsert memory key db: %w", err)
+		return false, err
 	}
 
 	wasCreated := !existed
@@ -217,13 +250,6 @@ func (s *KBStore) upsertMemoryByKey(ctx context.Context, opts MemoryUpsertOption
 	if err != nil || doc == nil {
 		// Non-fatal: mirror might be skipped but DB is consistent.
 		return wasCreated, nil
-	}
-
-	// This path writes kb_documents directly (INSERT ... ON CONFLICT) instead of
-	// going through AddDocument, so links must be refreshed explicitly. A failure
-	// here costs the document its graph edges, not its content — don't fail the upsert.
-	if _, linkErr := s.indexDocumentLinks(ctx, s.db, doc.ID, doc.FilePath, bodyContent); linkErr != nil {
-		logging.Warn("kb: memory upsert link indexing failed", "file_path", doc.FilePath, "error", linkErr)
 	}
 
 	fm := NewFrontMatter(opts.Tags, &MemoryOptions{
@@ -488,3 +514,71 @@ func (s *KBStore) GetMemoriesForInjection(ctx context.Context, query string, lim
 // so empty values are written as '' — binding NULL made a scope-less keyed upsert
 // (kb_add_document with tag "memory" and a key, but no scope) fail the NOT NULL
 // constraint.
+
+// ReindexUnchunkedMemories builds the chunks, embeddings and FTS rows of keyed
+// memories that have none. Before v1.5.9 the keyed upsert wrote only the
+// kb_documents row, so every memory saved with a key was invisible to
+// kb_search_documents and hybrid search. It is idempotent: once a memory has
+// chunks it is no longer selected, so later runs exit on the first query. It
+// stops at the first failure (typically the embedder being unavailable) and the
+// remaining memories are picked up by the next run.
+func (s *KBStore) ReindexUnchunkedMemories(ctx context.Context) (int, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT d.file_path, d.content
+		FROM kb_documents d
+		WHERE d.memory_key != '' AND d.content != ''
+		  AND NOT EXISTS (SELECT 1 FROM kb_chunks c WHERE c.document_id = d.id)
+		ORDER BY d.id`)
+	if err != nil {
+		return 0, fmt.Errorf("kb: list unchunked memories: %w", err)
+	}
+	type pending struct{ filePath, content string }
+	var todo []pending
+	for rows.Next() {
+		var p pending
+		if err := rows.Scan(&p.filePath, &p.content); err != nil {
+			rows.Close()
+			return 0, fmt.Errorf("kb: scan unchunked memory: %w", err)
+		}
+		todo = append(todo, p)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+
+	done := 0
+	for _, p := range todo {
+		if err := ctx.Err(); err != nil {
+			return done, err
+		}
+		if err := s.rechunkDocument(ctx, p.filePath, p.content); err != nil {
+			logging.Warn("kb: memory reindex stopped", "file_path", p.filePath, "reindexed", done, "pending", len(todo)-done, "error", err)
+			return done, err
+		}
+		done++
+	}
+	return done, nil
+}
+
+// rechunkDocument rebuilds a document's chunks, embeddings and FTS rows from
+// content without touching the kb_documents row (dates, flags, metadata).
+func (s *KBStore) rechunkDocument(ctx context.Context, filePath, content string) error {
+	chunks, embedVecs, err := s.embedChunks(ctx, filePath, content)
+	if err != nil {
+		return err
+	}
+	return db.RunTx(ctx, s.db, func(tx *sql.Tx) error {
+		var docID int64
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM kb_documents WHERE file_path = ?`, filePath).Scan(&docID); err != nil {
+			if err == sql.ErrNoRows {
+				return nil // deleted meanwhile
+			}
+			return fmt.Errorf("kb: find document for rechunk: %w", err)
+		}
+		if err := deleteDocumentChunksTx(ctx, tx, docID); err != nil {
+			return err
+		}
+		return insertChunksTx(ctx, tx, docID, chunks, embedVecs, s.embeddingModel, time.Now().UTC())
+	})
+}

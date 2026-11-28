@@ -400,6 +400,7 @@ func New(ctx context.Context, conn *sql.DB, opts ...AppOptions) (*App, error) {
 				app.initRemembrancesProjectIndexing(ctx, remembrances, &cfg.Remembrances, opt.StartupMode, opt.SkipStartupIndexing)
 				app.initRemembrancesKBSync(ctx, remembrances, &cfg.Remembrances, opt.SkipStartupIndexing)
 				app.initKBLinkBackfill(ctx, remembrances)
+				app.initKBMemoryReindex(ctx, remembrances, opt.SkipStartupIndexing)
 				app.initKBEmbeddingStalenessCheck(ctx, remembrances, &cfg.Remembrances)
 				app.initRemembrancesSessionIndexing(ctx, remembrances, &cfg.Remembrances, opt.SkipStartupIndexing)
 

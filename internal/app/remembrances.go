@@ -72,6 +72,37 @@ func (app *App) initKBLinkBackfill(ctx context.Context, svc *rag.RemembrancesSer
 	}()
 }
 
+// initKBMemoryReindex builds the search index (chunks, embeddings, FTS) of
+// keyed memories saved before the keyed upsert indexed them. It runs in the
+// background, embeds only memories that have no chunks yet, and is skipped
+// together with the rest of the startup indexing.
+func (app *App) initKBMemoryReindex(ctx context.Context, svc *rag.RemembrancesService, skip bool) {
+	if skip || svc == nil || svc.KB == nil {
+		return
+	}
+
+	reindexCtx, cancel := context.WithCancel(ctx)
+	app.cancelFuncsMutex.Lock()
+	app.watcherCancelFuncs = append(app.watcherCancelFuncs, cancel)
+	app.cancelFuncsMutex.Unlock()
+
+	app.watcherWG.Add(1)
+	go func() {
+		defer app.watcherWG.Done()
+		n, err := svc.KB.ReindexUnchunkedMemories(reindexCtx)
+		if err != nil {
+			if errors.Is(err, context.Canceled) {
+				return
+			}
+			logging.Warn("remembrances kb: memory reindex incomplete", "reindexed", n, "error", err)
+			return
+		}
+		if n > 0 {
+			logging.Info("remembrances kb: memory reindex completed", "memories", n)
+		}
+	}()
+}
+
 // initKBEmbeddingStalenessCheck compares the recorded embedding dimension of
 // every chunk against the currently configured document embedder and logs a
 // single loud warning naming both the configured model and the model(s)
