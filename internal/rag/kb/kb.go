@@ -210,62 +210,92 @@ func (s *KBStore) addDocument(ctx context.Context, filePath, content string, met
 	if filePath == "" {
 		return fmt.Errorf("kb: file_path cannot be empty")
 	}
-
-	// Chunk and embed BEFORE the transaction: the embedding call is a network
-	// round trip with side effects, and RunTx may run its closure repeatedly.
-	chunks := embeddings.ChunkText(content, s.chunkSize, s.chunkOverlap)
-	var embedVecs [][]float32
-	if len(chunks) > 0 {
-		logging.Debug("kb add: embedding start", "file_path", filePath, "chunks", len(chunks), "bytes", len(content))
-		embedStartedAt := time.Now()
-		embedCtx, embedCancel := context.WithTimeout(ctx, kbEmbeddingsTimeout)
-		defer embedCancel()
-
-		var err error
-		embedVecs, err = s.embedder.EmbedDocuments(embedCtx, chunks)
-		if err != nil {
-			logging.Debug("kb add: embedding failed",
-				"file_path", filePath,
-				"chunks", len(chunks),
-				"elapsed", time.Since(embedStartedAt).String(),
-				"error", err,
-			)
-			return fmt.Errorf("kb: embed chunks: %w", err)
-		}
-		logging.Debug("kb add: embedding completed",
-			"file_path", filePath,
-			"chunks", len(chunks),
-			"vectors", len(embedVecs),
-			"elapsed", time.Since(embedStartedAt).String(),
-		)
-		if len(embedVecs) != len(chunks) {
-			return fmt.Errorf("kb: embedding count mismatch: got %d, expected %d", len(embedVecs), len(chunks))
-		}
+	chunks, embedVecs, err := s.embedChunks(ctx, filePath, content)
+	if err != nil {
+		return err
 	}
-
 	return s.AddDocumentWithEmbeddings(ctx, filePath, content, metadata, chunks, embedVecs, s.embeddingModel)
 }
 
-// GetDocument retrieves a document by file path.
+// embedChunks chunks content and embeds every chunk. It runs BEFORE any
+// transaction: the embedding call is a network round trip with side effects,
+// and RunTx may run its closure repeatedly.
+func (s *KBStore) embedChunks(ctx context.Context, filePath, content string) ([]string, [][]float32, error) {
+	chunks := embeddings.ChunkText(content, s.chunkSize, s.chunkOverlap)
+	if len(chunks) == 0 {
+		return chunks, nil, nil
+	}
+	logging.Debug("kb add: embedding start", "file_path", filePath, "chunks", len(chunks), "bytes", len(content))
+	embedStartedAt := time.Now()
+	embedCtx, embedCancel := context.WithTimeout(ctx, kbEmbeddingsTimeout)
+	defer embedCancel()
+
+	embedVecs, err := s.embedder.EmbedDocuments(embedCtx, chunks)
+	if err != nil {
+		logging.Debug("kb add: embedding failed",
+			"file_path", filePath,
+			"chunks", len(chunks),
+			"elapsed", time.Since(embedStartedAt).String(),
+			"error", err,
+		)
+		return nil, nil, fmt.Errorf("kb: embed chunks: %w", err)
+	}
+	logging.Debug("kb add: embedding completed",
+		"file_path", filePath,
+		"chunks", len(chunks),
+		"vectors", len(embedVecs),
+		"elapsed", time.Since(embedStartedAt).String(),
+	)
+	if len(embedVecs) != len(chunks) {
+		return nil, nil, fmt.Errorf("kb: embedding count mismatch: got %d, expected %d", len(embedVecs), len(chunks))
+	}
+	return chunks, embedVecs, nil
+}
+
+// GetDocument retrieves a document by file path, including the memory-layer
+// columns (outdated, expires_at, importance, hits, memory key/scope, source).
 func (s *KBStore) GetDocument(ctx context.Context, filePath string) (*Document, error) {
+	return s.getDocumentWhere(ctx, `file_path = ?`, filePath, "get document")
+}
+
+// getDocumentWhere loads one full document row matching where (a single bound
+// predicate on kb_documents). It returns nil, nil when no row matches.
+func (s *KBStore) getDocumentWhere(ctx context.Context, where string, arg any, op string) (*Document, error) {
 	var doc Document
 	var metaJSON string
+	var memoryKey, memoryScope, source sql.NullString
+	var outdated sql.NullInt64
+	var expiresAt sql.NullTime
+	var hits sql.NullInt64
+	var importance sql.NullFloat64
 
 	err := s.db.QueryRowContext(ctx, `
-		SELECT id, file_path, content, metadata, created_at, updated_at
+		SELECT id, file_path, content, metadata, created_at, updated_at,
+		       COALESCE(memory_key, ''), COALESCE(memory_scope, ''), COALESCE(outdated, 0),
+		       expires_at, COALESCE(hits, 0), COALESCE(importance, 0.5), COALESCE(source, '')
 		FROM kb_documents
-		WHERE file_path = ?`,
-		filePath,
-	).Scan(&doc.ID, &doc.FilePath, &doc.Content, &metaJSON, &doc.CreatedAt, &doc.UpdatedAt)
-
+		WHERE `+where,
+		arg,
+	).Scan(&doc.ID, &doc.FilePath, &doc.Content, &metaJSON, &doc.CreatedAt, &doc.UpdatedAt,
+		&memoryKey, &memoryScope, &outdated, &expiresAt, &hits, &importance, &source)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("kb: get document: %w", err)
+		return nil, fmt.Errorf("kb: %s: %w", op, err)
 	}
 
-	// Parse metadata
+	doc.MemoryKey = memoryKey.String
+	doc.MemoryScope = memoryScope.String
+	doc.Source = source.String
+	doc.Outdated = outdated.Int64 != 0
+	if expiresAt.Valid {
+		t := expiresAt.Time
+		doc.ExpiresAt = &t
+	}
+	doc.Hits = int(hits.Int64)
+	doc.Importance = importance.Float64
+
 	if metaJSON != "" && metaJSON != "{}" {
 		if err := json.Unmarshal([]byte(metaJSON), &doc.Metadata); err != nil {
 			return nil, fmt.Errorf("kb: unmarshal metadata: %w", err)
@@ -367,57 +397,17 @@ func (s *KBStore) deleteDocument(ctx context.Context, filePath string) error {
 			return fmt.Errorf("kb: find document: %w", err)
 		}
 
-		// Get chunk IDs and content for FTS deletion
-		rows, err := tx.QueryContext(ctx, `
-			SELECT id, content FROM kb_chunks WHERE document_id = ?`,
-			docID,
-		)
-		if err != nil {
-			return fmt.Errorf("kb: list chunks: %w", err)
-		}
-
-		type chunkInfo struct {
-			id      int64
-			content string
-		}
-		var chunks []chunkInfo
-
-		for rows.Next() {
-			var c chunkInfo
-			if err := rows.Scan(&c.id, &c.content); err != nil {
-				rows.Close()
-				return fmt.Errorf("kb: scan chunk: %w", err)
-			}
-			chunks = append(chunks, c)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
+		if err := deleteDocumentChunksTx(ctx, tx, docID); err != nil {
 			return err
 		}
 
-		// Delete from FTS index
-		for _, c := range chunks {
-			if _, err = tx.ExecContext(ctx, `
-				INSERT INTO kb_fts(kb_fts, rowid, content)
-				VALUES ('delete', ?, ?)`,
-				c.id, c.content,
-			); err != nil {
-				return fmt.Errorf("kb: fts delete chunk %d: %w", c.id, err)
-			}
-		}
-
-		// Delete chunks (CASCADE will handle this, but being explicit)
-		if _, err = tx.ExecContext(ctx, `DELETE FROM kb_chunks WHERE document_id = ?`, docID); err != nil {
-			return fmt.Errorf("kb: delete chunks: %w", err)
-		}
-
 		// Same for the document's wiki links.
-		if _, err = tx.ExecContext(ctx, `DELETE FROM kb_links WHERE source_document_id = ?`, docID); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM kb_links WHERE source_document_id = ?`, docID); err != nil {
 			return fmt.Errorf("kb: delete links: %w", err)
 		}
 
 		// Delete document
-		if _, err = tx.ExecContext(ctx, `DELETE FROM kb_documents WHERE id = ?`, docID); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM kb_documents WHERE id = ?`, docID); err != nil {
 			return fmt.Errorf("kb: delete document: %w", err)
 		}
 
@@ -441,15 +431,104 @@ func (s *KBStore) UpdateDocument(ctx context.Context, filePath, content string, 
 	return nil
 }
 
+// updateDocument replaces a document's content and metadata in place: the
+// row keeps its id, created_at and memory-layer columns (outdated, expires_at,
+// importance, hits, memory key/scope, source), and only its chunks, FTS rows
+// and wiki links are rebuilt. Everything runs in one transaction, so a failure
+// leaves the previous version intact. A document that does not exist yet is
+// inserted. It uses the unpublished forms: an update is one write and must
+// reach the observer as one event.
 func (s *KBStore) updateDocument(ctx context.Context, filePath, content string, metadata map[string]interface{}) error {
-	// Delete existing document (including chunks), then re-add with the new
-	// content. Both use the unpublished forms: an update is one write and must
-	// reach the observer as one event, not as a delete followed by a create.
-	if err := s.deleteDocument(ctx, filePath); err != nil {
-		return fmt.Errorf("kb: delete for update: %w", err)
+	if filePath == "" {
+		return fmt.Errorf("kb: file_path cannot be empty")
+	}
+	chunks, embedVecs, err := s.embedChunks(ctx, filePath, content)
+	if err != nil {
+		return err
+	}
+	metaJSON, err := marshalMetadata(metadata)
+	if err != nil {
+		return err
 	}
 
-	return s.addDocument(ctx, filePath, content, metadata)
+	return db.RunTx(ctx, s.db, func(tx *sql.Tx) error {
+		now := time.Now().UTC()
+
+		var docID int64
+		err := tx.QueryRowContext(ctx, `SELECT id FROM kb_documents WHERE file_path = ?`, filePath).Scan(&docID)
+		switch {
+		case err == sql.ErrNoRows:
+			return insertDocumentTx(ctx, tx, s, filePath, content, metaJSON, chunks, embedVecs, s.embeddingModel, now)
+		case err != nil:
+			return fmt.Errorf("kb: find document for update: %w", err)
+		}
+
+		if err := deleteDocumentChunksTx(ctx, tx, docID); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE kb_documents SET content = ?, metadata = ?, updated_at = ?
+			WHERE id = ?`,
+			content, metaJSON, now, docID,
+		); err != nil {
+			return fmt.Errorf("kb: update document: %w", err)
+		}
+		if _, err := s.indexDocumentLinks(ctx, tx, docID, filePath, content); err != nil {
+			return err
+		}
+		return insertChunksTx(ctx, tx, docID, chunks, embedVecs, s.embeddingModel, now)
+	})
+}
+
+// marshalMetadata encodes document metadata for the metadata column.
+func marshalMetadata(metadata map[string]interface{}) (string, error) {
+	if len(metadata) == 0 {
+		return "{}", nil
+	}
+	b, err := json.Marshal(metadata)
+	if err != nil {
+		return "", fmt.Errorf("kb: marshal metadata: %w", err)
+	}
+	return string(b), nil
+}
+
+// deleteDocumentChunksTx removes a document's chunks and their FTS rows.
+func deleteDocumentChunksTx(ctx context.Context, tx *sql.Tx, docID int64) error {
+	rows, err := tx.QueryContext(ctx, `SELECT id, content FROM kb_chunks WHERE document_id = ?`, docID)
+	if err != nil {
+		return fmt.Errorf("kb: list chunks: %w", err)
+	}
+	type chunkInfo struct {
+		id      int64
+		content string
+	}
+	var chunks []chunkInfo
+	for rows.Next() {
+		var c chunkInfo
+		if err := rows.Scan(&c.id, &c.content); err != nil {
+			rows.Close()
+			return fmt.Errorf("kb: scan chunk: %w", err)
+		}
+		chunks = append(chunks, c)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	for _, c := range chunks {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO kb_fts(kb_fts, rowid, content)
+			VALUES ('delete', ?, ?)`,
+			c.id, c.content,
+		); err != nil {
+			return fmt.Errorf("kb: fts delete chunk %d: %w", c.id, err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM kb_chunks WHERE document_id = ?`, docID); err != nil {
+		return fmt.Errorf("kb: delete chunks: %w", err)
+	}
+	return nil
 }
 
 // AddDocumentWithEmbeddings inserts a document using pre-computed chunks and embeddings.
@@ -460,73 +539,69 @@ func (s *KBStore) AddDocumentWithEmbeddings(ctx context.Context, filePath, conte
 	if filePath == "" {
 		return fmt.Errorf("kb: file_path cannot be empty")
 	}
-
-	metaJSON := "{}"
-	if len(metadata) > 0 {
-		b, err := json.Marshal(metadata)
-		if err != nil {
-			return fmt.Errorf("kb: marshal metadata: %w", err)
-		}
-		metaJSON = string(b)
+	metaJSON, err := marshalMetadata(metadata)
+	if err != nil {
+		return err
 	}
-
 	return db.RunTx(ctx, s.db, func(tx *sql.Tx) error {
-		now := time.Now().UTC()
+		return insertDocumentTx(ctx, tx, s, filePath, content, metaJSON, chunks, embeddings, embeddingModel, time.Now().UTC())
+	})
+}
 
-		res, err := tx.ExecContext(ctx, `
-			INSERT INTO kb_documents (file_path, content, metadata, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?)`,
-			filePath, content, metaJSON, now, now,
+// insertDocumentTx inserts a new document row with its links, chunks and FTS rows.
+func insertDocumentTx(ctx context.Context, tx *sql.Tx, s *KBStore, filePath, content, metaJSON string, chunks []string, embeddings [][]float32, embeddingModel string, now time.Time) error {
+	res, err := tx.ExecContext(ctx, `
+		INSERT INTO kb_documents (file_path, content, metadata, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?)`,
+		filePath, content, metaJSON, now, now,
+	)
+	if err != nil {
+		return fmt.Errorf("kb: insert document: %w", err)
+	}
+	docID, err := res.LastInsertId()
+	if err != nil {
+		return fmt.Errorf("kb: last insert id: %w", err)
+	}
+	// Index the [[wiki links]] found in the body, in the same transaction.
+	if _, err := s.indexDocumentLinks(ctx, tx, docID, filePath, content); err != nil {
+		return err
+	}
+	return insertChunksTx(ctx, tx, docID, chunks, embeddings, embeddingModel, now)
+}
+
+// insertChunksTx writes a document's chunks, their embeddings and FTS rows.
+func insertChunksTx(ctx context.Context, tx *sql.Tx, docID int64, chunks []string, embeddings [][]float32, embeddingModel string, now time.Time) error {
+	for i, chunk := range chunks {
+		var embBlob []byte
+		var embModel string
+		var embDims int
+		if i < len(embeddings) {
+			embBlob = serializeFloat32(embeddings[i])
+			embModel = embeddingModel
+			embDims = len(embeddings[i])
+		}
+
+		chunkRes, err := tx.ExecContext(ctx, `
+			INSERT INTO kb_chunks (document_id, chunk_index, content, embedding, created_at, embedding_model, embedding_dims)
+			VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			docID, i, chunk, embBlob, now, embModel, embDims,
 		)
 		if err != nil {
-			return fmt.Errorf("kb: insert document: %w", err)
+			return fmt.Errorf("kb: insert chunk %d: %w", i, err)
 		}
-
-		docID, err := res.LastInsertId()
+		chunkID, err := chunkRes.LastInsertId()
 		if err != nil {
-			return fmt.Errorf("kb: last insert id: %w", err)
+			return fmt.Errorf("kb: chunk last insert id: %w", err)
 		}
-
-		// Index the [[wiki links]] found in the body, in the same transaction.
-		if _, err := s.indexDocumentLinks(ctx, tx, docID, filePath, content); err != nil {
-			return err
+		if _, err = tx.ExecContext(ctx, `
+			INSERT INTO kb_fts(rowid, content)
+			VALUES (?, ?)`,
+			chunkID, chunk,
+		); err != nil {
+			return fmt.Errorf("kb: insert fts: %w", err)
 		}
-
-		for i, chunk := range chunks {
-			var embBlob []byte
-			var embModel string
-			var embDims int
-			if i < len(embeddings) {
-				embBlob = serializeFloat32(embeddings[i])
-				embModel = embeddingModel
-				embDims = len(embeddings[i])
-			}
-
-			chunkRes, err := tx.ExecContext(ctx, `
-				INSERT INTO kb_chunks (document_id, chunk_index, content, embedding, created_at, embedding_model, embedding_dims)
-				VALUES (?, ?, ?, ?, ?, ?, ?)`,
-				docID, i, chunk, embBlob, now, embModel, embDims,
-			)
-			if err != nil {
-				return fmt.Errorf("kb: insert chunk %d: %w", i, err)
-			}
-
-			chunkID, err := chunkRes.LastInsertId()
-			if err != nil {
-				return fmt.Errorf("kb: chunk last insert id: %w", err)
-			}
-
-			if _, err = tx.ExecContext(ctx, `
-				INSERT INTO kb_fts(rowid, content)
-				VALUES (?, ?)`,
-				chunkID, chunk,
-			); err != nil {
-				return fmt.Errorf("kb: insert fts: %w", err)
-			}
-		}
-
-		return nil
-	})
+	}
+	return nil
 }
 
 // SearchDocuments performs hybrid search combining vector similarity and FTS.
@@ -685,28 +760,31 @@ func filterByTags(results []SearchResult, queryTags []string) []SearchResult {
 	return filtered
 }
 
-// filterOutdated drops results whose document has outdated set.
-// The Document.Metadata field is checked for the "outdated" key set by UpsertMemory updates.
-// Since the vector/FTS scans don't load the new columns, we rely on the flag being absent
-// for non-memory documents and correct for memory documents loaded via the new query paths.
+// filterOutdated drops results whose document is outdated. The authoritative
+// flag is the kb_documents.outdated column (set by kb_mark_outdated and the
+// memory GC), which both search legs load into Document.Outdated. A truthy
+// "outdated" metadata key is honoured too, for documents written by hosts that
+// only set metadata.
 func filterOutdated(results []SearchResult) []SearchResult {
 	filtered := make([]SearchResult, 0, len(results))
 	for _, r := range results {
-		if v, ok := r.Document.Metadata["outdated"]; ok {
-			switch vt := v.(type) {
-			case bool:
-				if vt {
-					continue
-				}
-			case float64:
-				if vt != 0 {
-					continue
-				}
-			}
+		if r.Document.Outdated || metadataOutdated(r.Document.Metadata) {
+			continue
 		}
 		filtered = append(filtered, r)
 	}
 	return filtered
+}
+
+// metadataOutdated reports whether a metadata map carries a truthy "outdated" key.
+func metadataOutdated(meta map[string]interface{}) bool {
+	switch v := meta["outdated"].(type) {
+	case bool:
+		return v
+	case float64:
+		return v != 0
+	}
+	return false
 }
 
 // filterByScope keeps only results whose MemoryScope starts with the given prefix.

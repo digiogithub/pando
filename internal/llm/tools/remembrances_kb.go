@@ -185,12 +185,20 @@ func (t *KBAddDocumentTool) Run(ctx context.Context, params ToolCall) (ToolRespo
 
 	if existing != nil {
 		// Merge front matter: preserve created_at, update updated_at, merge tags.
+		// UpdateDocument keeps the outdated flag and memory columns in place, so
+		// the mirror carries them over too instead of silently dropping them.
 		existingFM := kb.FrontMatter{
-			CreatedAt: existing.CreatedAt,
-			UpdatedAt: existing.UpdatedAt,
-			Tags:      existing.Tags,
+			CreatedAt:  existing.CreatedAt,
+			UpdatedAt:  existing.UpdatedAt,
+			Tags:       existing.Tags,
+			Key:        existing.MemoryKey,
+			Scope:      existing.MemoryScope,
+			Source:     existing.Source,
+			Hits:       existing.Hits,
+			ExpiresAt:  existing.ExpiresAt,
+			Importance: existing.Importance,
 		}
-		incomingFM := kb.FrontMatter{Tags: req.Tags}
+		incomingFM := kb.FrontMatter{Tags: req.Tags, Outdated: existing.Outdated}
 		mergedFM := kb.MergeFrontMatter(existingFM, incomingFM)
 
 		if err := t.store.UpdateDocument(ctx, req.FilePath, bodyContent, req.Metadata); err != nil {

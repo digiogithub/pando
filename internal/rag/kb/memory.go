@@ -133,6 +133,8 @@ func (s *KBStore) upsertMemory(ctx context.Context, opts MemoryUpsertOptions) (c
 			Scope:      opts.Scope,
 			Source:     opts.Source,
 			Importance: opts.Importance,
+			// UpdateDocument keeps the outdated column; keep the mirror in step.
+			Outdated: existing.Outdated,
 		}
 		mergedFM := MergeFrontMatter(existingFM, incomingFM)
 		if err := s.UpdateDocument(ctx, opts.FilePath, bodyContent, opts.Metadata); err != nil {
@@ -246,50 +248,7 @@ func (s *KBStore) upsertMemoryByKey(ctx context.Context, opts MemoryUpsertOption
 // GetMemoryByKey retrieves a document by its memory_key.
 // Returns nil, nil when no document with the key exists.
 func (s *KBStore) GetMemoryByKey(ctx context.Context, key string) (*Document, error) {
-	var doc Document
-	var metaJSON string
-	var memoryKey, memoryScope, source sql.NullString
-	var outdated sql.NullInt64
-	var expiresAt sql.NullTime
-	var hits sql.NullInt64
-	var importance sql.NullFloat64
-
-	err := s.db.QueryRowContext(ctx, `
-		SELECT id, file_path, content, metadata, created_at, updated_at,
-		       COALESCE(memory_key, ''), COALESCE(memory_scope, ''), COALESCE(outdated, 0),
-		       expires_at, COALESCE(hits, 0), COALESCE(importance, 0.5), COALESCE(source, '')
-		FROM kb_documents
-		WHERE memory_key = ?`,
-		key,
-	).Scan(&doc.ID, &doc.FilePath, &doc.Content, &metaJSON, &doc.CreatedAt, &doc.UpdatedAt,
-		&memoryKey, &memoryScope, &outdated, &expiresAt, &hits, &importance, &source)
-
-	if err != nil {
-		if err == sql.ErrNoRows {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("kb: get memory by key: %w", err)
-	}
-
-	doc.MemoryKey = memoryKey.String
-	doc.MemoryScope = memoryScope.String
-	doc.Source = source.String
-	doc.Outdated = outdated.Int64 != 0
-	if expiresAt.Valid {
-		t := expiresAt.Time
-		doc.ExpiresAt = &t
-	}
-	doc.Hits = int(hits.Int64)
-	doc.Importance = importance.Float64
-
-	if metaJSON != "" && metaJSON != "{}" {
-		if err := json.Unmarshal([]byte(metaJSON), &doc.Metadata); err != nil {
-			return nil, fmt.Errorf("kb: unmarshal metadata: %w", err)
-		}
-	}
-	doc.Tags = ExtractTagsFromMetadata(doc.Metadata)
-
-	return &doc, nil
+	return s.getDocumentWhere(ctx, `memory_key = ?`, key, "get memory by key")
 }
 
 // IncrementMemoryHits increments the hit counter for a document and extends its TTL.
