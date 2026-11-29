@@ -7,6 +7,7 @@ import (
 	"github.com/digiogithub/pando/internal/config"
 	"github.com/digiogithub/pando/internal/llm/tools/outputfilter"
 	"github.com/digiogithub/pando/internal/logging"
+	"github.com/digiogithub/pando/pkg/product"
 )
 
 var (
@@ -17,7 +18,7 @@ var (
 
 // projectFilterFile is the conventional project-local filter override path,
 // resolved relative to the working directory.
-const projectFilterFile = ".pando/filters.toml"
+func projectFilterFile() string { return filepath.Join(product.DirName(), "filters.toml") }
 
 // getOutputFilterEngine lazily builds the shared filter engine from the
 // embedded defaults plus any configured override paths and the project-local
@@ -61,7 +62,7 @@ func ResetOutputFilterEngine() {
 func outputFilterPaths() []string {
 	var paths []string
 	if wd := config.WorkingDirectory(); wd != "" {
-		paths = append(paths, filepath.Join(wd, projectFilterFile))
+		paths = append(paths, filepath.Join(wd, projectFilterFile()))
 	}
 	if cfg := config.Get(); cfg != nil {
 		paths = append(paths, cfg.Bash.OutputFilterPaths...)

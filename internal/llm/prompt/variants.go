@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/digiogithub/pando/pkg/product"
 )
 
 // Prompt template variants are human-authored files that compete with the
@@ -43,10 +45,10 @@ type VariantFile struct {
 func VariantRoots(workingDir string) []string {
 	var roots []string
 	if workingDir != "" {
-		roots = append(roots, filepath.Join(workingDir, ".pando", "prompts", "variants"))
+		roots = append(roots, filepath.Join(workingDir, product.DirName(), "prompts", "variants"))
 	}
 	if home, err := homeDir(); err == nil && home != "" {
-		roots = append(roots, filepath.Join(home, ".config", "pando", "prompts", "variants"))
+		roots = append(roots, filepath.Join(home, ".config", product.Name(), "prompts", "variants"))
 	}
 	return roots
 }

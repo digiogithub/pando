@@ -29,7 +29,7 @@ func pandoConfigHome() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("failed to resolve home directory: %w", err)
 	}
-	return filepath.Join(homeDir, ".config", appName), nil
+	return filepath.Join(homeDir, ".config", appName()), nil
 }
 
 func normalizeAgeKeySetName(name string) string {

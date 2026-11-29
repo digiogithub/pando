@@ -121,7 +121,7 @@ func setupCompletedMarkerPath() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, appName, "setup-completed"), nil
+	return filepath.Join(dir, appName(), "setup-completed"), nil
 }
 
 // SetupCompleted reports whether the first-run assistant was finished.
@@ -174,7 +174,7 @@ func defaultGlobalSetupConfigPath() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("failed to get home directory: %w", err)
 	}
-	return filepath.Join(homeDir, ".config", appName, localConfigFilename), nil
+	return filepath.Join(homeDir, ".config", appName(), localConfigFilename()), nil
 }
 
 // PrepareSetupScope makes sure the configuration file for the chosen scope
@@ -205,7 +205,7 @@ func PrepareSetupScope(scope string) (string, error) {
 		if IsHomeDirectory(cfg.WorkingDir) {
 			return "", fmt.Errorf("project settings cannot be created in the home directory; use global settings instead")
 		}
-		projectFile := filepath.Join(cfg.WorkingDir, localConfigFilename)
+		projectFile := filepath.Join(cfg.WorkingDir, localConfigFilename())
 		_, statErr := os.Stat(projectFile)
 		existed := statErr == nil
 		if err := InitializeProjectAt(cfg.WorkingDir); err != nil {

@@ -11,6 +11,7 @@ import (
 	"github.com/digiogithub/pando/internal/tui/styles"
 	"github.com/digiogithub/pando/internal/tui/theme"
 	"github.com/digiogithub/pando/internal/tui/util"
+	"github.com/digiogithub/pando/pkg/product"
 )
 
 // InitDialogCmp is a component that asks the user if they want to initialize
@@ -180,7 +181,7 @@ func (m InitDialogCmp) View() string {
 			Foreground(t.Text()).
 			Width(maxWidth).
 			Padding(1, 1, 0, 1).
-			Render(fmt.Sprintf("Generate .pando.toml in current directory?\n%s", cwd))
+			Render(fmt.Sprintf("Generate %s in current directory?\n%s", product.ConfigFileName("toml"), cwd))
 
 		configButtons := m.renderYesNo(t, baseStyle, maxWidth, m.configSelected, m.focusConfig)
 		sections = append(sections, configQuestion, configButtons)

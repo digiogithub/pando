@@ -3,6 +3,7 @@ package projects
 import (
 	"github.com/digiogithub/pando/internal/nativeui/app"
 	"github.com/digiogithub/pando/internal/nativeui/kit"
+	"github.com/digiogithub/pando/pkg/product"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -65,7 +66,7 @@ func (m *manager) Dialogs(c *ui.Context) {
 				ui.Text(c, app.ShortenPath(p.Path)).FontSize(tk.TextSM).Padding(8, 12).Radius(tk.RadiusSM).Background(tk.BgShell)
 				ui.Text(c, m.a.T("projects.initWizard.description")).FontSize(tk.TextSM).TextColor(tk.FgMuted)
 				for _, it := range [][2]string{
-					{".pando.toml", "config"}, {".pando/data/", "database"}, {".pando/mesnada/", "agents"}, {"agents/skills/", "skills"},
+					{product.ConfigFileName("toml"), "config"}, {product.DirName() + "/data/", "database"}, {product.DirName() + "/mesnada/", "agents"}, {"agents/skills/", "skills"},
 				} {
 					ui.Row(c).Gap(6).Children(func() {
 						ui.Text(c, "•").TextColor(tk.FgMuted)

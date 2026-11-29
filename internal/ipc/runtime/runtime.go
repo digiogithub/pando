@@ -27,6 +27,7 @@ import (
 	"github.com/digiogithub/pando/internal/ipc/failover"
 	"github.com/digiogithub/pando/internal/logging"
 	"github.com/digiogithub/pando/internal/sandbox/portguard"
+	"github.com/digiogithub/pando/pkg/product"
 )
 
 // pingMethod is a lightweight RPC the leader answers to prove its RPC loop is
@@ -109,7 +110,7 @@ func Bootstrap(ctx context.Context, workdir, instanceID string) (*BootstrapResul
 		// bus and run the singleton jobs twice.
 		logging.Error("IPC: another instance holds the lock but its lock file is unreadable; refusing to start a second leader",
 			"workdir", workdir,
-			"lock_file", filepath.Join(workdir, ".pando", "ipc.lock"),
+			"lock_file", filepath.Join(workdir, product.DirName(), "ipc.lock"),
 			"error", lockErr,
 			"hint", "if no other pando process is running for this directory, delete .pando/ipc.lock",
 		)

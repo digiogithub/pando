@@ -17,6 +17,7 @@ import (
 	"github.com/digiogithub/pando/internal/logging"
 	"github.com/digiogithub/pando/internal/tlsutil"
 	"github.com/digiogithub/pando/internal/version"
+	"github.com/digiogithub/pando/pkg/product"
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 )
@@ -109,7 +110,7 @@ func runAppMode(cmd *cobra.Command) error {
 	// Resolve TLS certificate: use provided files or auto-generate.
 	dataDir := config.Get().Data.Directory
 	if dataDir == "" {
-		dataDir = ".pando"
+		dataDir = product.DirName()
 	}
 	tlsCAFile := ""
 	if tlsCert == "" || tlsKey == "" {

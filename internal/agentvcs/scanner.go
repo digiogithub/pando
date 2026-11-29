@@ -12,6 +12,7 @@ import (
 	"github.com/digiogithub/pando/internal/fileutil"
 	"github.com/digiogithub/pando/internal/logging"
 	"github.com/digiogithub/pando/internal/search"
+	"github.com/digiogithub/pando/pkg/product"
 )
 
 const defaultMaxFileSize int64 = 256 * 1024 * 1024 // 256 MiB
@@ -159,6 +160,11 @@ func (sc *scanner) matchesExclude(relPath string, isDir bool) bool {
 }
 
 func isAlwaysSkipped(name string) bool {
+	// The state folder of the running product (pkg/product); ".pando" stays
+	// in the list so a composed build never snapshots a plain Pando's folder.
+	if strings.EqualFold(name, product.DirName()) {
+		return true
+	}
 	for _, skip := range alwaysSkipDirs {
 		if strings.EqualFold(name, skip) {
 			return true

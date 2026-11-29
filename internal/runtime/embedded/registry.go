@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/digiogithub/pando/pkg/product"
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
@@ -96,14 +97,14 @@ func ResolveCacheDir(cacheDir string) (string, error) {
 
 	homeDir, err := os.UserHomeDir()
 	if err == nil && strings.TrimSpace(homeDir) != "" {
-		return filepath.Join(homeDir, ".pando", "image-cache"), nil
+		return filepath.Join(homeDir, product.DirName(), "image-cache"), nil
 	}
 
 	wd, err := os.Getwd()
 	if err != nil {
 		return "", fmt.Errorf("resolve embedded image cache directory: %w", err)
 	}
-	return filepath.Join(wd, ".pando", "image-cache"), nil
+	return filepath.Join(wd, product.DirName(), "image-cache"), nil
 }
 
 // Pull downloads ref from the registry and persists it into the local OCI cache.

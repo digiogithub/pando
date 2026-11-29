@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/digiogithub/pando/pkg/product"
 )
 
 // DiscoveryPaths returns the ordered list of skill search paths (highest precedence first).
@@ -13,8 +15,8 @@ func DiscoveryPaths(workDir string) []string {
 	home, _ := os.UserHomeDir()
 
 	return []string{
-		filepath.Join(home, ".pando", "skills"),
-		filepath.Join(workDir, ".pando", "skills"),
+		filepath.Join(home, product.DirName(), "skills"),
+		filepath.Join(workDir, product.DirName(), "skills"),
 		filepath.Join(home, ".claude", "skills"),
 		filepath.Join(workDir, ".claude", "skills"),
 	}

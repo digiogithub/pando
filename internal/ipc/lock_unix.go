@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+
+	"github.com/digiogithub/pando/pkg/product"
 )
 
 // AcquireLock tries to acquire an exclusive flock on <workdir>/.pando/ipc.lock.
@@ -19,7 +21,7 @@ import (
 // holds it. If not primary, info contains the connection details of the running primary.
 // The caller must call ReleaseLock when done if isPrimary is true.
 func AcquireLock(workdir, instanceID string, pubPort, rpcPort int) (isPrimary bool, info *LockInfo, lockFile *os.File, err error) {
-	pandoDir := filepath.Join(workdir, ".pando")
+	pandoDir := filepath.Join(workdir, product.DirName())
 	if mkErr := os.MkdirAll(pandoDir, 0o700); mkErr != nil {
 		return false, nil, nil, fmt.Errorf("ipc: create .pando directory: %w", mkErr)
 	}

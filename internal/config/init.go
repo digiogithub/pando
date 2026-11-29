@@ -9,12 +9,6 @@ import (
 const (
 	// InitFlagFilename is the name of the file that indicates whether the project has been initialized
 	InitFlagFilename = "init"
-
-	// localConfigFilename is the default local config filename generated during first-run.
-	localConfigFilename = ".pando.toml"
-
-	// pandoDirName is the name of the pando data directory.
-	pandoDirName = ".pando"
 )
 
 // ProjectInitFlag represents the initialization status for a project directory
@@ -85,7 +79,7 @@ func HasPandoDirectory() bool {
 	if err != nil {
 		return false
 	}
-	info, err := os.Stat(filepath.Join(cwd, pandoDirName))
+	info, err := os.Stat(filepath.Join(cwd, pandoDirName()))
 	return err == nil && info.IsDir()
 }
 
@@ -681,7 +675,7 @@ func GenerateLocalConfigFile(template string) error {
 	if err != nil {
 		return fmt.Errorf("failed to get working directory: %w", err)
 	}
-	dest := filepath.Join(cwd, localConfigFilename)
+	dest := filepath.Join(cwd, localConfigFilename())
 	if _, statErr := os.Stat(dest); statErr == nil {
 		return fmt.Errorf("config file already exists at %s", dest)
 	}
@@ -726,7 +720,7 @@ You are a helpful, senior software engineer with deep knowledge of the codebase.
 // HasConfigFileAt returns true if a .pando.toml or .pando.json file exists
 // in the given directory. It does NOT search parent directories or profiles.
 func HasConfigFileAt(dir string) bool {
-	for _, name := range []string{".pando.toml", ".pando.json"} {
+	for _, name := range ConfigFileNames() {
 		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
 			return true
 		}
@@ -736,7 +730,7 @@ func HasConfigFileAt(dir string) bool {
 
 // HasPandoDirectoryAt returns true if the .pando/ subdirectory exists in dir.
 func HasPandoDirectoryAt(dir string) bool {
-	info, err := os.Stat(filepath.Join(dir, pandoDirName))
+	info, err := os.Stat(filepath.Join(dir, pandoDirName()))
 	return err == nil && info.IsDir()
 }
 
@@ -764,8 +758,8 @@ func InitializeProjectAt(dir string) error {
 		return fmt.Errorf("InitializeProjectAt: refusing to create project config in the home directory — use 'pando init --target profile' instead")
 	}
 
-	dataDir := filepath.Join(dir, pandoDirName, "data")
-	mesnadaDir := filepath.Join(dir, pandoDirName, "mesnada")
+	dataDir := filepath.Join(dir, pandoDirName(), "data")
+	mesnadaDir := filepath.Join(dir, pandoDirName(), "mesnada")
 	logsDir := filepath.Join(mesnadaDir, "logs")
 	personasDir := filepath.Join(mesnadaDir, "personas")
 	skillsDir := filepath.Join(dir, "agents", "skills")
@@ -778,7 +772,7 @@ func InitializeProjectAt(dir string) error {
 	}
 
 	// Write .pando.toml only when it does not already exist.
-	configPath := filepath.Join(dir, localConfigFilename)
+	configPath := filepath.Join(dir, localConfigFilename())
 	if _, err := os.Stat(configPath); os.IsNotExist(err) {
 		if err := os.WriteFile(configPath, []byte(DefaultConfigTemplate), 0644); err != nil {
 			return fmt.Errorf("InitializeProjectAt: write config file: %w", err)

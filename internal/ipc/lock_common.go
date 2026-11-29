@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/digiogithub/pando/pkg/product"
 )
 
 // LockInfo is stored inside the lock file so other instances can find this primary's ports.
@@ -31,7 +33,7 @@ const (
 
 // lockFilePath returns the path to the IPC lock file for the given workdir.
 func lockFilePath(workdir string) string {
-	return filepath.Join(workdir, ".pando", "ipc.lock")
+	return filepath.Join(workdir, product.DirName(), "ipc.lock")
 }
 
 // writeLockInfo serialises info into f, replacing its previous content.

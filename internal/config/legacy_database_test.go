@@ -14,7 +14,7 @@ func legacyLayout(t *testing.T, suffixes ...string) (workingDir string, legacyMa
 	t.Helper()
 
 	workingDir = t.TempDir()
-	legacyDir := filepath.Join(workingDir, pandoDirName)
+	legacyDir := filepath.Join(workingDir, pandoDirName())
 	if err := os.MkdirAll(legacyDir, 0o700); err != nil {
 		t.Fatalf("create legacy dir: %v", err)
 	}
@@ -68,7 +68,7 @@ func TestMigrateLegacyDatabaseMovesAllArtifacts(t *testing.T) {
 		t.Fatalf("result = %+v, want Migrated only", result)
 	}
 
-	currentMain := filepath.Join(workingDir, pandoDirName, "data", databaseFileName)
+	currentMain := filepath.Join(workingDir, pandoDirName(), "data", databaseFileName)
 	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
 		assertFileContent(t, currentMain+suffix, "legacy"+suffix)
 		assertMissing(t, legacyMain+suffix)
@@ -81,7 +81,7 @@ func TestMigrateLegacyDatabaseMovesAllArtifacts(t *testing.T) {
 func TestMigrateLegacyDatabaseKeepsCurrentAndCleansLegacy(t *testing.T) {
 	workingDir, legacyMain := legacyLayout(t, "", "-wal", "-shm")
 
-	currentMain := filepath.Join(workingDir, pandoDirName, "data", databaseFileName)
+	currentMain := filepath.Join(workingDir, pandoDirName(), "data", databaseFileName)
 	writeFile(t, currentMain, "current")
 	writeFile(t, currentMain+"-wal", "current-wal")
 
@@ -117,7 +117,7 @@ func TestMigrateLegacyDatabaseIsIdempotent(t *testing.T) {
 		t.Fatalf("result = %+v, want a no-op", result)
 	}
 
-	currentMain := filepath.Join(workingDir, pandoDirName, "data", databaseFileName)
+	currentMain := filepath.Join(workingDir, pandoDirName(), "data", databaseFileName)
 	assertFileContent(t, currentMain, "legacy")
 	assertFileContent(t, currentMain+"-wal", "legacy-wal")
 }
@@ -136,8 +136,8 @@ func TestMigrateLegacyDatabaseWithoutLegacyCreatesNothing(t *testing.T) {
 		t.Fatalf("result = %+v, want a no-op", result)
 	}
 
-	assertMissing(t, filepath.Join(workingDir, pandoDirName, "data"))
-	assertMissing(t, filepath.Join(workingDir, pandoDirName, "data", databaseFileName))
+	assertMissing(t, filepath.Join(workingDir, pandoDirName(), "data"))
+	assertMissing(t, filepath.Join(workingDir, pandoDirName(), "data", databaseFileName))
 }
 
 // TestMigrateLegacyDatabaseSamePathIsNoOp keeps compatibility with setups whose
@@ -145,7 +145,7 @@ func TestMigrateLegacyDatabaseWithoutLegacyCreatesNothing(t *testing.T) {
 func TestMigrateLegacyDatabaseSamePathIsNoOp(t *testing.T) {
 	workingDir, legacyMain := legacyLayout(t, "", "-wal")
 
-	result, err := MigrateLegacyProjectDatabase(workingDir, defaultDataDirectory)
+	result, err := MigrateLegacyProjectDatabase(workingDir, defaultDataDirectory())
 	if err != nil {
 		t.Fatalf("MigrateLegacyProjectDatabase: %v", err)
 	}
@@ -164,7 +164,7 @@ func TestMigrateLegacyDatabaseSamePathIsNoOp(t *testing.T) {
 func TestMigrateLegacyDatabaseSidecarConflictFails(t *testing.T) {
 	workingDir, legacyMain := legacyLayout(t, "", "-wal")
 
-	currentMain := filepath.Join(workingDir, pandoDirName, "data", databaseFileName)
+	currentMain := filepath.Join(workingDir, pandoDirName(), "data", databaseFileName)
 	writeFile(t, currentMain+"-wal", "target-wal")
 
 	if _, err := MigrateLegacyProjectDatabase(workingDir, "./.pando/data"); err == nil {
@@ -182,7 +182,7 @@ func TestMigrateLegacyDatabaseSidecarConflictFails(t *testing.T) {
 func TestMigrateLegacyDatabaseRejectsDirectoryArtifact(t *testing.T) {
 	workingDir, legacyMain := legacyLayout(t, "")
 
-	currentMain := filepath.Join(workingDir, pandoDirName, "data", databaseFileName)
+	currentMain := filepath.Join(workingDir, pandoDirName(), "data", databaseFileName)
 	writeFile(t, currentMain, "current")
 	if err := os.MkdirAll(legacyMain+"-wal", 0o700); err != nil {
 		t.Fatalf("create directory artifact: %v", err)
@@ -220,7 +220,7 @@ func TestLoadMigratesLegacyDatabase(t *testing.T) {
 		t.Fatalf("data directory = %q, want ./.pando/data", loaded.Data.Directory)
 	}
 
-	currentMain := filepath.Join(workingDir, pandoDirName, "data", databaseFileName)
+	currentMain := filepath.Join(workingDir, pandoDirName(), "data", databaseFileName)
 	assertFileContent(t, currentMain, "legacy")
 	assertFileContent(t, currentMain+"-wal", "legacy-wal")
 	assertMissing(t, legacyMain)

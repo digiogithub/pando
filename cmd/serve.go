@@ -20,6 +20,7 @@ import (
 	"github.com/digiogithub/pando/internal/logging"
 	"github.com/digiogithub/pando/internal/tlsutil"
 	"github.com/digiogithub/pando/internal/version"
+	"github.com/digiogithub/pando/pkg/product"
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 )
@@ -133,7 +134,7 @@ This is the backend for the Pando Desktop/Web UI.`,
 
 		dataDir := config.Get().Data.Directory
 		if dataDir == "" {
-			dataDir = ".pando"
+			dataDir = product.DirName()
 		}
 
 		// Resolve TLS certificate: use provided files or auto-generate.

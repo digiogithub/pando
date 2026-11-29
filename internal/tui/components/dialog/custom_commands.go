@@ -10,6 +10,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/digiogithub/pando/internal/config"
 	"github.com/digiogithub/pando/internal/tui/util"
+	"github.com/digiogithub/pando/pkg/product"
 )
 
 // Command prefix constants
@@ -41,7 +42,7 @@ func LoadCustomCommands() ([]Command, error) {
 	}
 
 	if xdgConfigHome != "" {
-		userCommandsDir := filepath.Join(xdgConfigHome, "pando", "commands")
+		userCommandsDir := filepath.Join(xdgConfigHome, product.Name(), "commands")
 		userCommands, err := loadCommandsFromDir(userCommandsDir, UserCommandPrefix)
 		if err != nil {
 			// Log error but continue - we'll still try to load other commands
@@ -54,7 +55,7 @@ func LoadCustomCommands() ([]Command, error) {
 	// Load commands from $HOME/.pando/commands
 	home, err := os.UserHomeDir()
 	if err == nil {
-		homeCommandsDir := filepath.Join(home, ".pando", "commands")
+		homeCommandsDir := filepath.Join(home, product.DirName(), "commands")
 		homeCommands, err := loadCommandsFromDir(homeCommandsDir, UserCommandPrefix)
 		if err != nil {
 			// Log error but continue - we'll still try to load other commands

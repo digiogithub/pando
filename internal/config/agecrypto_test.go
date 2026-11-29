@@ -176,7 +176,7 @@ func TestLoadOrCreateAgeKeyManagerStoresKeysInUserPandoPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pandoAgeKeyPaths() error = %v", err)
 	}
-	if !strings.HasPrefix(keyDir, filepath.Join(home, ".config", appName)) {
+	if !strings.HasPrefix(keyDir, filepath.Join(home, ".config", appName())) {
 		t.Fatalf("key dir %q not under user pando path", keyDir)
 	}
 	if _, err := os.Stat(publicKeyPath); err != nil {

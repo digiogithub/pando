@@ -8,6 +8,7 @@ import (
 	"github.com/digiogithub/pando/internal/tui/styles"
 	"github.com/digiogithub/pando/internal/tui/theme"
 	"github.com/digiogithub/pando/internal/tui/util"
+	"github.com/digiogithub/pando/pkg/product"
 )
 
 // ProjectInitYesMsg is fired when the user confirms project initialization.
@@ -112,7 +113,7 @@ func (d *projectInitConfirmDialogCmp) View() string {
 		Width(dialogWidth).
 		Padding(0, 1).
 		Foreground(t.TextMuted()).
-		Render("Create .pando.toml and directory structure?")
+		Render("Create " + product.ConfigFileName("toml") + " and directory structure?")
 
 	footer := baseStyle.
 		Width(dialogWidth).

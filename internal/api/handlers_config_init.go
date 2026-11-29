@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/digiogithub/pando/internal/config"
+	"github.com/digiogithub/pando/pkg/product"
 )
 
 // handleConfigInitStatus handles GET /api/v1/config/init-status.
@@ -32,7 +33,7 @@ func (s *Server) handleConfigGenerate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusCreated, map[string]string{
-		"path":    ".pando.toml",
+		"path":    product.ConfigFileName("toml"),
 		"message": "Config file generated. Configure your providers and models in Settings.",
 	})
 }

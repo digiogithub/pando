@@ -9,6 +9,7 @@ import (
 
 	"github.com/digiogithub/pando/internal/config"
 	"github.com/digiogithub/pando/internal/logging"
+	"github.com/digiogithub/pando/pkg/product"
 	"github.com/spf13/cobra"
 )
 
@@ -517,9 +518,9 @@ func runProjectInit(projectDir string, force bool) error {
 
 	fmt.Printf("\nInitialising Pando project in: %s\n\n", projectDir)
 
-	configPath := filepath.Join(projectDir, ".pando.toml")
-	dataDir := filepath.Join(projectDir, ".pando", "data")
-	mesnadaDir := filepath.Join(projectDir, ".pando", "mesnada")
+	configPath := filepath.Join(projectDir, product.ConfigFileName("toml"))
+	dataDir := filepath.Join(projectDir, product.DirName(), "data")
+	mesnadaDir := filepath.Join(projectDir, product.DirName(), "mesnada")
 	logsDir := filepath.Join(mesnadaDir, "logs")
 	personasDir := filepath.Join(mesnadaDir, "personas")
 	skillsDir := filepath.Join(projectDir, "agents", "skills")
@@ -555,8 +556,8 @@ func runProfileInit(force bool) error {
 		return fmt.Errorf("failed to determine home directory: %w", err)
 	}
 
-	profileDir := filepath.Join(homeDir, ".config", "pando")
-	configPath := filepath.Join(profileDir, ".pando.toml")
+	profileDir := filepath.Join(homeDir, ".config", product.Name())
+	configPath := filepath.Join(profileDir, product.ConfigFileName("toml"))
 	dataDir := filepath.Join(profileDir, "data")
 	personasDir := filepath.Join(profileDir, "personas")
 	skillsDir := filepath.Join(profileDir, "skills")

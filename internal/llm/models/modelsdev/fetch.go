@@ -15,6 +15,7 @@ import (
 
 	"github.com/digiogithub/pando/internal/logging"
 	"github.com/digiogithub/pando/internal/version"
+	"github.com/digiogithub/pando/pkg/product"
 )
 
 const (
@@ -23,7 +24,6 @@ const (
 	// so the whole payload (~3 MB) is fetched once and indexed in memory.
 	catalogURL = "https://models.dev/api.json"
 
-	cacheFileName = ".pando_modelsdev.json"
 	// cacheTTL bounds how long the on-disk copy is served without refetching.
 	// Pricing changes rarely, and a stale copy is still infinitely better than
 	// no cost data at all.
@@ -172,7 +172,7 @@ func cacheFilePath() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(home, cacheFileName), nil
+	return filepath.Join(home, cacheFileName()), nil
 }
 
 func readDiskCache() (diskCache, error) {
@@ -211,3 +211,7 @@ func writeDiskCache(payload []byte) {
 		logging.Debug("failed to persist models.dev cache", "error", err)
 	}
 }
+
+// cacheFileName is ~/.pando_modelsdev.json; the prefix follows the product
+// identity (pkg/product).
+func cacheFileName() string { return "." + product.Name() + "_modelsdev.json" }

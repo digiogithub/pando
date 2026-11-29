@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/digiogithub/pando/pkg/product"
 )
 
 // commandDir pairs a directory holding custom command markdown files with the
@@ -29,11 +31,11 @@ func customCommandDirs(dataDir string) []commandDir {
 		}
 	}
 	if xdgConfigHome != "" {
-		dirs = append(dirs, commandDir{Dir: filepath.Join(xdgConfigHome, "pando", "commands"), Prefix: "user:"})
+		dirs = append(dirs, commandDir{Dir: filepath.Join(xdgConfigHome, product.Name(), "commands"), Prefix: "user:"})
 	}
 
 	if home, err := os.UserHomeDir(); err == nil {
-		dirs = append(dirs, commandDir{Dir: filepath.Join(home, ".pando", "commands"), Prefix: "user:"})
+		dirs = append(dirs, commandDir{Dir: filepath.Join(home, product.DirName(), "commands"), Prefix: "user:"})
 	}
 
 	return dirs

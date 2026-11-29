@@ -4,9 +4,13 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+
+	"github.com/digiogithub/pando/pkg/product"
 )
 
-const cacheFileName = ".pando_models.json"
+// cacheFileName is ~/.pando_models.json; the prefix follows the product
+// identity (pkg/product).
+func cacheFileName() string { return "." + product.Name() + "_models.json" }
 
 // cacheSchemaVersion guards the on-disk model cache against entries written by a
 // build that did not persist a field the current code depends on. A cache whose
@@ -36,7 +40,7 @@ func cacheFilePath() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(home, cacheFileName), nil
+	return filepath.Join(home, cacheFileName()), nil
 }
 
 // SaveModelCache saves dynamically discovered models to a local cache file.

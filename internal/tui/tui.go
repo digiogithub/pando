@@ -40,6 +40,7 @@ import (
 	"github.com/digiogithub/pando/internal/tui/util"
 	tuizone "github.com/digiogithub/pando/internal/tui/zone"
 	"github.com/digiogithub/pando/internal/userinput"
+	"github.com/digiogithub/pando/pkg/product"
 	"go.dalton.dog/bubbleup"
 )
 
@@ -308,7 +309,7 @@ func (a appModel) Init() tea.Cmd {
 			if err := config.GenerateLocalConfigFile(config.DefaultConfigTemplate); err != nil {
 				return util.InfoMsg{Type: util.InfoTypeError, Msg: "Failed to generate config: " + err.Error()}
 			}
-			return dialog.ConfigGeneratedMsg{Path: ".pando.toml"}
+			return dialog.ConfigGeneratedMsg{Path: product.ConfigFileName("toml")}
 		}
 
 		shouldShow, err := config.ShouldShowInitDialog()
@@ -876,7 +877,7 @@ func (a appModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if err := config.GenerateLocalConfigFile(config.DefaultConfigTemplate); err != nil {
 				cmds = append(cmds, util.ReportError(err))
 			} else {
-				cmds = append(cmds, util.CmdHandler(dialog.ConfigGeneratedMsg{Path: ".pando.toml"}))
+				cmds = append(cmds, util.CmdHandler(dialog.ConfigGeneratedMsg{Path: product.ConfigFileName("toml")}))
 			}
 		}
 
