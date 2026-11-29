@@ -144,7 +144,10 @@ func TestPersistentShellRespawnsOnPolicyChangeKeepingCwd(t *testing.T) {
 	if w.Calls() != 1 {
 		t.Fatalf("wrapper calls = %d, want 1 (disabled policy is not wrapped)", w.Calls())
 	}
-	if got := mustExec(t, second, "pwd"); got != sub {
+	// Compare resolved paths: on macOS the temp dir lives under /var, a
+	// symlink to /private/var, and the re-spawned shell starts in the
+	// resolved form of the same directory.
+	if got := mustExec(t, second, "pwd"); !sameDir(t, got, sub) {
 		t.Fatalf("cwd after re-spawn = %q, want %q", got, sub)
 	}
 	if got := mustExec(t, second, `echo "$FAKE_API_KEY"`); got != "super-secret" {
@@ -165,7 +168,7 @@ func TestPersistentShellRespawnsOnPolicyChangeKeepingCwd(t *testing.T) {
 		t.Fatalf("re-enabling must re-spawn a wrapped shell (same=%v active=%v calls=%d)",
 			third == second, third.Sandbox().Active(), w.Calls())
 	}
-	if got := mustExec(t, third, "pwd"); got != sub {
+	if got := mustExec(t, third, "pwd"); !sameDir(t, got, sub) {
 		t.Fatalf("cwd after second re-spawn = %q, want %q", got, sub)
 	}
 }
@@ -236,4 +239,16 @@ func TestPersistentShellInterruptKillsGroupBehindLauncher(t *testing.T) {
 	if got := mustExec(t, next, "echo alive"); got != "alive" {
 		t.Fatalf("re-spawned shell output = %q", got)
 	}
+}
+
+// sameDir reports whether a and b name the same directory once symlinks are
+// resolved.
+func sameDir(t *testing.T, a, b string) bool {
+	t.Helper()
+	ra, errA := filepath.EvalSymlinks(a)
+	rb, errB := filepath.EvalSymlinks(b)
+	if errA != nil || errB != nil {
+		return a == b
+	}
+	return ra == rb
 }

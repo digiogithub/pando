@@ -261,7 +261,9 @@ func TestSeatbeltNetwork(t *testing.T) {
 	go sbE2EAcceptAll(uln)
 
 	tcp := fmt.Sprintf("nc -z -w 3 127.0.0.1 %d", port)
-	unix := fmt.Sprintf("nc -U -z %q", sock)
+	// macOS nc exits 1 for "-U -z" even when the connect succeeds, so probe
+	// with a real connect: the server closes at once and nc exits 0.
+	unix := fmt.Sprintf("nc -U %q </dev/null", sock)
 
 	allowed := sbE2EPolicy(ModeWorkspaceWrite, NetworkAllowed, ws)
 	sbE2EMustRun(t, w, allowed, tcp)
