@@ -10,6 +10,7 @@ import (
 	"github.com/digiogithub/pando/internal/config"
 	"github.com/digiogithub/pando/internal/procgroup"
 	"github.com/digiogithub/pando/internal/sandbox"
+	"github.com/digiogithub/pando/pkg/product"
 )
 
 // sandboxExtraRoots returns the extra directories bin's own CLI needs
@@ -68,10 +69,14 @@ type subagentSandboxOpts struct {
 // AllowOwnControlPlane un-protects for a nested Pando's own project. Keep in
 // sync with internal/sandbox's own project-level protected paths (workspace
 // data/config only; global and git entries are untouched).
-var pandoControlPlaneBasenames = map[string]bool{
-	".pando":      true,
-	".pando.toml": true,
-	".pando.json": true,
+//
+// The names follow the product identity (pkg/product), so this is a function.
+func pandoControlPlaneBasenames() map[string]bool {
+	return map[string]bool{
+		product.DirName():              true,
+		product.ConfigFileName("toml"): true,
+		product.ConfigFileName("json"): true,
+	}
 }
 
 // wrapSubagentCmd applies the sandbox to a mesnada external-agent spawn,
@@ -115,7 +120,7 @@ func wrapSubagentCmd(cmd *exec.Cmd, bin, workspace string, opts subagentSandboxO
 		ws := p.Workspace
 		kept := make([]string, 0, len(p.ProtectedPaths))
 		for _, pp := range p.ProtectedPaths {
-			if filepath.Dir(pp) == ws && pandoControlPlaneBasenames[filepath.Base(pp)] {
+			if filepath.Dir(pp) == ws && pandoControlPlaneBasenames()[filepath.Base(pp)] {
 				continue
 			}
 			kept = append(kept, pp)

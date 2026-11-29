@@ -14,6 +14,7 @@ import (
 	"github.com/digiogithub/pando/internal/db"
 	"github.com/digiogithub/pando/internal/logging"
 	"github.com/digiogithub/pando/internal/tlsutil"
+	"github.com/digiogithub/pando/pkg/product"
 	"github.com/spf13/cobra"
 )
 
@@ -162,7 +163,7 @@ func runAGUIServe(cmd *cobra.Command, _ []string) error {
 	if !noTLS && (tlsCert == "" || tlsKey == "") {
 		dataDir := cfg.Data.Directory
 		if dataDir == "" {
-			dataDir = ".pando"
+			dataDir = product.DirName()
 		}
 		certPaths, certErr := tlsutil.EnsureCert(config.TLSCertDir(dataDir))
 		if certErr != nil {

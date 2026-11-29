@@ -35,16 +35,17 @@ func CanonicalProjectPath(p string) string {
 }
 
 // GlobalConfigDir returns the user-level Pando configuration directory.
-// Follows XDG Base Directory spec: $XDG_CONFIG_HOME/pando or ~/.config/pando.
+// Follows XDG Base Directory spec: $XDG_CONFIG_HOME/pando or ~/.config/pando
+// ("pando" is the product name, see pkg/product).
 func GlobalConfigDir() string {
 	if xdg := os.Getenv("XDG_CONFIG_HOME"); xdg != "" {
-		return filepath.Join(xdg, "pando")
+		return filepath.Join(xdg, appName())
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(home, ".config", "pando")
+	return filepath.Join(home, ".config", appName())
 }
 
 // TLSCertDir returns the directory holding Pando's local CA and server

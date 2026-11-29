@@ -28,6 +28,8 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+
+	"github.com/digiogithub/pando/pkg/product"
 )
 
 // EnvGhosttyVT is the variable MyGo's terminal plugin reads for the path of
@@ -70,7 +72,7 @@ func Install() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	p, err := install(files, path.Join(embedDir, ghosttyVTName(runtime.GOOS)), filepath.Join(cache, "pando", "natives"))
+	p, err := install(files, path.Join(embedDir, ghosttyVTName(runtime.GOOS)), filepath.Join(cache, product.Name(), "natives"))
 	if err != nil || p == "" {
 		return "", err
 	}

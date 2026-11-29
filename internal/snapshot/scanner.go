@@ -12,6 +12,7 @@ import (
 	"github.com/digiogithub/pando/internal/fileutil"
 	"github.com/digiogithub/pando/internal/logging"
 	"github.com/digiogithub/pando/internal/search"
+	"github.com/digiogithub/pando/pkg/product"
 )
 
 const (
@@ -160,6 +161,11 @@ func (sc *scanner) scan(rootDir string) ([]SnapshotFile, error) {
 // isAlwaysSkipped returns true when the directory name should unconditionally
 // be excluded from snapshots.
 func isAlwaysSkipped(name string) bool {
+	// The state folder of the running product (pkg/product); ".pando" stays
+	// in the list so a composed build never snapshots a plain Pando's folder.
+	if strings.EqualFold(name, product.DirName()) {
+		return true
+	}
 	for _, skip := range alwaysSkipDirs {
 		if strings.EqualFold(name, skip) {
 			return true

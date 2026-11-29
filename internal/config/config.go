@@ -25,6 +25,7 @@ import (
 	"github.com/digiogithub/pando/internal/llm/models"
 	"github.com/digiogithub/pando/internal/llm/models/modelsdev"
 	"github.com/digiogithub/pando/internal/logging"
+	"github.com/digiogithub/pando/pkg/product"
 	"github.com/spf13/viper"
 )
 
@@ -2024,14 +2025,12 @@ func (c *Config) CavemanDefaultMode() string {
 
 // Application constants
 const (
-	defaultDataDirectory = ".pando"
 	// defaultDesignOutputDir is the project-relative directory holding design
 	// artifacts. "designer" (not "design") avoids colliding with the bundled
 	// design-system examples shipped in design/.
 	defaultDesignOutputDir = "designer"
 	defaultDesignSystemDir = "_system"
 	defaultLogLevel        = "info"
-	appName                = "pando"
 
 	MaxTokensFallbackDefault = 4096
 )
@@ -2264,6 +2263,10 @@ func Load(workingDir string, debug bool, logFile ...string) (*Config, error) {
 		LSP:        make(map[string]LSPConfig),
 	}
 
+	// A registered product may import a legacy user-level layout before the
+	// user config is read (pkg/product). No-op for plain Pando.
+	product.Adopt("")
+
 	configureViper()
 	setDefaults(debug)
 
@@ -2461,12 +2464,12 @@ func Load(workingDir string, debug bool, logFile ...string) (*Config, error) {
 	switch {
 	case legacyDatabase.Migrated:
 		logging.Info("Migrated legacy project database",
-			"from", filepath.Join(cfg.WorkingDir, pandoDirName, databaseFileName),
+			"from", filepath.Join(cfg.WorkingDir, pandoDirName(), databaseFileName),
 			"to", filepath.Join(cfg.Data.Directory, databaseFileName),
 		)
 	case legacyDatabase.Cleaned:
 		logging.Info("Removed obsolete project database",
-			"path", filepath.Join(cfg.WorkingDir, pandoDirName, databaseFileName),
+			"path", filepath.Join(cfg.WorkingDir, pandoDirName(), databaseFileName),
 			"current", filepath.Join(cfg.Data.Directory, databaseFileName),
 		)
 	}
@@ -2606,11 +2609,11 @@ func readLegacyGlobalConfig(path string) error {
 // By not setting SetConfigType, Viper auto-detects the format from the file
 // extension, supporting both .json and .toml (and other formats).
 func configureViper() {
-	viper.SetConfigName(fmt.Sprintf(".%s", appName))
+	viper.SetConfigName(fmt.Sprintf(".%s", appName()))
 	viper.AddConfigPath("$HOME")
-	viper.AddConfigPath(fmt.Sprintf("$XDG_CONFIG_HOME/%s", appName))
-	viper.AddConfigPath(fmt.Sprintf("$HOME/.config/%s", appName))
-	viper.SetEnvPrefix(strings.ToUpper(appName))
+	viper.AddConfigPath(fmt.Sprintf("$XDG_CONFIG_HOME/%s", appName()))
+	viper.AddConfigPath(fmt.Sprintf("$HOME/.config/%s", appName()))
+	viper.SetEnvPrefix(product.EnvPrefix())
 	// PANDO_SANDBOX is a mode override read by sandbox.Resolve, not a
 	// document for the "sandbox" section. Left to AutomaticEnv it would
 	// shadow every sandbox.* key from the files (viper treats a set parent
@@ -2640,7 +2643,7 @@ func setDefaults(debug bool) {
 	viper.SetDefault("openlit.serviceName", "pando")
 	viper.SetDefault("openlit.insecure", true)
 
-	viper.SetDefault("data.directory", defaultDataDirectory)
+	viper.SetDefault("data.directory", defaultDataDirectory())
 	viper.SetDefault("contextPaths", defaultContextPaths)
 	viper.SetDefault("skills.enabled", true)
 	viper.SetDefault("skillsCatalog.enabled", true)
@@ -3183,9 +3186,9 @@ func resolveLegacyGlobalConfigPath() (string, error) {
 	searchDirs := make([]string, 0, 2)
 	xdgConfigHome := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME"))
 	if xdgConfigHome != "" {
-		searchDirs = append(searchDirs, filepath.Join(xdgConfigHome, appName))
+		searchDirs = append(searchDirs, filepath.Join(xdgConfigHome, appName()))
 	}
-	homeConfigDir := filepath.Join(homeDir, ".config", appName)
+	homeConfigDir := filepath.Join(homeDir, ".config", appName())
 	if len(searchDirs) == 0 || searchDirs[len(searchDirs)-1] != homeConfigDir {
 		searchDirs = append(searchDirs, homeConfigDir)
 	}
@@ -4450,7 +4453,7 @@ func updateConfigFileAt(resolvePath func() (string, error), updateCfg func(confi
 		if err != nil {
 			return fmt.Errorf("failed to get home directory: %w", err)
 		}
-		configFile = filepath.Join(homeDir, fmt.Sprintf(".%s.json", appName))
+		configFile = filepath.Join(homeDir, fmt.Sprintf(".%s.json", appName()))
 	}
 
 	data, err := os.ReadFile(configFile)
@@ -4605,7 +4608,7 @@ func resolveGlobalConfigFilePath() (string, error) {
 	}
 
 	for _, extension := range []string{"toml", "json"} {
-		defaultConfig := filepath.Join(homeDir, fmt.Sprintf(".%s.%s", appName, extension))
+		defaultConfig := filepath.Join(homeDir, fmt.Sprintf(".%s.%s", appName(), extension))
 		if _, err := os.Stat(defaultConfig); err == nil {
 			return defaultConfig, nil
 		} else if err != nil && !os.IsNotExist(err) {
@@ -4660,7 +4663,7 @@ func stripTelemetryKey(data []byte, format string) ([]byte, error) {
 // file — the only file allowed to carry a persisted [Telemetry] section (see
 // the write-time guard in updateConfigFileAt). Mirrors
 // updateConfigFileAt's own "resolver returned empty -> default to
-// $HOME/.appName.json" fallback, so the comparison is correct even on a
+// $HOME/.<name>.json" fallback, so the comparison is correct even on a
 // fresh machine with no config file anywhere yet. Errors resolving the
 // global path are treated conservatively as "not global", so telemetry is
 // stripped rather than risk writing it to the wrong file.
@@ -4674,7 +4677,7 @@ func isGlobalConfigFilePath(path string) bool {
 		if herr != nil {
 			return false
 		}
-		global = filepath.Join(homeDir, fmt.Sprintf(".%s.json", appName))
+		global = filepath.Join(homeDir, fmt.Sprintf(".%s.json", appName()))
 	}
 	return path != "" && path == global
 }

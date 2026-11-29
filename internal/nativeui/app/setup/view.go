@@ -7,6 +7,7 @@ import (
 
 	"github.com/digiogithub/pando/internal/nativeui/client"
 	"github.com/digiogithub/pando/internal/nativeui/kit"
+	"github.com/digiogithub/pando/pkg/product"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -129,7 +130,7 @@ func (w *wizard) scopeStep(c *ui.Context, t *kit.Tokens) {
 	ui.Text(c, w.t("scope.intro")).FontSize(t.TextSM).TextColor(t.FgMuted)
 	ui.Text(c, shorten(st.WorkingDir)).FontSize(t.TextXS).Font("monospace").Padding(6, 10).
 		Radius(t.RadiusSM).Background(t.BgShell)
-	gp := cmp.Or(st.GlobalConfigPath, st.DefaultGlobalConfigPath, "~/.config/pando/.pando.toml")
+	gp := cmp.Or(st.GlobalConfigPath, st.DefaultGlobalConfigPath, "~/.config/"+product.Name()+"/"+product.ConfigFileName("toml"))
 	if choiceCard(c, "scope:global", w.scope == "global", false, kit.IconHome, w.t("scope.global"), w.t("scope.default"),
 		w.t("scope.globalHint"), shorten(gp)) {
 		w.scope = "global"
@@ -139,7 +140,7 @@ func (w *wizard) scopeStep(c *ui.Context, t *kit.Tokens) {
 		hint = w.t("scope.projectHome")
 	}
 	if choiceCard(c, "scope:project", w.scope == "project", st.IsHomeDir, kit.IconFolder, w.t("scope.project"), "",
-		hint, shorten(st.WorkingDir+"/.pando.toml")) {
+		hint, shorten(st.WorkingDir+"/"+product.ConfigFileName("toml"))) {
 		w.scope = "project"
 	}
 	w.errNotice(c)

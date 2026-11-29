@@ -18,6 +18,7 @@ import (
 
 	"github.com/digiogithub/pando/internal/config"
 	"github.com/digiogithub/pando/internal/db"
+	"github.com/digiogithub/pando/pkg/product"
 )
 
 // Learned skills are reviewable files under <workdir>/.pando/skills/learned/.
@@ -77,7 +78,7 @@ type skillFrontMatter struct {
 
 // LearnedSkillsDir returns the directory holding the learned-skill files.
 func LearnedSkillsDir(workDir string) string {
-	return filepath.Join(workDir, ".pando", "skills", "learned")
+	return filepath.Join(workDir, product.DirName(), "skills", "learned")
 }
 
 // ValidSkillStatus reports whether s is a skill review state.

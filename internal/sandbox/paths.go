@@ -3,6 +3,8 @@ package sandbox
 import (
 	"path/filepath"
 	"strings"
+
+	"github.com/digiogithub/pando/pkg/product"
 )
 
 // pathEnv is the environment/home view the path tables are computed from.
@@ -195,9 +197,9 @@ func systemReadRoots(e pathEnv) []string {
 func globalConfigDirs(e pathEnv) []string {
 	var dirs []string
 	if xdg := e.absEnv("XDG_CONFIG_HOME"); xdg != "" {
-		dirs = append(dirs, filepath.Join(xdg, "pando"))
+		dirs = append(dirs, filepath.Join(xdg, product.Name()))
 	}
-	dirs = append(dirs, e.inHome(".config", "pando"))
+	dirs = append(dirs, e.inHome(".config", product.Name()))
 	return dirs
 }
 
@@ -209,9 +211,9 @@ func protectedPaths(e pathEnv, workspace, dataDir, localConfigFile string) []str
 	var out []string
 	if workspace != "" {
 		out = append(out,
-			filepath.Join(workspace, ".pando"),
-			filepath.Join(workspace, ".pando.toml"),
-			filepath.Join(workspace, ".pando.json"),
+			filepath.Join(workspace, product.DirName()),
+			filepath.Join(workspace, product.ConfigFileName("toml")),
+			filepath.Join(workspace, product.ConfigFileName("json")),
 			filepath.Join(workspace, ".git", "hooks"),
 			filepath.Join(workspace, ".git", "config"),
 		)
@@ -223,7 +225,7 @@ func protectedPaths(e pathEnv, workspace, dataDir, localConfigFile string) []str
 		out = append(out, absUnder(workspace, dataDir, e.goos))
 	}
 	for _, ext := range []string{"toml", "json", "yaml", "yml"} {
-		if p := e.inHome(".pando." + ext); p != "" {
+		if p := e.inHome(product.ConfigFileName(ext)); p != "" {
 			out = append(out, p)
 		}
 	}

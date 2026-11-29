@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/digiogithub/pando/pkg/product"
 )
 
 // ErrSkillAlreadyInstalled is returned when a skill is already installed at the target location.
@@ -66,11 +68,11 @@ func IsSkillInstalled(skillName, targetDir string) bool {
 // Otherwise returns ~/.pando/skills/.
 func ResolveSkillsDir(projectLocal bool) string {
 	if projectLocal {
-		return filepath.Join(".pando", "skills")
+		return filepath.Join(product.DirName(), "skills")
 	}
 	homeDir, err := os.UserHomeDir()
 	if err != nil {
-		return filepath.Join(".pando", "skills")
+		return filepath.Join(product.DirName(), "skills")
 	}
-	return filepath.Join(homeDir, ".pando", "skills")
+	return filepath.Join(homeDir, product.DirName(), "skills")
 }

@@ -24,6 +24,7 @@ import (
 	"github.com/digiogithub/pando/internal/procgroup"
 	"github.com/digiogithub/pando/internal/pubsub"
 	"github.com/digiogithub/pando/internal/tlsutil"
+	"github.com/digiogithub/pando/pkg/product"
 )
 
 const (
@@ -780,7 +781,7 @@ func (m *Manager) webTLSCertPaths() (tlsutil.CertPaths, error) {
 
 	dataDir := m.webTLSDataDir
 	if dataDir == "" {
-		dataDir = ".pando"
+		dataDir = product.DirName()
 		if cfg := config.Get(); cfg != nil && cfg.Data.Directory != "" {
 			dataDir = cfg.Data.Directory
 		}

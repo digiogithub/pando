@@ -25,6 +25,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/digiogithub/pando/pkg/product"
 )
 
 // Header names and values of the Pando API.
@@ -116,7 +118,7 @@ func DefaultCAFile() string {
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(home, ".config", "pando", "tls", "ca.crt")
+	return filepath.Join(home, ".config", product.Name(), "tls", "ca.crt")
 }
 
 // New returns a client for opts.BaseURL.

@@ -36,7 +36,7 @@ func MigrateLegacyProjectDatabase(workingDir string, dataDirectory string) (Lega
 		return result, nil
 	}
 
-	legacyMain := filepath.Clean(filepath.Join(workingDir, pandoDirName, databaseFileName))
+	legacyMain := filepath.Clean(filepath.Join(workingDir, pandoDirName(), databaseFileName))
 
 	currentDir := dataDirectory
 	if !filepath.IsAbs(currentDir) {

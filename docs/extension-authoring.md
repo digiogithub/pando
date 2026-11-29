@@ -340,6 +340,54 @@ This is entitlement gating, not tamper protection. A binary handed to a customer
 is in their hands. The protection that matters is that enterprise source lives
 in a private module.
 
+## Product identity
+
+A composed build that ships as its own product, rather than as Pando with extra
+features, registers a product identity with `pkg/product`. The core derives every
+configuration and data location from it, so the product never reads or writes the
+files of a plain Pando on the same machine:
+
+| Location | Default (`pando`) | Registered `acme` |
+| --- | --- | --- |
+| Project and home config file | `.pando.toml`, `.pando.json` | `.acme.toml`, `.acme.json` |
+| Project state (database, Mesnada, locks, caches) | `<project>/.pando/` | `<project>/.acme/` |
+| User state (skills, commands, image cache) | `~/.pando/` | `~/.acme/` |
+| User config (age keys, profile config, templates, LSP, TLS, tokens) | `$XDG_CONFIG_HOME/pando` or `~/.config/pando` | `$XDG_CONFIG_HOME/acme` or `~/.config/acme` |
+
+```go
+package acme
+
+import "github.com/digiogithub/pando/pkg/product"
+
+func init() {
+	product.Register(product.Identity{
+		Name:        "acme",
+		DisplayName: "Acme",
+		Adopt:       importLegacyLayout, // optional
+	})
+}
+```
+
+Rules:
+
+- Register from `init()`, before the core loads any configuration. A binary is one
+  product: registering the same `Name` again is a no-op, a different `Name`
+  panics, and so does an invalid one (lowercase ASCII letters, digits, `-`, `_`,
+  starting with a letter).
+- Without a registration the binary is plain Pando, with exactly the locations
+  above.
+- Environment overrides keep the `PANDO_` prefix for every identity
+  (`product.EnvPrefix()`): they are part of the core's interface.
+- `Adopt`, when set, runs once with `""` before the user-level config is read and
+  once per working directory (absolute path) before project config discovery, so
+  the product can import a layout it used before. It must not fail the start: log
+  and return. A panic inside it is recovered and logged.
+- Product names in the UI (theme names, the `pando` engine, CLI help) are not
+  locations and do not change.
+
+In tests, `product.SetForTesting(id)` swaps the identity and returns a restore
+function.
+
 ## Testing
 
 Use a private registry so your tests never see whatever the rest of the binary

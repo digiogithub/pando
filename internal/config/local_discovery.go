@@ -1,10 +1,11 @@
 package config
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/digiogithub/pando/pkg/product"
 )
 
 // maxConfigParentDepth bounds the upward search for a project config file so a
@@ -34,7 +35,8 @@ func parentConfigSearchEnabled() bool {
 // FindLocalConfigFile returns the path of the project-level config file that
 // applies to startDir.
 //
-// It looks for .pando.toml (then .pando.json) in startDir and, when not found
+// It looks for .pando.toml (then .pando.json) in startDir (the names follow
+// the product identity, see pkg/product) and, when not found
 // there, keeps walking up through the parent directories until the filesystem
 // root. This lets a single config file at the top of a workspace serve every
 // project nested under it.
@@ -48,6 +50,10 @@ func parentConfigSearchEnabled() bool {
 // The walk stops right after the user's home directory: $HOME/.pando.toml is
 // the global (profile) config and is already loaded as such, and anything above
 // home is outside the user's own scope. Returns "" when nothing is found.
+//
+// Before the first search for a directory it runs the product identity's
+// Adopt hook (user level first, then startDir), so a registered product can
+// import a legacy layout before discovery looks at it.
 func FindLocalConfigFile(startDir string) string {
 	dir := strings.TrimSpace(startDir)
 	if dir == "" {
@@ -58,6 +64,9 @@ func FindLocalConfigFile(startDir string) string {
 		return ""
 	}
 	dir = filepath.Clean(abs)
+
+	product.Adopt("")
+	product.Adopt(dir)
 
 	homeDir := ""
 	if h, err := os.UserHomeDir(); err == nil {
@@ -99,7 +108,7 @@ func FindLocalConfigDir(startDir string) string {
 // the current user can read and write, or "" when dir holds none.
 func readWritableConfigIn(dir string) string {
 	for _, extension := range localConfigExtensions {
-		candidate := filepath.Join(dir, fmt.Sprintf(".%s.%s", appName, extension))
+		candidate := filepath.Join(dir, product.ConfigFileName(extension))
 		info, err := os.Stat(candidate)
 		if err != nil || info.IsDir() {
 			continue

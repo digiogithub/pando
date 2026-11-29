@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/digiogithub/pando/internal/config"
 	"github.com/digiogithub/pando/internal/logging"
 	"github.com/digiogithub/pando/internal/luaengine"
+	"github.com/digiogithub/pando/pkg/product"
 )
 
 // PromptEvaluatorSkill mirrors evaluator.Skill to avoid import cycles.
@@ -70,10 +72,10 @@ func NewPromptBuilder(agentName string, provider string, data *PromptData, luaMg
 	// Build override directories from data
 	var overrideDirs []string
 	if data != nil && data.WorkingDir != "" {
-		overrideDirs = append(overrideDirs, data.WorkingDir+"/.pando/templates")
+		overrideDirs = append(overrideDirs, filepath.Join(data.WorkingDir, product.DirName(), "templates"))
 	}
 	if home, err := homeDir(); err == nil && home != "" {
-		overrideDirs = append(overrideDirs, home+"/.config/pando/templates")
+		overrideDirs = append(overrideDirs, filepath.Join(home, ".config", product.Name(), "templates"))
 	}
 
 	workingDir := ""

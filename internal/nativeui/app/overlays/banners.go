@@ -6,6 +6,7 @@ import (
 	"github.com/digiogithub/pando/internal/nativeui/app"
 	"github.com/digiogithub/pando/internal/nativeui/client"
 	"github.com/digiogithub/pando/internal/nativeui/kit"
+	"github.com/digiogithub/pando/pkg/product"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -43,7 +44,7 @@ func (b *configInit) Build(c *ui.Context) {
 		return
 	}
 	a := b.a
-	msg := "No .pando.toml found in current directory."
+	msg := "No " + product.ConfigFileName("toml") + " found in current directory."
 	if b.status.HasPandoDir {
 		msg = "Project is pre-initialised but has no local config file."
 	}
@@ -52,7 +53,7 @@ func (b *configInit) Build(c *ui.Context) {
 		if kit.Button(c.Key("ci-setup"), kit.ButtonOpts{Variant: kit.Primary, Size: kit.SizeSM, Label: "Setup assistant"}).Clicked() {
 			a.Navigate("/setup")
 		}
-		label := "Generate .pando.toml"
+		label := "Generate " + product.ConfigFileName("toml")
 		if b.generating {
 			label = "Generating…"
 		}
@@ -91,7 +92,7 @@ func (b *configInit) generate() {
 		a.Update(func() {
 			b.generating = false
 			if err != nil {
-				a.ReportError("Could not generate .pando.toml", err)
+				a.ReportError("Could not generate "+product.ConfigFileName("toml"), err)
 				return
 			}
 			b.status = &s

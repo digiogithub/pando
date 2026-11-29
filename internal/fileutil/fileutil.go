@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/bmatcuk/doublestar/v4"
+	"github.com/digiogithub/pando/pkg/product"
 	"github.com/sahilm/fuzzy"
 )
 
@@ -104,7 +105,11 @@ func IsSafeWorkingDirectory(dir string) bool {
 		}
 	}
 
-	// Safe only when at least one project marker is present.
+	// Safe only when at least one project marker is present. The running
+	// product's state folder (pkg/product) counts as one too.
+	if _, err := os.Lstat(filepath.Join(dir, product.DirName())); err == nil {
+		return true
+	}
 	for _, marker := range projectMarkers {
 		if _, err := os.Lstat(filepath.Join(dir, marker)); err == nil {
 			return true
@@ -141,7 +146,7 @@ func SkipHidden(path string) bool {
 	}
 
 	commonIgnoredDirs := map[string]bool{
-		".pando":           true,
+		product.DirName():  true,
 		"node_modules":     true,
 		"vendor":           true,
 		"dist":             true,

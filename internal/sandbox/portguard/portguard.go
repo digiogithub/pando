@@ -33,6 +33,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/digiogithub/pando/pkg/product"
 )
 
 // entry is one registration. Several may exist for the same port (a rebind
@@ -199,13 +201,13 @@ func SharedDir() string {
 // entry of internal/sandbox globalConfigDirs), which is a protected path.
 func defaultSharedDir() string {
 	if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" && filepath.IsAbs(xdg) {
-		return filepath.Join(xdg, "pando", "run", "ports")
+		return filepath.Join(xdg, product.Name(), "run", "ports")
 	}
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
 		return ""
 	}
-	return filepath.Join(home, ".config", "pando", "run", "ports")
+	return filepath.Join(home, ".config", product.Name(), "run", "ports")
 }
 
 // sharedFile is the on-disk form of one process's registrations.

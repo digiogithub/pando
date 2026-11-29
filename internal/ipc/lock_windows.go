@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/digiogithub/pando/pkg/product"
 )
 
 // AcquireLock tries to acquire an exclusive lock on <workdir>/.pando/ipc.lock.
@@ -17,7 +19,7 @@ import (
 // On Windows, keeping the file open after opening it read-write provides the
 // single-instance guarantee because subsequent opens requesting write access fail.
 func AcquireLock(workdir, instanceID string, pubPort, rpcPort int) (isPrimary bool, info *LockInfo, lockFile *os.File, err error) {
-	pandoDir := filepath.Join(workdir, ".pando")
+	pandoDir := filepath.Join(workdir, product.DirName())
 	if mkErr := os.MkdirAll(pandoDir, 0o700); mkErr != nil {
 		return false, nil, nil, fmt.Errorf("ipc: create .pando directory: %w", mkErr)
 	}

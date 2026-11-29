@@ -112,7 +112,7 @@ func TestLoadModelCacheDropsUnversionedCache(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal legacy cache: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(home, cacheFileName), data, 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(home, cacheFileName()), data, 0600); err != nil {
 		t.Fatalf("write legacy cache: %v", err)
 	}
 
