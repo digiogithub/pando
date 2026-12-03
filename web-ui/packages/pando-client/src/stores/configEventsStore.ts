@@ -5,11 +5,17 @@ import { useSettingsStore, useAgentsStore, useProvidersStore } from './settingsS
 export interface ConfigChangeEvent {
   section: string
   timestamp: string
-  source: 'tui' | 'webui' | 'file'
+  source: 'tui' | 'webui' | 'file' | 'overlay'
+  /** A more specific kind of change, e.g. 'overlay_applied' or 'restart_required'. */
+  event?: string
+  changedKeys?: string[]
 }
 
 interface ConfigEventsStore {
   connected: boolean
+  /** A setting read only at start-up changed; it applies after a restart (CORE-21). */
+  restartRequired: boolean
+  setRestartRequired: (required: boolean) => void
   _es: EventSource | null
   connect: () => void
   disconnect: () => void
@@ -20,6 +26,8 @@ const MAX_BACKOFF_MS = 30_000
 
 export const useConfigEventsStore = create<ConfigEventsStore>((set, get) => ({
   connected: false,
+  restartRequired: false,
+  setRestartRequired: (required) => set({ restartRequired: required }),
   _es: null,
 
   connect: () => {
@@ -44,6 +52,10 @@ export const useConfigEventsStore = create<ConfigEventsStore>((set, get) => ({
       es.onmessage = (evt) => {
         try {
           const event: ConfigChangeEvent = JSON.parse(evt.data)
+          if (event.event === 'restart_required') {
+            set({ restartRequired: true })
+            return
+          }
           // Skip events originating from the Web-UI itself to avoid loops.
           if (event.source === 'webui') return
           // Re-fetch settings so the form reflects the new values.

@@ -87,14 +87,106 @@ func NewManager(opts Options) *Manager {
 // Status and the rest still load. That is deliberate — one broken optional
 // feature must not prevent Pando from starting. Load returns the joined errors
 // so the caller can log them; callers normally do not treat that as fatal.
+//
+// Extensions already loaded by an earlier LoadPhase are skipped, so a host that
+// loaded its configuration phase first calls Load afterwards for the rest.
 func (m *Manager) Load(ctx context.Context) error {
+	return m.loadMatching(ctx, nil)
+}
+
+// LoadPhase loads only the extensions of one phase. For PhaseConfig that is
+// every PhaseConfig extension, the extensions they require (transitively) and
+// every license provider, so the gate exists before anything it gates and no
+// early extension is missing a dependency. LoadPhase(PhaseDefault) is Load.
+//
+// The same enablement, license and dependency rules apply as in Load, and an
+// extension loaded here is skipped by a later Load.
+func (m *Manager) LoadPhase(ctx context.Context, phase Phase) error {
+	if phase == PhaseDefault {
+		return m.Load(ctx)
+	}
+	infos := m.resolveOrder(m.registry.List())
+	byID := make(map[ID]Info, len(infos))
+	for _, info := range infos {
+		byID[info.ID] = info
+	}
+	include := make(map[ID]bool)
+	var pull func(id ID)
+	pull = func(id ID) {
+		if include[id] {
+			return
+		}
+		info, ok := byID[id]
+		if !ok {
+			return
+		}
+		include[id] = true
+		for _, dep := range info.RequiresExtensions {
+			pull(dep)
+		}
+	}
+	for _, info := range infos {
+		if info.Phase == phase {
+			pull(info.ID)
+		}
+	}
+	if len(include) == 0 {
+		return nil
+	}
+	for id := range m.licenseIDs {
+		pull(id)
+	}
+	return m.loadMatching(ctx, func(info Info) bool { return include[info.ID] })
+}
+
+// HasPhase reports whether any registered extension declares phase. A host
+// uses it to skip the work of an empty configuration phase.
+func (m *Manager) HasPhase(phase Phase) bool {
+	for _, info := range m.registry.List() {
+		if info.Phase == phase {
+			return true
+		}
+	}
+	return false
+}
+
+// Reconfigure replaces the configuration the manager loads from. A host calls
+// it between LoadPhase(PhaseConfig) and Load, once the configuration phase's
+// overlays have been applied, so that the remaining extensions are enabled,
+// disabled and configured by the overlaid configuration rather than by the
+// local file alone. A nil view keeps the current one.
+//
+// Already loaded extensions are not affected: they keep the configuration
+// they were provisioned with.
+func (m *Manager) Reconfigure(entries map[string]Entry, disabled []string, view ConfigView) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.opts.Entries = entries
+	m.opts.Disabled = disabled
+	if view != nil {
+		m.opts.Host.Config = view
+	}
+}
+
+// loadMatching loads, in dependency order, every registered extension that
+// include accepts (nil accepts all) and that is not loaded yet.
+func (m *Manager) loadMatching(ctx context.Context, include func(Info) bool) error {
 	infos := m.registry.List()
 
+	m.mu.RLock()
 	disabled := m.disabledSet()
+	entries := m.opts.Entries
+	m.mu.RUnlock()
 
 	var errs []error
 	for _, info := range m.resolveOrder(infos) {
-		entry := m.opts.Entries[string(info.ID)]
+		if include != nil && !include(info) {
+			continue
+		}
+		if m.Loaded(info.ID) {
+			continue
+		}
+		entry := entries[string(info.ID)]
 		if !m.enabled(info, disabled) {
 			m.setStatus(Status{Info: info, Disabled: true})
 			m.log.Debug("extension not enabled", "id", info.ID)

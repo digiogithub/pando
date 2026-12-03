@@ -77,6 +77,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/container/images/gc", s.handleContainerImageGC)
 	// Config hot-reload events (SSE)
 	mux.HandleFunc("GET /api/v1/config/events", s.handleConfigEvents)
+	mux.HandleFunc("GET /api/v1/config/restart", s.handleRestartStatus)
 	// User-facing notifications (SSE): LLM retries, tool errors, LSP diagnostics
 	mux.HandleFunc("GET /api/v1/notifications/stream", s.handleNotificationsStream)
 	// Config sections

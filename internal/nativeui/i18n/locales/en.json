@@ -35,6 +35,7 @@
     "noActiveSession": "No active session",
     "clickToSwitchModel": "Click to switch model (Ctrl+O)",
     "connectionLost": "Connection lost — server unreachable",
+    "restartRequired": "Settings changed. Restart Pando to apply them.",
     "reload": "Reload",
     "reloading": "Reloading…",
     "estimatedTokens": "Estimated (updates live while the agent runs)",

@@ -2491,6 +2491,7 @@ func Load(workingDir string, debug bool, logFile ...string) (*Config, error) {
 	// subscriber ever acts on a configuration that was rolled back by an error
 	// further down.
 	publishOverlayApplied(overlayChanged, overlayLocksChanged)
+	noteStartupChanges(overlayChanged)
 
 	return cfg, nil
 }
@@ -4778,6 +4779,7 @@ func ResetForTests() {
 	viper.Reset()
 	ClearOverlayProviders()
 	ClearRuntimeOverrides()
+	resetRestartStateForTests()
 }
 
 // WorkingDirectory returns the current working directory from the configuration.

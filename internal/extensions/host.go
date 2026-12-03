@@ -120,6 +120,46 @@ type Options struct {
 	// Logger receives extension lifecycle messages. Defaults to the Pando
 	// structured logger.
 	Logger *slog.Logger
+	// Manager continues a manager that LoadConfigPhase returned instead of
+	// building a new one. Load then reconfigures it from Config, which by then
+	// carries the configuration phase's overlays, and loads the rest.
+	Manager *extension.Manager
+	// Registry overrides the package-level registry. Tests set it.
+	Registry *extension.Registry
+}
+
+// entriesFrom extracts the manager's view of [Extensions] from cfg.
+func entriesFrom(cfg *config.Config) (map[string]extension.Entry, []string) {
+	entries := make(map[string]extension.Entry)
+	if cfg == nil {
+		return entries, nil
+	}
+	for id, entry := range cfg.Extensions.ExtensionEntries() {
+		entries[id] = extension.Entry{Enabled: entry.Enabled, Config: entry.Config}
+	}
+	return entries, cfg.Extensions.Disabled
+}
+
+// LoadConfigPhase loads the extensions that supply configuration
+// (extension.PhaseConfig) and applies their overlays, before the host builds
+// any subsystem that reads configuration once at start-up (CORE-20).
+//
+// The caller re-reads config.Get() afterwards, because applying an overlay
+// replaces the global configuration, and passes the returned manager to Load
+// as Options.Manager. In a build with no PhaseConfig extension it loads
+// nothing, applies nothing, and the manager behaves exactly like a new one.
+func LoadConfigPhase(ctx context.Context, opts Options) *extension.Manager {
+	mgr := NewManager(opts)
+	if !mgr.HasPhase(extension.PhaseConfig) {
+		return mgr
+	}
+	if err := mgr.LoadPhase(ctx, extension.PhaseConfig); err != nil {
+		logging.Warn("Some configuration-phase extensions failed to load", "error", err)
+	}
+	if err := RegisterConfigOverlays(ctx, mgr); err != nil {
+		logging.Warn("Failed to apply configuration-phase overlays", "error", err)
+	}
+	return mgr
 }
 
 // NewManager builds the extension manager from the current configuration
@@ -134,18 +174,14 @@ func NewManager(opts Options) *extension.Manager {
 		log = slog.Default()
 	}
 
-	entries := make(map[string]extension.Entry)
-	var disabled []string
+	entries, disabled := entriesFrom(cfg)
 	workingDir := ""
 	if cfg != nil {
 		workingDir = cfg.WorkingDir
-		disabled = cfg.Extensions.Disabled
-		for id, entry := range cfg.Extensions.ExtensionEntries() {
-			entries[id] = extension.Entry{Enabled: entry.Enabled, Config: entry.Config}
-		}
 	}
 
 	return extension.NewManager(extension.Options{
+		Registry: opts.Registry,
 		Entries:  entries,
 		Disabled: disabled,
 		Logger:   log,
@@ -168,7 +204,17 @@ func NewManager(opts Options) *extension.Manager {
 // returned as a startup error: an optional feature must not stop Pando from
 // running. The manager is always usable, even when empty.
 func Load(ctx context.Context, opts Options) *extension.Manager {
-	mgr := NewManager(opts)
+	mgr := opts.Manager
+	if mgr == nil {
+		mgr = NewManager(opts)
+	} else {
+		cfg := opts.Config
+		if cfg == nil {
+			cfg = config.Get()
+		}
+		entries, disabled := entriesFrom(cfg)
+		mgr.Reconfigure(entries, disabled, configView{cfg: cfg})
+	}
 	if err := mgr.Load(ctx); err != nil {
 		logging.Warn("Some extensions failed to load", "error", err)
 	}

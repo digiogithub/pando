@@ -311,6 +311,14 @@ func New(ctx context.Context, conn *sql.DB, opts ...AppOptions) (*App, error) {
 	// "project" argument.
 	agent.SetProjectServiceForTools(projects)
 
+	// CORE-20: extensions that supply configuration load first and their
+	// overlays apply before anything below reads configuration that it only
+	// reads once (the project manager, skills, Remembrances, which extensions
+	// load, the memory hooks). The prompt runner is a function pointer, so it
+	// is published now and every extension, early or not, sees it at Provision.
+	app.registerPromptRunner()
+	configPhase := extensions.LoadConfigPhase(ctx, extensions.Options{Config: config.Get()})
+
 	// Initialize project manager (Phase 2).
 	mgr, mgrErr := project.NewManager(ctx, projects, project.ManagerOptions{
 		ParentInstanceID:  opt.InstanceID,
@@ -927,12 +935,12 @@ func New(ctx context.Context, conn *sql.DB, opts ...AppOptions) (*App, error) {
 		}
 	}
 
-	// Load compiled-in extensions last, so they see a fully built app. A broken
-	// extension is reported but never prevents startup.
-	// The prompt-running service is published before the load, because the
-	// manager copies the host services into every extension at Provision.
-	app.registerPromptRunner()
-	app.Extensions = extensions.Load(ctx, extensions.Options{Config: cfg})
+	// Load the remaining compiled-in extensions last, so they see a fully built
+	// app. A broken extension is reported but never prevents startup. The
+	// manager continues the configuration phase's, reconfigured from the
+	// overlaid configuration, so a pushed Extensions.Entries or Disabled decides
+	// what loads here (CORE-20).
+	app.Extensions = extensions.Load(ctx, extensions.Options{Config: config.Get(), Manager: configPhase})
 	if err := app.Extensions.Start(ctx); err != nil {
 		logging.Warn("Some extensions failed to start", "error", err)
 	}
@@ -953,7 +961,10 @@ func New(ctx context.Context, conn *sql.DB, opts ...AppOptions) (*App, error) {
 	// same as never setting one, so this is unconditional.
 	provider.SetRequestDecorator(extensions.ProviderRequestDecorator(app.Extensions))
 	app.startExtensionEventFanout(ctx)
-	app.startExtensionMemoryHooks(cfg)
+	app.startExtensionMemoryHooks(config.Get())
+	// CORE-21: every subsystem that reads start-up settings is built. From here
+	// on, an overlay that changes one is announced as needing a restart.
+	config.MarkStartupComplete()
 	app.startSessionPersonaCleanup(ctx)
 
 	logging.Debug("App created", "workingDir", config.WorkingDirectory())
