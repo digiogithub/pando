@@ -338,7 +338,9 @@ func (a appModel) Init() tea.Cmd {
 		}
 		return nil
 	})
-	cmds = append(cmds, tea.EnableMouseCellMotion)
+	if !chat.IsMinimalMode() {
+		cmds = append(cmds, tea.EnableMouseCellMotion)
+	}
 
 	// Fetch MCP gateway favorites count if the gateway is active.
 	if a.app != nil && a.app.MCPGateway != nil {
@@ -2204,8 +2206,24 @@ func (a appModel) bindingSignature(binding key.Binding) string {
 	return strings.Join(binding.Keys(), "|")
 }
 
+// minimalNeedsFullView reports whether, in minimal mode, an overlay or panel is
+// open and the page must render its full-height layout instead of the compact
+// live region, so the popup has room (the inline region grows, then shrinks).
+func (a appModel) minimalNeedsFullView() bool {
+	return a.showPermissions || a.showAskQuestion || a.showFilepicker || a.isCompacting ||
+		a.showHelp || a.showQuit || a.showSessionDialog || a.showModelDialog ||
+		a.showCommandDialog || a.showInitDialog || a.showThemeDialog || a.showPersonaDialog ||
+		a.showProjectsDialog || a.showCronJobsDialog || a.showProjectInitDialog ||
+		a.showMultiArgumentsDialog || a.showInfoDialog || a.terminalPanel.IsVisible()
+}
+
 func (a appModel) View() string {
 	pageView := a.pages[a.currentPage].View()
+	if chat.IsMinimalMode() && a.minimalNeedsFullView() {
+		if fv, ok := a.pages[a.currentPage].(interface{ FullView() string }); ok {
+			pageView = fv.FullView()
+		}
+	}
 
 	var components []string
 	if a.terminalPanel.IsVisible() {

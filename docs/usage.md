@@ -4,6 +4,12 @@
 # Start Pando
 pando
 
+# Scrollback-native TUI: no alt screen, finished messages are printed once into
+# the terminal scrollback, only a small live region is redrawn. Native scroll and
+# mouse selection; easy to scrape as text. Also PANDO_TUI_MINIMAL=1.
+# Combine with --plain (or PANDO_PLAIN=1) for colorless ASCII output.
+pando --minimal
+
 # Start Pando as an MCP server (stdio + HTTP /mcp)
 pando mcp-server
 

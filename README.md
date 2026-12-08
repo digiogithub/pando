@@ -73,6 +73,7 @@ Go install, building from source and extension builds: see [docs/installation.md
 
 ```bash
 pando          # terminal UI
+pando --minimal  # scrollback-native TUI (no alt screen; also PANDO_TUI_MINIMAL=1)
 pando app      # Web UI in the desktop window
 pando acp      # ACP server for editors
 pando -p "Explain the use of context in Go"   # one-shot prompt

@@ -290,11 +290,21 @@ The prompt can also be provided via the PANDO_PROMPT environment variable.`,
 		plain, _ := cmd.Flags().GetBool("plain")
 		chatcmp.SetPlainMode(plain || plainFromEnv())
 
+		// Scrollback-native mode: no alt screen, finished messages go to the
+		// terminal's own scrollback.
+		minimal, _ := cmd.Flags().GetBool("minimal")
+		minimal = minimal || minimalFromEnv()
+		chatcmp.SetMinimalMode(minimal)
+
 		// Set up the TUI
 		zone.NewGlobal()
+		programOpts := []tea.ProgramOption{}
+		if !minimal {
+			programOpts = append(programOpts, tea.WithAltScreen())
+		}
 		program := tea.NewProgram(
 			tui.New(app),
-			tea.WithAltScreen(),
+			programOpts...,
 		)
 
 		// Setup the subscriptions, this will send services events to the TUI
@@ -1027,6 +1037,7 @@ func init() {
 	rootCmd.Flags().StringP("cwd", "c", "", "Current working directory")
 	rootCmd.Flags().String("goal", "", "Objective to run in autonomous goal mode")
 	rootCmd.Flags().StringP("prompt", "p", "", "Prompt to run in non-interactive mode")
+	rootCmd.Flags().Bool("minimal", false, "Scrollback-native TUI: finished messages are printed into the terminal scrollback and only a small live region is redrawn, no alt screen (also PANDO_TUI_MINIMAL=1)")
 	rootCmd.Flags().Bool("plain", false, "Plain chat rendering: no colors or unicode markers, for terminals scraped as text (also PANDO_PLAIN=1)")
 	rootCmd.Flags().StringP("model", "m", "", "Override the model for this run without changing the saved config")
 	rootCmd.PersistentFlags().String("age-keys", "", "Named AGE keypair to use instead of the default one")
@@ -1065,6 +1076,16 @@ func init() {
 		sort.Strings(matches)
 		return matches, cobra.ShellCompDirectiveNoFileComp
 	})
+}
+
+// minimalFromEnv reports whether PANDO_TUI_MINIMAL asks for the
+// scrollback-native TUI.
+func minimalFromEnv() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("PANDO_TUI_MINIMAL"))) {
+	case "", "0", "false", "no", "off":
+		return false
+	}
+	return true
 }
 
 // plainFromEnv reports whether the environment asks for plain chat rendering:

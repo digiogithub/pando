@@ -60,15 +60,18 @@ type ChatPageModel struct {
 	width  int
 	height int
 
-	layout                    layout.SplitPaneLayout
-	sidebar                   layout.SplitPaneLayout
-	chatLayout                layout.SplitPaneLayout
-	chatContainer             layout.Container
-	fileTreePanel             layout.Container
-	editorPanel               layout.Container
-	editorChatPanel           layout.Container
-	messages                  layout.Container
-	editor                    layout.Container
+	layout          layout.SplitPaneLayout
+	sidebar         layout.SplitPaneLayout
+	chatLayout      layout.SplitPaneLayout
+	chatContainer   layout.Container
+	fileTreePanel   layout.Container
+	editorPanel     layout.Container
+	editorChatPanel layout.Container
+	messages        layout.Container
+	editor          layout.Container
+	// minimalLive renders the live region of the messages component in
+	// `--minimal` mode (see chat.IsMinimalMode).
+	minimalLive               minimalLiveViewer
 	completionDialog          dialog.CompletionDialog
 	showCompletionDialog      bool
 	slashCompletionDialog     dialog.CompletionDialog
@@ -935,6 +938,9 @@ func (p *ChatPageModel) SetSize(width, height int) tea.Cmd {
 // layoutHeight is the height available to the main split layout once the
 // workspace tab header row is reserved at the top of the page.
 func (p *ChatPageModel) layoutHeight() int {
+	if chat.IsMinimalMode() {
+		return max(p.height, 0) // no workspace tab header in minimal mode
+	}
 	h := p.height - mainTabBarHeight
 	if h < 0 {
 		return 0
@@ -946,7 +952,43 @@ func (p *ChatPageModel) GetSize() (int, int) {
 	return p.width, p.height
 }
 
+// minimalLiveViewer is implemented by the messages component: it renders only
+// the live region (streaming tail + working line) of the chat.
+type minimalLiveViewer interface {
+	LiveView() string
+}
+
+// View renders the page. In minimal mode, when the chat is the only visible
+// workspace and no completion popup is open, it returns the compact live view
+// (live tail + editor, not padded to the terminal height); otherwise the full
+// layout.
 func (p *ChatPageModel) View() string {
+	if chat.IsMinimalMode() && p.minimalCompact() {
+		return p.compactView()
+	}
+	return p.FullView()
+}
+
+// minimalCompact reports whether the compact live view can be used.
+func (p *ChatPageModel) minimalCompact() bool {
+	return p.minimalLive != nil &&
+		p.layoutMode == ChatOnly &&
+		!p.showCompletionDialog && !p.showSlashCompletionDialog
+}
+
+// compactView is the minimal-mode chat view: the live region above the editor.
+func (p *ChatPageModel) compactView() string {
+	editorView := p.editor.View()
+	live := p.minimalLive.LiveView()
+	if live == "" {
+		return editorView
+	}
+	return lipgloss.JoinVertical(lipgloss.Left, live, editorView)
+}
+
+// FullView renders the full-height layout, ignoring the compact minimal view.
+// The app uses it while an overlay or dialog is open so the popup has room.
+func (p *ChatPageModel) FullView() string {
 	layoutView := p.layout.View()
 
 	if (p.showCompletionDialog || p.showSlashCompletionDialog) && p.chatHasFocus() {
@@ -971,6 +1013,9 @@ func (p *ChatPageModel) View() string {
 		)
 	}
 
+	if chat.IsMinimalMode() {
+		return layoutView
+	}
 	p.tabHeader.SetWidth(p.width)
 	return lipgloss.JoinVertical(lipgloss.Left, p.tabHeader.View(p.layoutMode), layoutView)
 }
@@ -1080,6 +1125,7 @@ const chatInfoSidebarWidth = 42
 // when the terminal is narrower than the configured minimum width threshold.
 func (p *ChatPageModel) chatSidebarVisible() bool {
 	return config.ChatSidebarEnabled() &&
+		!chat.IsMinimalMode() &&
 		p.layoutMode == ChatOnly &&
 		p.infoSidebar != nil &&
 		p.width >= config.ChatSidebarMinWidth()
@@ -1921,8 +1967,9 @@ func NewChatPage(app *app.App) *ChatPageModel {
 	slashCg := completions.NewSlashCommandsProvider()
 	slashCompletionDialog := dialog.NewCompletionDialogCmp(slashCg)
 
+	messagesCmp := chat.NewMessagesCmp(app)
 	messagesContainer := layout.NewContainer(
-		chat.NewMessagesCmp(app),
+		messagesCmp,
 		layout.WithPadding(1, 1, 0, 1),
 	)
 	editorContainer := layout.NewContainer(
@@ -1976,6 +2023,7 @@ func NewChatPage(app *app.App) *ChatPageModel {
 		layoutMode:            ChatOnly,
 		focus:                 focusChat,
 		messages:              messagesContainer,
+		minimalLive:           liveViewerOf(messagesCmp),
 		editor:                editorContainer,
 		sidebar:               sidebarLayout,
 		chatLayout:            chatLayout,
@@ -2011,4 +2059,10 @@ func max(a, b int) int {
 		return a
 	}
 	return b
+}
+
+// liveViewerOf returns the minimal-mode live renderer of a messages component.
+func liveViewerOf(m tea.Model) minimalLiveViewer {
+	v, _ := m.(minimalLiveViewer)
+	return v
 }

@@ -72,6 +72,13 @@ type messagesCmp struct {
 	selectionEndX   int
 	contentLines    []string // plain-text lines for copy
 	copyFeedback    bool     // show "Copied!" notification
+
+	// Minimal (scrollback-native) mode state, see minimal.go.
+	committed     map[string]bool // message IDs already printed to the scrollback
+	commitCursor  int             // messages[:commitCursor] are all committed
+	liveContent   string          // rendered tail of the uncommitted messages
+	pendingHeader string          // header line printed before the next commit
+	busyFn        func() bool     // test hook overriding the agent-busy lookup
 }
 
 type renderFinishedMsg struct{}
@@ -119,6 +126,9 @@ func (m *messagesCmp) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.rerender()
 		return m, nil
 	case NoticeMsg:
+		if IsMinimalMode() {
+			return m, printScrollback(roleBlock(wrapNotice(msg.Text, m.width-markerWidth), roleNotice))
+		}
 		m.notices = append(m.notices, msg.Text)
 		m.rerender()
 		m.viewport.GotoBottom()
@@ -138,6 +148,11 @@ func (m *messagesCmp) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.messages = make([]message.Message, 0)
 		m.currentMsgID = ""
 		m.rendering = false
+		if IsMinimalMode() {
+			m.resetCommitted(minimalSeparator("new session", m.width))
+			m.renderView()
+			return m, m.flushCmd()
+		}
 		return m, nil
 
 	case copiedMsg:
@@ -345,6 +360,9 @@ func (m *messagesCmp) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	}
 
+	if IsMinimalMode() {
+		cmds = append(cmds, m.flushCmd())
+	}
 	spinner, cmd := m.spinner.Update(msg)
 	m.spinner = spinner
 	cmds = append(cmds, cmd)
@@ -352,7 +370,7 @@ func (m *messagesCmp) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *messagesCmp) IsAgentWorking() bool {
-	return m.app.CoderAgent.IsSessionBusy(m.session.ID)
+	return m.sessionBusy()
 }
 
 func formatTimeDifference(unixTime1, unixTime2 int64) string {
@@ -428,7 +446,11 @@ func (m *messagesCmp) renderView() {
 	if m.width == 0 {
 		return
 	}
+	minimal := IsMinimalMode()
 	for inx, msg := range m.messages {
+		if minimal && inx < m.commitCursor {
+			continue // already printed to the scrollback
+		}
 		switch msg.Role {
 		case message.User:
 			signature := messageCacheSignature(msg, false)
@@ -464,7 +486,7 @@ func (m *messagesCmp) renderView() {
 				msg,
 				inx,
 				m.messages,
-				m.app.Messages,
+				m.messagesService(),
 				m.currentMsgID,
 				isSummary,
 				m.width,
@@ -481,6 +503,11 @@ func (m *messagesCmp) renderView() {
 				renderedAt: time.Now(),
 			}
 		}
+	}
+
+	if minimal {
+		m.liveContent = m.joinLive()
+		return
 	}
 
 	for _, text := range m.notices {
@@ -584,6 +611,9 @@ func clampSelectionColumn(col, lineLen int) int {
 }
 
 func (m *messagesCmp) View() string {
+	if IsMinimalMode() {
+		return m.LiveView()
+	}
 	baseStyle := styles.BaseStyle()
 
 	if m.rendering {
@@ -799,7 +829,7 @@ func (m *messagesCmp) working() string {
 		}
 		// Surface any queued steering feedback so the user knows their mid-run input
 		// was accepted and will be injected at the next safe boundary.
-		if m.app.CoderAgent != nil && m.session.ID != "" {
+		if m.app != nil && m.app.CoderAgent != nil && m.session.ID != "" {
 			if pending := m.app.CoderAgent.PendingSteering(m.session.ID); pending > 0 {
 				task = fmt.Sprintf("%s (%d feedback queued)", task, pending)
 			}
@@ -904,6 +934,19 @@ func (m *messagesCmp) SetSession(session session.Session) tea.Cmd {
 		m.currentMsgID = m.messages[len(m.messages)-1].ID
 	}
 	delete(m.cachedContent, m.currentMsgID)
+	if IsMinimalMode() {
+		// Print the loaded history once into the scrollback, under a header.
+		m.rendering = false
+		// A session created by the first prompt has no history yet: skip the
+		// header so it does not repeat the "new session" separator.
+		header := ""
+		if len(m.messages) > 0 {
+			header = minimalSeparator("session: "+session.Title, m.width)
+		}
+		m.resetCommitted(header)
+		m.renderView()
+		return m.flushCmd()
+	}
 	m.rendering = true
 	return func() tea.Msg {
 		m.renderView()
@@ -934,6 +977,7 @@ func NewMessagesCmp(app *app.App) tea.Model {
 	return &messagesCmp{
 		app:           app,
 		cachedContent: make(map[string]cacheItem),
+		committed:     make(map[string]bool),
 		viewport:      vp,
 		spinner:       s,
 		attachments:   attachmets,

@@ -220,19 +220,23 @@ func renderAssistantMessage(
 		// Clickable "copy" affordance directly under the answer block. The zone is
 		// keyed by the message ID so a click is routed back to this message and its
 		// raw text is placed on the clipboard (see messagesCmp.Update).
-		copyBtn := tuizone.MarkChatCopy(
-			msg.ID,
-			baseStyle.Foreground(t.TextMuted()).Render(fmt.Sprintf(" %s copy", styles.DocumentIcon)),
-		)
-		messages = append(messages, uiMessage{
-			ID:          msg.ID,
-			messageType: assistantMessageType,
-			position:    position,
-			height:      1,
-			content:     copyBtn,
-		})
-		position++ // the button row
-		position++ // for the space
+		// Minimal mode prints into the native scrollback, where a zone-marked
+		// button would be dead (and its invisible marker bytes noise), so skip it.
+		if !IsMinimalMode() {
+			copyBtn := tuizone.MarkChatCopy(
+				msg.ID,
+				baseStyle.Foreground(t.TextMuted()).Render(fmt.Sprintf(" %s copy", styles.DocumentIcon)),
+			)
+			messages = append(messages, uiMessage{
+				ID:          msg.ID,
+				messageType: assistantMessageType,
+				position:    position,
+				height:      1,
+				content:     copyBtn,
+			})
+			position++ // the button row
+			position++ // for the space
+		}
 	}
 
 	for i, toolCall := range msg.ToolCalls() {
