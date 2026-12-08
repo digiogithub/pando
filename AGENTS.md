@@ -37,6 +37,8 @@ Parallelize tasks when possible, but always ensure that you are not losing conte
 - **Testing**: Create tests in `tests/` folder (Python files, not in root)
 - **Verified commands**:
   - Agent/API targeted tests: `go test ./internal/llm/agent ./internal/api`
+  - Skills / self-improvement tests: `go test ./internal/skills/... ./internal/evaluator/... ./internal/llm/tools ./internal/db ./cmd`
+  - SKILL.md loading, usage and reviewable patches: see `docs/skills.md` (`pando skills usage|proposals|diff|apply|reject|rollback|ledger`; code in `internal/skills/proposals.go`, `usage.go`, `internal/llm/tools/skill.go`)
 - **Documentation**: Update documentation as needed, especially if you are adding new features or making significant changes. Use always the kb tools (`kb_add_document`) to save any extensive or structured information about the project, the changes you are making, and the reasons behind those changes; reserve `remember` for short key-identified facts.
 - **Versioning**: This repository use `jj vcs` that is not always git compatible, normally you can see detached from HEAD, is normal using jj vcs, use the skill for working with this repo.
 

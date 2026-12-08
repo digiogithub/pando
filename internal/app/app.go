@@ -319,6 +319,9 @@ func New(ctx context.Context, conn *sql.DB, opts ...AppOptions) (*App, error) {
 	app.registerPromptRunner()
 	configPhase := extensions.LoadConfigPhase(ctx, extensions.Options{Config: config.Get()})
 
+	// Persist which SKILL.md skills run in which session (auto and tool loads).
+	agent.SetSkillUsageRecorder(skills.NewDBRecorder(q))
+
 	// Initialize project manager (Phase 2).
 	mgr, mgrErr := project.NewManager(ctx, projects, project.ManagerOptions{
 		ParentInstanceID:  opt.InstanceID,

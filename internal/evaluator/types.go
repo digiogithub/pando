@@ -111,13 +111,25 @@ type RewardResult struct {
 	Breakdown Breakdown
 }
 
+// SkillPatch is the judge's proposed edit to an active SKILL.md. An empty
+// OldString appends NewString at the end of the skill.
+type SkillPatch struct {
+	Skill     string `json:"skill"`
+	OldString string `json:"old_string"`
+	NewString string `json:"new_string"`
+	Rationale string `json:"rationale"`
+}
+
 // JudgeOutput is the structured response from the LLM judge model.
 type JudgeOutput struct {
-	Reasoning  string   `json:"reasoning"`
-	KeyPoints  []string `json:"key_points"`
-	NewSkill   string   `json:"new_skill"`
-	TaskType   string   `json:"task_type"`
-	Confidence float64  `json:"confidence"`
+	Reasoning string   `json:"reasoning"`
+	KeyPoints []string `json:"key_points"`
+	NewSkill  string   `json:"new_skill"`
+	// SkillPatch optionally proposes an exact edit to a SKILL.md that was
+	// active in the session. It is preferred over NewSkill.
+	SkillPatch *SkillPatch `json:"skill_patch,omitempty"`
+	TaskType   string      `json:"task_type"`
+	Confidence float64     `json:"confidence"`
 }
 
 // contextKey is used for context values.

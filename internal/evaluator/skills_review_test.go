@@ -16,6 +16,7 @@ import (
 	"github.com/digiogithub/pando/internal/llm/provider"
 	"github.com/digiogithub/pando/internal/llm/tools"
 	"github.com/digiogithub/pando/internal/message"
+	"github.com/digiogithub/pando/internal/skills"
 )
 
 // skillJudge answers every judge call with a fixed skill proposal.
@@ -44,7 +45,7 @@ func newSkillSvc(t *testing.T, q db.Querier, wd string, msgs []message.Message) 
 	return svc
 }
 
-func judgeSession(t *testing.T, svc *evaluator.EvaluatorService, sid string, j *skillJudge) {
+func judgeSession(t *testing.T, svc *evaluator.EvaluatorService, sid string, j provider.Provider) {
 	t.Helper()
 	setJudge(svc, j)
 	if _, err := svc.EvaluateNow(context.Background(), sid, evalOpts()); err != nil {
@@ -313,5 +314,115 @@ func TestSkills_ApprovingBeyondMaxEvictsLowestRanked(t *testing.T) {
 	}
 	if rej, _ := svc.ListSkills(ctx, evaluator.SkillStatusRejected, ""); len(rej) != 1 || rej[0].ID != "r0" {
 		t.Fatalf("evicted skill should be rejected: %+v", rej)
+	}
+}
+
+func TestSkills_SkillMdActivationsReceiveSessionReward(t *testing.T) {
+	conn, q := setupTestDB(t)
+	ctx := context.Background()
+	addSession(t, conn, "used", "", 2, time.Hour)
+	addSession(t, conn, "unused", "", 2, time.Hour)
+	for _, src := range []string{"auto", "tool", "tool"} {
+		if err := q.InsertSkillActivation(ctx, db.InsertSkillActivationParams{SessionID: "used", SkillName: "using-jj", Source: src}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	eval := newSkillSvc(t, q, t.TempDir(), twoTurns())
+	for _, sid := range []string{"used", "unused"} {
+		if _, err := eval.EvaluateNow(ctx, sid, evaluator.EvaluateOptions{Force: true, SkipJudge: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sc, err := q.GetSessionScore(ctx, "used")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stats, err := q.ListSkillStats(ctx)
+	if err != nil || len(stats) != 1 {
+		t.Fatalf("stats = %+v (%v)", stats, err)
+	}
+	if stats[0].SkillName != "using-jj" || stats[0].EvalCount != 1 || abs(stats[0].RewardTotal-sc.Reward) > 1e-9 {
+		t.Fatalf("stats = %+v, want eval_count=1 reward_total=%f", stats[0], sc.Reward)
+	}
+}
+
+// patchJudge answers with a skill_patch (and a new_skill fallback).
+type patchJudge struct{ out string }
+
+func (j *patchJudge) SendMessages(context.Context, []message.Message, []tools.BaseTool) (*provider.ProviderResponse, error) {
+	return &provider.ProviderResponse{Content: j.out, Usage: provider.TokenUsage{InputTokens: 10, OutputTokens: 10}}, nil
+}
+func (j *patchJudge) StreamResponse(context.Context, []message.Message, []tools.BaseTool) <-chan provider.ProviderEvent {
+	return nil
+}
+func (j *patchJudge) Model() models.Model { return models.Model{ID: "patch-judge"} }
+
+func writeProjectSkill(t *testing.T, wd, name, body string) string {
+	t.Helper()
+	dir := filepath.Join(wd, ".pando", "skills", name)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, "SKILL.md")
+	if err := os.WriteFile(p, []byte("---\nname: "+name+"\ndescription: Demo.\n---\n"+body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestSkills_JudgePatchBecomesReviewableProposalNotLearnedRule(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	conn, q := setupTestDB(t)
+	wd := t.TempDir()
+	ctx := context.Background()
+	skillPath := writeProjectSkill(t, wd, "using-jj", "# jj\n\nRun jj status first.\n")
+	addSession(t, conn, "src", "", 6, time.Hour)
+	addSession(t, conn, "ctl", "", 6, time.Hour)
+	for _, sid := range []string{"src", "ctl"} {
+		if err := q.InsertSkillActivation(ctx, db.InsertSkillActivationParams{SessionID: sid, SkillName: "using-jj", Source: "tool"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	svc := newSkillSvc(t, q, wd, turns(6))
+
+	// Control: a judge without skill_patch still creates a learned rule.
+	judgeSession(t, svc, "ctl", &skillJudge{skill: ruleVerifyBuild, confidence: 0.85})
+	if len(learnedFiles(t, wd)) != 1 {
+		t.Fatal("control: new_skill without a patch must still create a learned rule")
+	}
+	if props, _ := skills.NewProposalManager(wd, t.TempDir()).List(""); len(props) != 0 {
+		t.Fatalf("control created proposals: %v", props)
+	}
+
+	patch := `{"reasoning":"r","key_points":["a"],"new_skill":"Never commit unrelated working copy changes in jj repositories.","task_type":"code","confidence":0.9,` +
+		`"skill_patch":{"skill":"using-jj","old_string":"Run jj status first.\n","new_string":"Run jj status first and read the whole output.\n","rationale":"agent skipped the output"}}`
+	judgeSession(t, svc, "src", &patchJudge{out: patch})
+
+	props, err := skills.NewProposalManager(wd, t.TempDir()).List(skills.ProposalPending)
+	if err != nil || len(props) != 1 {
+		t.Fatalf("proposals = %v (%v)", props, err)
+	}
+	p := props[0]
+	if p.Skill != "using-jj" || p.Origin != "judge" || p.SourceSession != "src" || p.Model != "patch-judge" ||
+		!strings.Contains(p.Diff, "+Run jj status first and read the whole output.") {
+		t.Fatalf("unexpected proposal: %+v", p)
+	}
+	if n := len(learnedFiles(t, wd)); n != 1 {
+		t.Fatalf("a valid patch must not also create a learned rule (have %d files)", n)
+	}
+	if got, _ := os.ReadFile(skillPath); !strings.Contains(string(got), "Run jj status first.\n") || strings.Contains(string(got), "read the whole output") {
+		t.Fatalf("the judge must never edit the skill: %s", got)
+	}
+
+	// An unusable patch (old_string not found) falls back to new_skill.
+	addSession(t, conn, "bad", "", 6, time.Hour)
+	if err := q.InsertSkillActivation(ctx, db.InsertSkillActivationParams{SessionID: "bad", SkillName: "using-jj", Source: "tool"}); err != nil {
+		t.Fatal(err)
+	}
+	bad := `{"reasoning":"r","key_points":["a"],"new_skill":"Prefer small focused commits when refactoring shared packages in jj.","task_type":"code","confidence":0.9,` +
+		`"skill_patch":{"skill":"using-jj","old_string":"does not exist","new_string":"x"}}`
+	judgeSession(t, svc, "bad", &patchJudge{out: bad})
+	if n := len(learnedFiles(t, wd)); n != 2 {
+		t.Fatalf("unusable patch should fall back to new_skill (have %d files)", n)
 	}
 }

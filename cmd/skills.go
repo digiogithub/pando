@@ -28,7 +28,16 @@ skills are injected into prompts, and an approval reaches the next new session
 Examples:
   pando skills list --status pending
   pando skills approve verify-the-build-before-reporting-done
-  pando skills reject some-skill-id`,
+  pando skills reject some-skill-id
+
+SKILL.md patch proposals (see "pando skills proposals"):
+  pando skills proposals --status pending
+  pando skills diff <proposal-id>
+  pando skills apply <proposal-id>
+  pando skills reject <proposal-id>
+  pando skills rollback <ledger-id>
+
+Skill usage: pando skills usage`,
 }
 
 var skillsListCmd = &cobra.Command{
@@ -78,6 +87,12 @@ func newSkillsReviewCmd(use, status, short string) *cobra.Command {
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if status == evaluator.SkillStatusRejected {
+				// "reject <id>" also rejects a SKILL.md patch proposal.
+				if handled, err := rejectSkillProposal(cmd, args[0]); handled {
+					return err
+				}
+			}
 			wd, svc, closeFn, err := openSkillsBackend()
 			if err != nil {
 				return err

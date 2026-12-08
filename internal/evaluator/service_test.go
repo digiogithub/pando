@@ -127,6 +127,22 @@ CREATE TABLE IF NOT EXISTS session_skill_injections (
     PRIMARY KEY (session_id, skill_id)
 );
 
+CREATE TABLE IF NOT EXISTS skill_activations (
+    session_id TEXT NOT NULL,
+    skill_name TEXT NOT NULL,
+    source TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (session_id, skill_name, source)
+);
+
+CREATE TABLE IF NOT EXISTS skill_stats (
+    skill_name TEXT PRIMARY KEY,
+    sessions INTEGER NOT NULL DEFAULT 0,
+    eval_count INTEGER NOT NULL DEFAULT 0,
+    reward_total REAL NOT NULL DEFAULT 0.0,
+    last_used_at INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS session_template_selections (
     session_id TEXT NOT NULL,
     section TEXT NOT NULL,

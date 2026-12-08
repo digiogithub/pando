@@ -552,6 +552,7 @@ func (s *EvaluatorService) maybeJudge(ctx context.Context, res *Result, msgs []m
 		Corrections:     reward.UserCorrections,
 		Tokens:          reward.PromptTokens + reward.CompletionTokens,
 	}
+	meta.ActiveSkills = s.activePatchableSkills(ctx, res.SessionID)
 	meta.Transcript = buildCappedTranscript(msgs, s.cfg.JudgePromptTemplate, meta, js.MaxTranscriptTokens)
 
 	jr, err := s.judge.EvaluateWithUsage(ctx, meta, s.cfg.JudgePromptTemplate)
@@ -765,6 +766,11 @@ func (s *EvaluatorService) applySessionReward(ctx context.Context, sessionID str
 	}); err != nil {
 		slog.Warn("evaluator: update skill stats failed", "session_id", sessionID, "err", err)
 	}
+	if err := s.db.ApplySessionRewardToSkillStatsByName(ctx, db.ApplySessionRewardToSkillStatsByNameParams{
+		Reward: reward, SessionID: sessionID,
+	}); err != nil {
+		slog.Warn("evaluator: update SKILL.md stats failed", "session_id", sessionID, "err", err)
+	}
 	if err := s.db.ApplySessionRewardToVariantStats(ctx, db.ApplySessionRewardToVariantStatsParams{
 		TotalReward: reward, AvgReward: reward, SessionID: sessionID,
 	}); err != nil {
@@ -781,6 +787,11 @@ func (s *EvaluatorService) applyRewardDelta(ctx context.Context, sessionID strin
 		Delta: delta, Delta2: delta, SessionID: sessionID,
 	}); err != nil {
 		slog.Warn("evaluator: update skill stats delta failed", "session_id", sessionID, "err", err)
+	}
+	if err := s.db.ApplyRewardDeltaToSkillStatsByName(ctx, db.ApplyRewardDeltaToSkillStatsByNameParams{
+		Delta: delta, SessionID: sessionID,
+	}); err != nil {
+		slog.Warn("evaluator: update SKILL.md stats delta failed", "session_id", sessionID, "err", err)
 	}
 	if err := s.db.ApplyRewardDeltaToVariantStats(ctx, db.ApplyRewardDeltaToVariantStatsParams{
 		Delta: delta, Delta2: delta, SessionID: sessionID,
@@ -1082,7 +1093,15 @@ func (s *EvaluatorService) NewContextTrimmer() *ContextTrimmer {
 // Proposals similar to any existing file (pending, approved or rejected) are
 // dropped, so a rejected rule is not proposed again.
 func (s *EvaluatorService) saveSkillFromJudge(ctx context.Context, out *JudgeOutput, sessionID, model string) error {
-	if out == nil || strings.TrimSpace(out.NewSkill) == "" || out.Confidence < skillProposalMinConfidence {
+	if out == nil || out.Confidence < skillProposalMinConfidence {
+		return nil
+	}
+	// Improve before create: a valid patch to an active SKILL.md replaces the
+	// free-floating learned rule. An unusable patch falls through to new_skill.
+	if out.SkillPatch != nil && s.proposeSkillPatch(ctx, out, sessionID, model) {
+		return nil
+	}
+	if strings.TrimSpace(out.NewSkill) == "" {
 		return nil
 	}
 	wd := s.workDir()

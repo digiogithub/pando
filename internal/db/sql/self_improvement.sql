@@ -227,3 +227,12 @@ SET reward_total = reward_total + ?,
     success_rate = (reward_total + ?) / MAX(eval_count, 1),
     updated_at = strftime('%s', 'now')
 WHERE id IN (SELECT skill_id FROM session_skill_injections WHERE session_id = ?);
+
+-- SKILL.md usage. The Go implementations are hand-written in skill_usage.go
+-- (InsertSkillActivation also bumps skill_stats.sessions once per session/skill),
+-- so these are documentation only and intentionally not sqlc-annotated.
+--   INSERT OR IGNORE INTO skill_activations (session_id, skill_name, source, created_at) VALUES (?, ?, ?, strftime('%s','now'));
+--   SELECT * FROM skill_activations WHERE session_id = ?;
+--   SELECT * FROM skill_stats ORDER BY skill_name;
+--   UPDATE skill_stats SET eval_count = eval_count + 1, reward_total = reward_total + ?
+--     WHERE skill_name IN (SELECT DISTINCT skill_name FROM skill_activations WHERE session_id = ?);

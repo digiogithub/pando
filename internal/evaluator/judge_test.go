@@ -90,3 +90,37 @@ func TestParseJudgeOutput_InvalidJSON(t *testing.T) {
 		t.Errorf("expected Confidence=0 for invalid JSON, got %f", out.Confidence)
 	}
 }
+
+func TestRenderJudgePrompt_ActiveSkillsAndPatchOutput(t *testing.T) {
+	without, err := renderJudgePrompt("", JudgeMeta{Transcript: "T"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(without, "ACTIVE SKILLS") || strings.Contains(without, "skill_patch") {
+		t.Fatalf("no active skills: the prompt must not mention skill patches:\n%s", without)
+	}
+
+	with, err := renderJudgePrompt("", JudgeMeta{Transcript: "T", ActiveSkills: []JudgeSkillRef{{Name: "using-jj", Path: "/p/using-jj/SKILL.md"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"ACTIVE SKILLS", "- using-jj (/p/using-jj/SKILL.md)", `"skill_patch": null`, "lessons, not logs"} {
+		if !strings.Contains(strings.ToLower(with), strings.ToLower(want)) {
+			t.Errorf("prompt missing %q", want)
+		}
+	}
+	if !strings.HasSuffix(with, "TRANSCRIPT:\nT") {
+		t.Fatalf("transcript must stay last:\n%s", with)
+	}
+}
+
+func TestParseJudgeOutput_SkillPatch(t *testing.T) {
+	out, err := parseJudgeOutput(`{"reasoning":"r","confidence":0.8,"skill_patch":{"skill":"a","old_string":"x","new_string":"y","rationale":"z"}}`)
+	if err != nil || out.SkillPatch == nil || out.SkillPatch.Skill != "a" || out.SkillPatch.NewString != "y" {
+		t.Fatalf("out = %+v (%v)", out, err)
+	}
+	out, _ = parseJudgeOutput(`{"reasoning":"r","skill_patch":null}`)
+	if out.SkillPatch != nil {
+		t.Fatalf("null patch parsed as %+v", out.SkillPatch)
+	}
+}

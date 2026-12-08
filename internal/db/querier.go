@@ -82,6 +82,12 @@ type Querier interface {
 	ListSessionInjectedSkills(ctx context.Context, sessionID string) ([]SkillLibrary, error)
 	ApplySessionRewardToSkillStats(ctx context.Context, arg ApplySessionRewardToSkillStatsParams) error
 	ApplyRewardDeltaToSkillStats(ctx context.Context, arg ApplyRewardDeltaToSkillStatsParams) error
+	// SKILL.md usage tracking.
+	InsertSkillActivation(ctx context.Context, arg InsertSkillActivationParams) error
+	ListSkillActivationsBySession(ctx context.Context, sessionID string) ([]SkillActivation, error)
+	ListSkillStats(ctx context.Context) ([]SkillStat, error)
+	ApplySessionRewardToSkillStatsByName(ctx context.Context, arg ApplySessionRewardToSkillStatsByNameParams) error
+	ApplyRewardDeltaToSkillStatsByName(ctx context.Context, arg ApplyRewardDeltaToSkillStatsByNameParams) error
 	GetEvaluatorStats(ctx context.Context) (GetEvaluatorStatsRow, error)
 	// Project queries
 	CreateProject(ctx context.Context, arg CreateProjectParams) (Project, error)

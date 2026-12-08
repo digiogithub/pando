@@ -13,6 +13,7 @@ import (
 	"github.com/digiogithub/pando/internal/db"
 	"github.com/digiogithub/pando/internal/llm/models"
 	"github.com/digiogithub/pando/internal/llm/prompt"
+	"github.com/digiogithub/pando/internal/skills"
 )
 
 func dirExists(p string) bool {
@@ -94,6 +95,13 @@ type DoctorSkills struct {
 	Rejected  int    `json:"rejected"`
 }
 
+// DoctorSkillUsage summarises SKILL.md usage (skill_stats).
+type DoctorSkillUsage struct {
+	Discovered int      `json:"discovered"`
+	Unused30d  int      `json:"unused_30d"`
+	Names      []string `json:"unused_names,omitempty"`
+}
+
 // DoctorBackground describes the idle sweeper and backfill.
 type DoctorBackground struct {
 	IdleTimeout      string `json:"idle_timeout"`
@@ -130,6 +138,7 @@ type Report struct {
 	Judge             DoctorJudge      `json:"judge"`
 	Variants          DoctorVariants   `json:"variants"`
 	Skills            DoctorSkills     `json:"skills"`
+	SkillUsage        DoctorSkillUsage `json:"skill_usage"`
 	ContextTrimmer    bool             `json:"context_trimmer"`
 	Background        DoctorBackground `json:"background"`
 	PatternIssues     []PatternIssue   `json:"pattern_issues,omitempty"`
@@ -264,6 +273,7 @@ func Diagnose(ctx context.Context, opts DiagnoseOptions) (*Report, error) {
 
 	r.Variants = diagnoseVariants(cfg, opts.WorkDir)
 	r.Skills = diagnoseSkills(opts.WorkDir, collect)
+	r.SkillUsage = diagnoseSkillUsage(ctx, opts, now, collect)
 	r.Warnings = append(r.Warnings, diagnoseWarnings(r, cfg)...)
 	return r, nil
 }
@@ -366,6 +376,41 @@ func diagnoseSkills(workDir string, collect func(string, error)) DoctorSkills {
 		}
 	}
 	return sk
+}
+
+// diagnoseSkillUsage counts the discovered SKILL.md skills with no activation
+// in the last 30 days.
+func diagnoseSkillUsage(ctx context.Context, opts DiagnoseOptions, now time.Time, collect func(string, error)) DoctorSkillUsage {
+	var u DoctorSkillUsage
+	if opts.DB == nil || opts.WorkDir == "" {
+		return u
+	}
+	discovered, err := skills.DiscoverSkills(skills.DiscoveryPaths(opts.WorkDir))
+	if err != nil {
+		collect("discover skills", err)
+		return u
+	}
+	names := make([]string, 0, len(discovered))
+	for _, sk := range discovered {
+		names = append(names, sk.Metadata.Name)
+	}
+	u.Discovered = len(names)
+	stats, err := opts.DB.ListSkillStats(ctx)
+	if err != nil {
+		collect("skill usage", err)
+		return u
+	}
+	known := make(map[string]bool, len(names))
+	for _, n := range names {
+		known[n] = true
+	}
+	for _, row := range skills.BuildUsageRows(names, stats, now) {
+		if known[row.Name] && row.Stale {
+			u.Unused30d++
+			u.Names = append(u.Names, row.Name)
+		}
+	}
+	return u
 }
 
 // diagnoseWarnings derives the actionable warnings from the collected facts.
@@ -562,6 +607,10 @@ func (r *Report) Text() string {
 	line("")
 	line("Learned skills (%s)", r.Skills.Directory)
 	line("  pending %d, approved %d, rejected %d", r.Skills.Pending, r.Skills.Approved, r.Skills.Rejected)
+
+	line("")
+	line("SKILL.md usage")
+	line("  %d skill(s) discovered, %d never used in the last 30 days (pando skills usage)", r.SkillUsage.Discovered, r.SkillUsage.Unused30d)
 
 	line("")
 	line("Other")

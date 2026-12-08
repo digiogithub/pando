@@ -27,6 +27,7 @@ var builtinToolNames = map[string]struct{}{
 	PandoSetupToolName:   {},
 	DiagnosticsToolName:  {},
 	"tool_search":        {},
+	SkillToolName:        {},
 
 	// Design Studio tools are always builtin: they are never routed through the
 	// MCP gateway.

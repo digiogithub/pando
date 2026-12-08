@@ -79,6 +79,47 @@ func (m *SkillManager) GetAllMetadata() []SkillMetadata {
 	return metadata
 }
 
+// Exists reports whether a skill with this name was discovered.
+func (m *SkillManager) Exists(name string) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	_, ok := m.skills[name]
+	return ok
+}
+
+// ModelInvocable reports whether the model may load the named skill on its
+// own: it exists and is not marked disable-model-invocation.
+func (m *SkillManager) ModelInvocable(name string) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	skill, ok := m.skills[name]
+	return ok && !skill.Metadata.DisableModelInvocation
+}
+
+// ModelInvocableNames returns the sorted names of the skills the model may load.
+func (m *SkillManager) ModelInvocableNames() []string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	names := make([]string, 0, len(m.skills))
+	for name, skill := range m.skills {
+		if !skill.Metadata.DisableModelInvocation {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+// SourcePath returns the SKILL.md path of a discovered skill ("" if unknown).
+func (m *SkillManager) SourcePath(name string) string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if skill, ok := m.skills[name]; ok {
+		return skill.SourcePath
+	}
+	return ""
+}
+
 func (m *SkillManager) IsLoaded(name string) bool {
 	m.mu.RLock()
 	defer m.mu.RUnlock()

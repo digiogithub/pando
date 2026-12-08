@@ -99,6 +99,9 @@ func InjectSkillsMetadata(availableSkills []skills.SkillMetadata) string {
 
 	builder.WriteString("## Available Skills\n")
 	for _, skill := range availableSkills {
+		if skill.DisableModelInvocation {
+			continue
+		}
 		name := compactPromptText(skill.Name)
 		if name == "" {
 			continue
@@ -128,6 +131,8 @@ func InjectSkillsMetadata(availableSkills []skills.SkillMetadata) string {
 	if lineCount == 0 {
 		return ""
 	}
+
+	builder.WriteString("\nLoad a skill's full instructions with the `skill` tool before doing a task its description covers.")
 
 	return strings.TrimRight(builder.String(), "\n")
 }

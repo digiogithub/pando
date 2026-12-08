@@ -1,0 +1,59 @@
+package agent
+
+import (
+	"context"
+	"sync/atomic"
+
+	"github.com/digiogithub/pando/internal/config"
+	"github.com/digiogithub/pando/internal/llm/tools"
+	"github.com/digiogithub/pando/internal/skills"
+)
+
+// skillUsageRecorder holds the process-wide recorder of skill activations. It
+// is read at call time so agents built before it was set still record.
+var skillUsageRecorder atomic.Pointer[skills.UsageRecorder]
+
+// SetSkillUsageRecorder wires the persistence of skill activations (auto and
+// tool). Passing nil disables recording.
+func SetSkillUsageRecorder(r skills.UsageRecorder) {
+	if r == nil {
+		skillUsageRecorder.Store(nil)
+		return
+	}
+	skillUsageRecorder.Store(&r)
+}
+
+func currentSkillUsageRecorder() skills.UsageRecorder {
+	if p := skillUsageRecorder.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
+
+// lateSkillRecorder forwards to whatever recorder is current when called.
+type lateSkillRecorder struct{}
+
+func (lateSkillRecorder) RecordActivation(ctx context.Context, sessionID, skillName, source string) {
+	skills.RecordActivation(ctx, currentSkillUsageRecorder(), sessionID, skillName, source)
+}
+
+// withSkillTool appends the model-facing skill tool once, at agent build time,
+// when the agent uses skills and at least one model-invocable skill exists. The
+// tool list therefore stays byte-stable for the lifetime of the agent (prompt
+// cache friendly). The input slice is never modified.
+func withSkillTool(agentName config.AgentName, agentTools []tools.BaseTool, manager *skills.SkillManager) []tools.BaseTool {
+	if manager == nil || (agentName != config.AgentCoder && agentName != config.AgentTask) {
+		return agentTools
+	}
+	if len(manager.ModelInvocableNames()) == 0 {
+		return agentTools
+	}
+	for _, t := range agentTools {
+		if t.Info().Name == tools.SkillToolName {
+			return agentTools
+		}
+	}
+	out := make([]tools.BaseTool, 0, len(agentTools)+1)
+	out = append(out, agentTools...)
+	return append(out, tools.NewSkillTool(manager, lateSkillRecorder{}))
+}

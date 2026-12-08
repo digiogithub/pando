@@ -30,6 +30,9 @@ Analyze the transcript and respond ONLY with a valid JSON object (no markdown, n
   "reasoning": "brief explanation of what worked or did not work",
   "key_points": ["point1", "point2", "point3"],
   "new_skill": "optional: a 1-2 line instruction rule that would improve future sessions (empty string if none)",
+{{- if .ActiveSkills}}
+  "skill_patch": null,
+{{- end}}
   "task_type": "one of: code, refactor, debug, explain, general",
   "confidence": 0.0
 }
@@ -55,6 +58,16 @@ Focus on the following quality dimensions:
 
 If you identify a recurring pattern that caused quality issues, encode it as a concise rule in "new_skill" (e.g., "Never generate a shell script when the user explicitly requests a direct action; perform the action using available tools instead.").
 
+{{if .ActiveSkills -}}
+ACTIVE SKILLS in this session (SKILL.md files the agent used):
+{{range .ActiveSkills}}- {{.Name}} ({{.Path}})
+{{end}}
+Prefer improving one of these skills over proposing a new rule: set "skill_patch" to
+{"skill": "<name from the list>", "old_string": "<exact excerpt of that SKILL.md>", "new_string": "<replacement>", "rationale": "<one sentence>"}
+instead of "new_skill". "old_string" must be copied verbatim and occur exactly once; leave it empty to append "new_string" at the end of the skill. Use null when no skill needs a change.
+Write lessons, not logs: one durable rule plus one clause of why, phrased as guidance for future sessions. Do NOT capture negative claims about tools, environment or network failures, incident narration (dates, issue numbers, what happened today) or one-off details of this task.
+
+{{end -}}
 TRANSCRIPT:
 {{.Transcript}}`
 
@@ -65,6 +78,14 @@ type JudgeMeta struct {
 	Corrections     int
 	Tokens          int64
 	Transcript      string
+	// ActiveSkills are the patchable SKILL.md skills the session used.
+	ActiveSkills []JudgeSkillRef
+}
+
+// JudgeSkillRef names an active skill shown to the judge.
+type JudgeSkillRef struct {
+	Name string
+	Path string
 }
 
 // renderJudgePrompt renders the judge prompt template with the given metadata.

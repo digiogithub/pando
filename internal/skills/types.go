@@ -19,7 +19,9 @@ type SkillMetadata struct {
 	WhenToUse              string `yaml:"when-to-use"`
 	WhenNotToUse           string `yaml:"when-not-to-use"`
 	DisableModelInvocation bool   `yaml:"disable-model-invocation"`
-	Context                string `yaml:"context"`
+	// Locked marks a skill that skill-patch proposals must never target.
+	Locked  bool   `yaml:"locked"`
+	Context string `yaml:"context"`
 	// OD is the optional OpenDesign `od:` block (see od.Metadata).
 	OD *od.Metadata `yaml:"od"`
 }

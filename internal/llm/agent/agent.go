@@ -448,6 +448,7 @@ func NewAgent(
 	agentTools []tools.BaseTool,
 	skillManager *skills.SkillManager,
 ) (Service, error) {
+	agentTools = withSkillTool(agentName, agentTools, skillManager)
 	agentProvider, err := createAgentProvider(context.Background(), agentName, agentTools, skillManager, nil)
 	if err != nil {
 		// If the model is not yet available (e.g. dynamic models not fetched yet),
@@ -2942,7 +2943,8 @@ func (a *agent) prepareProvider(ctx context.Context, userPrompt string, personaC
 				// Published here rather than in the skill manager: this is the
 				// point at which the skill actually takes effect on a run, and
 				// it is the only point that knows which session it affects.
-				extevents.SkillActivated(sessionIDFromContext(ctx), skillName, string(a.agentName), "auto")
+				extevents.SkillActivated(sessionIDFromContext(ctx), skillName, string(a.agentName), skills.SourceAuto)
+				skills.RecordActivation(ctx, currentSkillUsageRecorder(), sessionIDFromContext(ctx), skillName, skills.SourceAuto)
 			}
 		}
 	}

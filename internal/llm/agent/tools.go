@@ -58,6 +58,8 @@ var alwaysIncludedTools = map[string]bool{
 	// session. Trimming it on the first message would hide that for the whole
 	// session, since the need for it usually appears mid-task.
 	tools.PandoSetupToolName: true,
+	// The skill tool is how description-only skills are loaded.
+	tools.SkillToolName: true,
 }
 
 // askUserQuestionEnabled reports whether the AskUserQuestion tool should be

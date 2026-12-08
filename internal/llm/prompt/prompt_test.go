@@ -95,8 +95,21 @@ func TestInjectSkillsMetadata(t *testing.T) {
 		},
 	})
 
-	want := "## Available Skills\n- **sql**: Tune SQL queries safely. (use when: postgres tuning, slow queries)\n- **docs**: Write concise release notes."
+	want := "## Available Skills\n- **sql**: Tune SQL queries safely. (use when: postgres tuning, slow queries)\n- **docs**: Write concise release notes.\n\nLoad a skill's full instructions with the `skill` tool before doing a task its description covers."
 	assert.Equal(t, want, got)
+}
+
+func TestInjectSkillsMetadataSkipsDisabledModelInvocation(t *testing.T) {
+	t.Parallel()
+
+	got := InjectSkillsMetadata([]skills.SkillMetadata{
+		{Name: "visible", Description: "Shown."},
+		{Name: "hidden", Description: "Not shown.", DisableModelInvocation: true},
+	})
+	assert.Contains(t, got, "**visible**")
+	assert.NotContains(t, got, "hidden")
+
+	assert.Empty(t, InjectSkillsMetadata([]skills.SkillMetadata{{Name: "hidden", DisableModelInvocation: true}}))
 }
 
 func TestInjectSkillInstructions(t *testing.T) {
