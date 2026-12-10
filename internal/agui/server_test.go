@@ -746,9 +746,9 @@ func (f *fakeAgentService) Resume(context.Context, string, string) error { retur
 func (f *fakeAgentService) ResumeRun(context.Context, string, string) (<-chan agent.AgentEvent, error) {
 	return nil, nil
 }
-func (f *fakeAgentService) ResurrectionCount(string) int                 { return 0 }
-func (f *fakeAgentService) IsSessionBusy(string) bool                    { return false }
-func (f *fakeAgentService) IsBusy() bool                                 { return false }
+func (f *fakeAgentService) ResurrectionCount(string) int { return 0 }
+func (f *fakeAgentService) IsSessionBusy(string) bool    { return false }
+func (f *fakeAgentService) IsBusy() bool                 { return false }
 func (f *fakeAgentService) Update(config.AgentName, models.ModelID) (models.Model, error) {
 	return models.Model{}, nil
 }
