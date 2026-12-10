@@ -39,6 +39,12 @@ func NewRoot(a *Context) *Root {
 func (r *Root) View(c *ui.Context) {
 	a := r.App
 	if !r.embedded {
+		// The start-up gate (CORE-27) comes first: while an extension keeps
+		// the host closed nothing of the application is drawn or started.
+		if st := a.Gate(); !st.Ready {
+			r.gateScreen(c, st)
+			return
+		}
 		r.runStartHooks()
 	}
 	r.title = ""
