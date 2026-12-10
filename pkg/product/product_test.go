@@ -35,6 +35,17 @@ func TestRegisteredIdentityDrivesLocations(t *testing.T) {
 	if EnvPrefix() != "PANDO" {
 		t.Fatalf("EnvPrefix must stay PANDO, got %q", EnvPrefix())
 	}
+	if IgnoreFileName() != ".acme-agentignore" {
+		t.Fatalf("IgnoreFileName = %q", IgnoreFileName())
+	}
+}
+
+func TestDefaultIgnoreFileName(t *testing.T) {
+	restore := SetForTesting(Identity{})
+	defer restore()
+	if got := IgnoreFileName(); got != ".pandoignore" {
+		t.Fatalf("IgnoreFileName = %q, want .pandoignore", got)
+	}
 }
 
 func TestDisplayNameFallsBackToName(t *testing.T) {

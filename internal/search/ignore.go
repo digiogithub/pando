@@ -7,9 +7,11 @@ import (
 	"strings"
 
 	"github.com/bmatcuk/doublestar/v4"
+
+	"github.com/digiogithub/pando/pkg/product"
 )
 
-// ignorePattern represents a single pattern from a .gitignore or .pandoignore file.
+// ignorePattern represents a single pattern from a .gitignore or product ignore file.
 type ignorePattern struct {
 	pattern string // doublestar-compatible pattern, always relative to root
 	negate  bool   // true if the pattern starts with '!'
@@ -96,7 +98,7 @@ func parseIgnoreFile(path string, root string, m *IgnoreMatcher) error {
 	return scanner.Err()
 }
 
-// LoadIgnoreFiles loads .gitignore and .pandoignore files starting from rootPath
+// LoadIgnoreFiles loads .gitignore and the product ignore files starting from rootPath
 // and walking up to the filesystem root. Returns an IgnoreMatcher with all patterns.
 func LoadIgnoreFiles(rootPath string) (*IgnoreMatcher, error) {
 	m := &IgnoreMatcher{}
@@ -112,7 +114,7 @@ func LoadIgnoreFiles(rootPath string) (*IgnoreMatcher, error) {
 		dir = parent
 	}
 	for _, d := range dirs {
-		for _, name := range []string{".gitignore", ".pandoignore"} {
+		for _, name := range ignoreFileNames() {
 			p := filepath.Join(d, name)
 			_ = parseIgnoreFile(p, d, m) // ignore file-not-found errors
 		}
@@ -120,11 +122,23 @@ func LoadIgnoreFiles(rootPath string) (*IgnoreMatcher, error) {
 	return m, nil
 }
 
-// AddDir loads the .gitignore and .pandoignore files located directly in dir
+// AddDir loads the .gitignore and product ignore files located directly in dir
 // and appends their patterns to the matcher, anchored at dir. It is used to pick
 // up nested ignore files lazily while walking a tree. Missing files are ignored.
 func (m *IgnoreMatcher) AddDir(dir string) {
-	for _, name := range []string{".gitignore", ".pandoignore"} {
+	for _, name := range ignoreFileNames() {
 		_ = parseIgnoreFile(filepath.Join(dir, name), dir, m)
 	}
+}
+
+// ignoreFileNames lists the ignore files read in every directory: .gitignore,
+// the product's own (.pandoignore by default) and, for a renamed product,
+// .pandoignore as well, so ignore files written for Pando keep applying. The
+// default-named file is only ever read, never written.
+func ignoreFileNames() []string {
+	names := []string{".gitignore", product.IgnoreFileName()}
+	if !product.IsDefault() {
+		names = append(names, "."+product.DefaultName+"ignore")
+	}
+	return names
 }

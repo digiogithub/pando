@@ -146,6 +146,11 @@ func DirName() string { return "." + Name() }
 // "." + Name() + "." + ext (".pando.toml" by default).
 func ConfigFileName(ext string) string { return "." + Name() + "." + ext }
 
+// IgnoreFileName is the name of the product's own ignore file, read in every
+// directory next to .gitignore: "." + Name() + "ignore" (".pandoignore" by
+// default).
+func IgnoreFileName() string { return "." + Name() + "ignore" }
+
 // EnvPrefix is the prefix of the environment variables that override
 // configuration keys. It stays "PANDO" for every identity: the variables are
 // part of the core's interface, and scripts that set them keep working in a
