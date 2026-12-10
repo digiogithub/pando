@@ -964,6 +964,10 @@ func New(ctx context.Context, conn *sql.DB, opts ...AppOptions) (*App, error) {
 	// Outgoing provider requests may be decorated per call. Setting nil is the
 	// same as never setting one, so this is unconditional.
 	provider.SetRequestDecorator(extensions.ProviderRequestDecorator(app.Extensions))
+	// A start-up gate closes runs and model calls until its extension reports
+	// ready. Without a gate the check is a single atomic load.
+	agent.SetGate(extensions.GateCheck)
+	provider.SetGate(extensions.GateCheck)
 	// Skill catalogue requests and installations (CORE-9). Nil is "no hook".
 	skillcatalog.SetRequestDecorator(extensions.SkillCatalogDecorator(app.Extensions))
 	skillcatalog.SetInstallPolicy(extensions.SkillInstallPolicy(app.Extensions))

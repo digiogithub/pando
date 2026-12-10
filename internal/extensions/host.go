@@ -161,6 +161,8 @@ func LoadConfigPhase(ctx context.Context, opts Options) *extension.Manager {
 	}
 	// Before the host makes its first outbound call (CORE-22).
 	RegisterTLSTrust(mgr)
+	// Before anything can start a run or serve a guarded route.
+	RegisterStartupGate(mgr)
 	return mgr
 }
 
@@ -232,6 +234,7 @@ func Load(ctx context.Context, opts Options) *extension.Manager {
 	// at the policy, so a hidden section is refused as well as not offered.
 	RegisterUIPolicy(mgr)
 	RegisterTLSTrust(mgr)
+	RegisterStartupGate(mgr)
 	if n := len(extension.List()); n > 0 {
 		logging.Debug("Extension registry", "registered", n)
 	}

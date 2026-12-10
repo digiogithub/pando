@@ -1112,6 +1112,31 @@ func (a *agent) emitCompactionError(sessionID string, err error, eventCh chan<- 
 	}
 }
 
+// gateCheck is the start-up gate: consulted before every run and summary, and
+// nil on a host without a gate. See SetGate.
+var gateCheck atomic.Pointer[func(ctx context.Context) error]
+
+// SetGate installs the check consulted before a run or a summary starts. A
+// non-nil error refuses the run with that error, so a closed start-up gate
+// stops every surface that drives the agent (HTTP, AG-UI, ACP, TUI, CLI)
+// without each one knowing about it. Passing nil removes the check, which is
+// exactly a host with no gate.
+func SetGate(fn func(ctx context.Context) error) {
+	if fn == nil {
+		gateCheck.Store(nil)
+		return
+	}
+	gateCheck.Store(&fn)
+}
+
+// checkGate runs the installed gate check, nil when there is none.
+func checkGate(ctx context.Context) error {
+	if fn := gateCheck.Load(); fn != nil {
+		return (*fn)(ctx)
+	}
+	return nil
+}
+
 // ErrNoModel is returned when the agent has no model configured.
 var ErrNoModel = fmt.Errorf("no model configured, please select a model")
 
@@ -1128,6 +1153,11 @@ func (a *agent) Run(ctx context.Context, sessionID string, content string, attac
 // counter (callers manage that) so Run's behaviour for user calls is preserved
 // exactly while Resume can accumulate the count across resurrections.
 func (a *agent) runInternal(ctx context.Context, sessionID string, content string, attachments ...message.Attachment) (<-chan AgentEvent, error) {
+	// The start-up gate comes first: a closed host starts nothing, not even the
+	// provider lookup.
+	if err := checkGate(ctx); err != nil {
+		return nil, err
+	}
 	a.clearRunStatusMessages(sessionID)
 	logging.Debug("Agent.Run called", "sessionID", sessionID, "contentLength", len(content), "attachmentCount", len(attachments))
 	a.ensureProviders()
@@ -2534,6 +2564,9 @@ func (a *agent) Summarize(ctx context.Context, sessionID string) error {
 // wait for real completion instead of returning immediately.
 func (a *agent) SummarizeStream(ctx context.Context, sessionID string) (<-chan AgentEvent, error) {
 	logging.Debug("Summarize started", "sessionID", sessionID)
+	if err := checkGate(ctx); err != nil {
+		return nil, err
+	}
 	// A cancelled run still unwinding must finish before the summary starts.
 	a.waitCancelledRun(ctx, sessionID)
 	// Check if session is busy

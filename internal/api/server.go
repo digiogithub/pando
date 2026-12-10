@@ -32,6 +32,7 @@ import (
 	"github.com/digiogithub/pando/internal/project"
 	"github.com/digiogithub/pando/internal/pubsub"
 	"github.com/digiogithub/pando/internal/sandbox/portguard"
+	"github.com/digiogithub/pando/pkg/extension"
 )
 
 type ServerConfig struct {
@@ -72,8 +73,11 @@ type ServerConfig struct {
 type Server struct {
 	httpServer *http.Server
 	app        *app.App
-	config     ServerConfig
-	token      string
+	// gateState, when set, replaces the host's start-up gate state. Only tests
+	// set it; see gateMiddleware.
+	gateState func() extension.GateState
+	config    ServerConfig
+	token     string
 	// projectWebCookieSecret is the value of the proxy cookie. It is separate
 	// from token so the cookie never carries the API token.
 	projectWebCookieSecret string
@@ -334,6 +338,10 @@ func NewServer(ctx context.Context, cfg ServerConfig) (*Server, error) {
 	if s.app != nil {
 		routed = extensions.WrapHTTP(s.app.Extensions, routed)
 	}
+	// A closed start-up gate refuses the guarded routes. It wraps the extension
+	// middleware, so even a route an extension adds is behind it, and it sits
+	// inside the auth middleware so an unauthenticated caller still gets 401.
+	routed = s.gateMiddleware(routed)
 
 	handler := s.corsMiddleware(s.basicAuthMiddleware(s.authMiddleware(routed)))
 	if s.staticHandler != nil {
