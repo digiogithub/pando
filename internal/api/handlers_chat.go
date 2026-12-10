@@ -30,6 +30,7 @@ import (
 	"github.com/digiogithub/pando/internal/toolmeta"
 	"github.com/digiogithub/pando/internal/userinput"
 	"github.com/digiogithub/pando/internal/vulnhunter"
+	"github.com/digiogithub/pando/pkg/extension"
 )
 
 type ChatRequest struct {
@@ -1198,7 +1199,7 @@ func (s *Server) handleSlashCommandStream(w http.ResponseWriter, flusher http.Fl
 			}
 			extAgent := s.app.CoderAgent
 			if submitErr := s.bgRunner.Submit(sessionID, func(bgCtx context.Context) (<-chan agent.AgentEvent, error) {
-				return extAgent.Run(bgCtx, sessionID, res.Prompt)
+				return extAgent.Run(extension.WithTurnMetadata(bgCtx, res.Metadata), sessionID, res.Prompt)
 			}); submitErr != nil {
 				writeSSEEvent(w, flusher, "error", map[string]string{"error": submitErr.Error()})
 				return

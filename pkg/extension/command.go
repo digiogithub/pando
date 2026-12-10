@@ -122,9 +122,59 @@ type SlashCommand struct {
 //
 // Setting both shows Output and then runs Prompt. Setting neither is a no-op,
 // which is the right result for a command that only changed hidden state.
+//
+// Metadata travels with the model turn that Prompt starts. The host attaches
+// it to that turn's context, so every provider request the turn makes (the
+// first one and those after each tool call) can read it through TurnMetadata,
+// typically from a ProviderRequestDecorator that turns it into a header. It is
+// ignored when Prompt is empty, because no turn starts. The host does not
+// interpret the keys; namespace them with the extension's id
+// ("routing.example/task-type") so two extensions cannot collide.
 type SlashResult struct {
-	Prompt string
-	Output string
+	Prompt   string
+	Output   string
+	Metadata map[string]string
+}
+
+// turnMetadataKey is the context key of a turn's metadata.
+type turnMetadataKey struct{}
+
+// WithTurnMetadata returns ctx carrying md as the metadata of the model turn
+// it runs. The host calls it when it starts the turn a slash command's Prompt
+// produced. A nil or empty map, or one with only empty keys, leaves ctx
+// unchanged. The map is copied, so the caller may reuse its own.
+func WithTurnMetadata(ctx context.Context, md map[string]string) context.Context {
+	if len(md) == 0 {
+		return ctx
+	}
+	cp := make(map[string]string, len(md))
+	for k, v := range md {
+		if k == "" {
+			continue
+		}
+		cp[k] = v
+	}
+	if len(cp) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, turnMetadataKey{}, cp)
+}
+
+// TurnMetadata returns the metadata of the turn ctx belongs to, or nil when the
+// turn was not started by a slash command that set any. The result is a copy.
+func TurnMetadata(ctx context.Context) map[string]string {
+	if ctx == nil {
+		return nil
+	}
+	md, _ := ctx.Value(turnMetadataKey{}).(map[string]string)
+	if len(md) == 0 {
+		return nil
+	}
+	cp := make(map[string]string, len(md))
+	for k, v := range md {
+		cp[k] = v
+	}
+	return cp
 }
 
 // SlashCommandProvider is implemented by extensions that add slash commands.

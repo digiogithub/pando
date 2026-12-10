@@ -184,4 +184,7 @@ func loadCommandsFromDir(commandsDir string, prefix string) ([]Command, error) {
 type CommandRunCustomMsg struct {
 	Content string
 	Args    map[string]string // Map of argument names to values
+	// Metadata is the turn metadata an extension command attached to its
+	// prompt (extension.SlashResult.Metadata).
+	Metadata map[string]string
 }

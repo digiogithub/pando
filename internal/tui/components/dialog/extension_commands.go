@@ -49,7 +49,7 @@ func extensionCommandHandler(name string) func(Command) tea.Cmd {
 				return util.ReportError(fmt.Errorf("/%s is no longer available", name))()
 			}
 			if strings.TrimSpace(res.Prompt) != "" {
-				return CommandRunCustomMsg{Content: res.Prompt}
+				return CommandRunCustomMsg{Content: res.Prompt, Metadata: res.Metadata}
 			}
 			if res.Output != "" {
 				return util.ReportInfo(res.Output)()
