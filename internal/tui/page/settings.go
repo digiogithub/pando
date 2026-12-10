@@ -911,27 +911,13 @@ func (p *settingsPage) installSkill(msg dialog.InstallSkillMsg) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		content, err := catalog.FetchSkillContent(ctx, skill.Source, skill.Name)
+		res, err := catalog.Install(ctx, skillCatalogClient(), catalog.InstallRequest{
+			Name: skill.Name, Source: skill.Source, SkillID: skill.SkillID, Project: !global,
+		})
 		if err != nil {
 			return dialog.SkillInstalledMsg{SkillName: skill.Name, Err: err}
 		}
-		targetDir := catalog.ResolveSkillsDir(!global)
-		if err := catalog.InstallSkill(content, skill.Name, targetDir); err != nil {
-			return dialog.SkillInstalledMsg{SkillName: skill.Name, Err: err}
-		}
-		scope := "project"
-		if global {
-			scope = "global"
-		}
-		entry := catalog.LockEntry{
-			Name:        skill.Name,
-			Source:      skill.Source,
-			SkillID:     skill.SkillID,
-			Scope:       scope,
-			InstalledAt: time.Now(),
-			Checksum:    catalog.ChecksumContent(content),
-		}
-		_ = catalog.AddLockEntry(targetDir, entry)
+		targetDir := res.Dir
 		return dialog.SkillInstalledMsg{SkillName: skill.Name, InstallDir: targetDir}
 	}
 }
@@ -972,24 +958,10 @@ func (p *settingsPage) updateSkill(name string) tea.Cmd {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
-			content, err := catalog.FetchSkillContent(ctx, entry.Source, name)
-			if err != nil {
-				return skillUpdatedMsg{skillName: name, err: err}
-			}
-			// Force overwrite: uninstall first, then reinstall
-			_ = catalog.UninstallSkill(name, dir)
-			err = catalog.InstallSkill(content, name, dir)
-			if err == nil {
-				newEntry := catalog.LockEntry{
-					Name:        name,
-					Source:      entry.Source,
-					SkillID:     entry.SkillID,
-					Scope:       entry.Scope,
-					InstalledAt: time.Now(),
-					Checksum:    catalog.ChecksumContent(content),
-				}
-				_ = catalog.AddLockEntry(dir, newEntry)
-			}
+			_, err = catalog.Install(ctx, skillCatalogClient(), catalog.InstallRequest{
+				Name: name, Source: entry.Source, SkillID: entry.SkillID,
+				Project: entry.Scope == "project", Replace: true,
+			})
 			return skillUpdatedMsg{skillName: name, err: err}
 		}
 		return skillUpdatedMsg{skillName: name, err: fmt.Errorf("skill %q not found in catalog lock", name)}
@@ -6508,4 +6480,13 @@ func (p *settingsPage) refreshMCPServer(name string) {
 		}
 		app.RefreshAgentTools()
 	}()
+}
+
+// skillCatalogClient is the client of the configured skill catalogue.
+func skillCatalogClient() *catalog.Client {
+	baseURL := "https://skills.sh"
+	if cfg := config.Get(); cfg != nil && cfg.SkillsCatalog.BaseURL != "" {
+		baseURL = cfg.SkillsCatalog.BaseURL
+	}
+	return catalog.NewClient(baseURL)
 }

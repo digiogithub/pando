@@ -165,6 +165,8 @@ step per capability.
 | `ToolInterceptor` | Wraps every tool call (audit, quotas, redaction) |
 | `CommandProvider` | Adds `pando ext <name>` CLI commands |
 | `SlashCommandProvider` | Adds slash commands to the chat surfaces |
+| `SkillCatalogDecorator` | Adds headers (a credential) to requests to the skill catalogue |
+| `SkillInstallPolicy` | Allows or refuses each skill installation and update |
 | `HTTPEndpointProvider` | Mounts routes under `/api/ext/<base>/` |
 | `HTTPMiddlewareProvider` | Wraps the HTTP stack (auth, headers) |
 | `EventSubscriber` | Receives internal events (sessions, messages, tools, MCP, skills, …) |
@@ -182,6 +184,16 @@ every process for a given build.
 
 A core tool always wins a name clash. An extension cannot shadow `bash` or
 `edit`; the attempt is logged and dropped.
+
+### Governing skill installations: `SkillInstallPolicy`
+
+Every surface installs catalogue skills through one function, `catalog.Install`: content from
+the configured catalogue first, the skill's GitHub repository only as a fallback, then the
+installation is written with its lockfile entry. A `SkillInstallPolicy` is asked twice: before the
+GitHub fallback (`Origin` is `github`, no checksum; refusing keeps the fallback closed) and right
+before writing (with the content's `Origin` and SHA-256 `Checksum`). A non-nil error refuses, and
+its message is what the user reads, so say who can change the decision. A panicking policy
+refuses; a panicking `SkillCatalogDecorator` only loses its headers.
 
 ### Slash commands that steer their own turn: `SlashResult.Metadata`
 

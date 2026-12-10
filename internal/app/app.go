@@ -61,6 +61,7 @@ import (
 	"github.com/digiogithub/pando/internal/savings"
 	"github.com/digiogithub/pando/internal/session"
 	"github.com/digiogithub/pando/internal/skills"
+	skillcatalog "github.com/digiogithub/pando/internal/skills/catalog"
 	"github.com/digiogithub/pando/internal/tui/styles"
 	"github.com/digiogithub/pando/internal/tui/theme"
 	"github.com/digiogithub/pando/internal/userinput"
@@ -963,6 +964,9 @@ func New(ctx context.Context, conn *sql.DB, opts ...AppOptions) (*App, error) {
 	// Outgoing provider requests may be decorated per call. Setting nil is the
 	// same as never setting one, so this is unconditional.
 	provider.SetRequestDecorator(extensions.ProviderRequestDecorator(app.Extensions))
+	// Skill catalogue requests and installations (CORE-9). Nil is "no hook".
+	skillcatalog.SetRequestDecorator(extensions.SkillCatalogDecorator(app.Extensions))
+	skillcatalog.SetInstallPolicy(extensions.SkillInstallPolicy(app.Extensions))
 	app.startExtensionEventFanout(ctx)
 	app.startExtensionMemoryHooks(config.Get())
 	// CORE-21: every subsystem that reads start-up settings is built. From here
