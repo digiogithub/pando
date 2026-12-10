@@ -93,14 +93,14 @@ type SettingsCategory =
  * extension declares a section hidden. A category with no path edits nothing an
  * extension can own and is always shown.
  */
-const CATEGORY_KEYS: { id: SettingsCategory; labelKey: string; icon: LucideIcon; group?: string; path?: string }[] = [
+const CATEGORY_KEYS: { id: SettingsCategory; labelKey: string; icon: LucideIcon; group?: string; path?: string; entries?: boolean }[] = [
   { id: 'general', labelKey: 'settings.categories.general', icon: Settings2 },
   { id: 'appearance', labelKey: 'settings.categories.appearance', icon: Palette },
   { id: 'providers', labelKey: 'settings.categories.providers', icon: Plug, path: 'providerAccounts' },
   { id: 'agents', labelKey: 'settings.categories.agents', icon: Bot, path: 'agents' },
   { id: 'model-auto-mode', labelKey: 'settings.categories.modelAutoMode', icon: Sparkles, path: 'modelAutoMode' },
   { id: 'decision-model', labelKey: 'settings.categories.decisionModel', icon: BrainCircuit, path: 'decisionModel' },
-  { id: 'mcp-servers', labelKey: 'settings.categories.mcpServers', icon: Server, path: 'mcpServers' },
+  { id: 'mcp-servers', labelKey: 'settings.categories.mcpServers', icon: Server, path: 'mcpServers', entries: true },
   { id: 'mcp-gateway', labelKey: 'settings.categories.mcpGateway', icon: Network, path: 'mcpGateway' },
   { id: 'lsp', labelKey: 'settings.categories.lsp', icon: Code, path: 'lsp' },
   { id: 'tools', labelKey: 'settings.categories.tools', icon: Wrench, path: 'internalTools' },
@@ -191,12 +191,20 @@ export default function SettingsView() {
   const loadUIPolicy = useUIPolicyStore((s) => s.load)
   const uiPolicy = useUIPolicyStore((s) => s.policy)
   const isSectionHidden = useUIPolicyStore((s) => s.isHidden)
+  const isSectionCovered = useUIPolicyStore((s) => s.isCovered)
   useEffect(() => { void loadUIPolicy() }, [loadUIPolicy])
 
   // A hidden category is not offered at all. Hiding is presentation: the
   // backend refuses writes to the same paths, so this only decides what the
   // user is asked to fill in, never what may be changed.
-  const categories = CATEGORY_KEYS.filter((c) => !c.path || !isSectionHidden(c.path))
+  //
+  // A category whose entries are hidden one by one (`entries`, the MCP server
+  // list) stays offered until the policy hides the whole map: hiding
+  // "mcpServers.github" removes that entry from the list, not the page the
+  // user's own servers are on. The list itself drops the hidden entries.
+  const categories = CATEGORY_KEYS.filter(
+    (c) => !c.path || !(c.entries ? isSectionCovered(c.path) : isSectionHidden(c.path)),
+  )
 
   // A policy that arrives while a now-hidden category is open falls back to the
   // first one still offered, so the view never renders a section it just

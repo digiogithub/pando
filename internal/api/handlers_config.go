@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -1181,6 +1182,25 @@ func (s *Server) handleConfigExtensions(w http.ResponseWriter, r *http.Request) 
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid request body")
 			return
+		}
+
+		// The three writers each refuse a changed value under a locked path, but
+		// run one after the other a refusal of the last would leave the first two
+		// applied. Check every part up front so the request is all or nothing.
+		if cur := config.Get(); cur != nil {
+			var lockErr error
+			switch {
+			case !reflect.DeepEqual(req.Skills, cur.Skills) && config.ErrIfLocked("Skills") != nil:
+				lockErr = config.ErrIfLocked("Skills")
+			case !reflect.DeepEqual(req.SkillsCatalog, cur.SkillsCatalog) && config.ErrIfLocked("SkillsCatalog") != nil:
+				lockErr = config.ErrIfLocked("SkillsCatalog")
+			case !reflect.DeepEqual(req.Lua, cur.Lua) && config.ErrIfLocked("Lua") != nil:
+				lockErr = config.ErrIfLocked("Lua")
+			}
+			if lockErr != nil {
+				writeConfigError(w, http.StatusInternalServerError, "failed to update extensions config: "+lockErr.Error(), lockErr)
+				return
+			}
 		}
 
 		if err := config.UpdateSkills(req.Skills); err != nil {

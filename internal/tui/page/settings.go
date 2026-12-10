@@ -993,7 +993,7 @@ func buildSections(app *pandoapp.App) []settings.Section {
 		withGroup(buildPersonaAutoSelectSection(cfg), ""),
 		withGroup(buildModelAutoModeSection(cfg), ""),
 		withGroup(buildDecisionModelSection(cfg), ""),
-		withGroup(buildMCPServersSection(cfg), ""),
+		withGroup(buildMCPServersSection(cfg, uiPolicy(app)), ""),
 		withGroup(buildMCPGatewaySection(cfg), ""),
 		withGroup(buildLSPSection(app, cfg), ""),
 		withGroup(buildInternalToolsSection(cfg), ""),
@@ -1758,9 +1758,17 @@ func agentTokensHint(agentName config.AgentName, agentCfg config.Agent) string {
 	return "0 = Auto"
 }
 
-func buildMCPServersSection(cfg *config.Config) settings.Section {
+// buildMCPServersSection lists the configured MCP servers as cards. A server
+// the UI policy hides by name ("mcpServers.github", which is how a distribution
+// that supplies some servers centrally keeps them out of the user's list) gets
+// no card at all: dropping only its hidden fields would leave its Delete and
+// reload rows behind. The write path refuses those entries regardless.
+func buildMCPServersSection(cfg *config.Config, policy extensions.UIPolicy) settings.Section {
 	serverNames := make([]string, 0, len(cfg.MCPServers))
 	for name := range cfg.MCPServers {
+		if policy.IsHidden("mcpServers." + name) {
+			continue
+		}
 		serverNames = append(serverNames, name)
 	}
 	sort.Strings(serverNames)

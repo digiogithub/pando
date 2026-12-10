@@ -2,6 +2,7 @@ package page
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	pandoapp "github.com/digiogithub/pando/internal/app"
@@ -129,5 +130,39 @@ func TestApplyFieldPolicyDropsOrphanHeadersAndEmptySections(t *testing.T) {
 	}
 	if sectionFieldByKey(t, got[0], "providerAccount.visible.enabled").Label != "Enabled" {
 		t.Fatal("visible focusable row should remain")
+	}
+}
+
+// An organisation that pushes some MCP servers and lets the user keep their
+// own hides the pushed ones by name; the list has no card for them, and the
+// user's own servers are listed as usual.
+func TestMCPServersSectionDropsTheEntriesThePolicyHides(t *testing.T) {
+	cfg := &config.Config{MCPServers: map[string]config.MCPServer{
+		"github": {Type: config.MCPStreamableHTTP, URL: "https://mcp.example/github"},
+		"mine":   {Type: config.MCPStdio, Command: "my-mcp"},
+	}}
+	cards := func(section settings.Section) map[string]bool {
+		out := map[string]bool{}
+		for _, f := range section.Fields {
+			if f.CardID != "" {
+				out[f.CardID] = true
+			}
+		}
+		return out
+	}
+
+	all := cards(buildMCPServersSection(cfg, extensions.UIPolicy{}))
+	if !all["github"] || !all["mine"] {
+		t.Fatalf("without a policy both servers are listed, got %v", all)
+	}
+	kept := buildMCPServersSection(cfg, extensions.UIPolicy{HiddenSections: []string{"MCPServers.github"}})
+	got := cards(kept)
+	if got["github"] || !got["mine"] {
+		t.Fatalf("cards = %v, want only the user's own server", got)
+	}
+	for _, f := range kept.Fields {
+		if strings.Contains(f.Key, "github") {
+			t.Errorf("a row of the hidden server is still listed: %+v", f)
+		}
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -5449,6 +5450,13 @@ func UpdateSkills(skills SkillsConfig) error {
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
+	// A locked path may not change; a write that merely echoes the current
+	// value back is accepted, because the settings page saves the whole block.
+	if !reflect.DeepEqual(skills, cfg.Skills) {
+		if err := ErrIfLocked("Skills"); err != nil {
+			return err
+		}
+	}
 
 	old := cfg.Skills
 	cfg.Skills = skills
@@ -5829,12 +5837,21 @@ func firstModelForProvider(provider models.ModelProvider) (models.Model, bool) {
 	return modelList[0], true
 }
 
+// UpdateMCPServer adds or replaces one MCP server entry.
+//
+// It refuses an entry a configuration overlay locked (mcpServers.<name>, or
+// the whole mcpServers map), so a distribution that supplies some servers
+// centrally keeps them out of reach of the API, the settings screens and the
+// setup tool, while the user's own entries stay writable.
 func UpdateMCPServer(name string, server MCPServer) error {
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
 	if strings.TrimSpace(name) == "" {
 		return fmt.Errorf("MCP server name cannot be empty")
+	}
+	if err := ErrIfLocked(mcpServerPath(name)); err != nil {
+		return err
 	}
 
 	if cfg.MCPServers == nil {
@@ -5874,9 +5891,18 @@ func UpdateMCPServer(name string, server MCPServer) error {
 	return nil
 }
 
+// mcpServerPath is the dotted configuration path of one MCP server entry, the
+// path an overlay locks and a UI policy hides.
+func mcpServerPath(name string) string { return "mcpServers." + name }
+
+// DeleteMCPServer removes one MCP server entry, refusing a locked one for the
+// reason UpdateMCPServer does.
 func DeleteMCPServer(name string) error {
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
+	}
+	if err := ErrIfLocked(mcpServerPath(name)); err != nil {
+		return err
 	}
 
 	oldServer, hadServer := cfg.MCPServers[name]
@@ -6192,6 +6218,13 @@ func UpdateLua(lua LuaConfig) error {
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
+	// Same rule as UpdateSkills: a changed value under a locked path is refused,
+	// an echo of the current value is not.
+	if !reflect.DeepEqual(lua, cfg.Lua) {
+		if err := ErrIfLocked("Lua"); err != nil {
+			return err
+		}
+	}
 
 	oldLua := cfg.Lua
 	cfg.Lua = lua
@@ -6250,6 +6283,9 @@ func NormalizeContainerConfig(containerCfg ContainerConfig) (ContainerConfig, er
 func UpdateMCPGateway(gw MCPGatewayConfig) error {
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
+	}
+	if err := ErrIfLocked("mcpGateway"); err != nil {
+		return err
 	}
 
 	oldGW := cfg.MCPGateway
@@ -6602,6 +6638,14 @@ func UpdateCaveman(cm CavemanConfig) error {
 func UpdateSkillsCatalog(sc SkillsCatalogConfig) error {
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
+	}
+	// A locked catalogue setting (an extension owns the catalogue) may not
+	// change; echoing the current value back is accepted so the skills page can
+	// still save the settings the user owns.
+	if !reflect.DeepEqual(sc, cfg.SkillsCatalog) {
+		if err := ErrIfLocked("SkillsCatalog"); err != nil {
+			return err
+		}
 	}
 
 	oldSC := cfg.SkillsCatalog
