@@ -42,7 +42,8 @@
     "toggleAutoApprove": "Auto-Genehmigung umschalten (Shift+Tab)",
     "refresh": "Aktualisieren",
     "loadMore": "Mehr laden",
-    "loading": "Wird geladen…"
+    "loading": "Wird geladen…",
+    "clickToSwitchMode": "Klicken zum Wechseln des Modus"
   },
   "nav": {
     "chat": "Chat",
@@ -312,6 +313,7 @@
       "workingDirectory": "Arbeitsverzeichnis",
       "workingDirectoryPlaceholder": "/home/user/project",
       "defaultModel": "Standardmodell",
+      "defaultMode": "Standard-Betriebsmodus",
       "language": "Sprache",
       "theme": "Design",
       "themeLight": "Hell",
@@ -835,5 +837,12 @@
     "updateWith": "Aktualisieren mit: {{command}}",
     "releaseNotes": "Versionshinweise",
     "dismiss": "Ausblenden"
+  },
+  "modes": {
+    "title": "Modus wechseln",
+    "close": "Schließen",
+    "empty": "Keine Modi verfügbar",
+    "switched": "Modus gewechselt zu {{mode}}",
+    "switchFailed": "Modus konnte nicht gewechselt werden"
   }
 }

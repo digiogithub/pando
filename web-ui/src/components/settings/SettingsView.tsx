@@ -109,14 +109,14 @@ const CATEGORY_KEYS: { id: SettingsCategory; labelKey: string; icon: LucideIcon;
   { id: 'bash', labelKey: 'settings.categories.bash', icon: Terminal, path: 'bash' },
   { id: 'token-optimization', labelKey: 'settings.categories.tokenOptimization', icon: Gauge, path: 'tokenOptimization' },
   { id: 'skills', labelKey: 'settings.categories.skills', icon: Sparkles, path: 'skills' },
-  { id: 'design-system', labelKey: 'settings.categories.designSystem', icon: LayoutGrid },
+  { id: 'design-system', labelKey: 'settings.categories.designSystem', icon: LayoutGrid, path: 'designSystem' },
   { id: 'lua', labelKey: 'settings.categories.lua', icon: FileCode, path: 'lua' },
   { id: 'self-improvement', labelKey: 'settings.categories.selfImprovement', icon: Brain, path: 'evaluator' },
   { id: 'mesnada', labelKey: 'settings.categories.mesnada', icon: Workflow, group: 'services', path: 'mesnada' },
   { id: 'remembrances', labelKey: 'settings.categories.remembrances', icon: Bookmark, group: 'services', path: 'remembrances' },
   { id: 'snapshots', labelKey: 'settings.categories.snapshots', icon: History, group: 'services', path: 'snapshots' },
   { id: 'api-server', labelKey: 'settings.categories.apiServer', icon: Globe, group: 'services', path: 'server' },
-  { id: 'webui-access', labelKey: 'settings.categories.webuiAccess', icon: Lock, group: 'services' },
+  { id: 'webui-access', labelKey: 'settings.categories.webuiAccess', icon: Lock, group: 'services', path: 'server.basicAuth' },
 ]
 
 const PANELS: Partial<Record<SettingsCategory, ReactNode>> = {

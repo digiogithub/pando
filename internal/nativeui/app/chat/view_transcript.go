@@ -149,7 +149,7 @@ func (ch *Chat) assistantTurn(c *ui.Context, t *kit.Tokens, cv *Conversation, it
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 					ch.copyButton(c, fmt.Sprint("a", it.Key), txt, ch.app.T("chat.copyMessage"))
 					ui.Text(c, it.Time.Format("15:04")).FontSize(t.TextXS).TextColor(t.FgFaint)
-					if it.Model != "" {
+					if it.Model != "" && ch.app.Picker(ch.current).ShowModelNames() {
 						ui.Text(c, it.Model).FontSize(t.TextXS).TextColor(t.FgFaint)
 					}
 				})

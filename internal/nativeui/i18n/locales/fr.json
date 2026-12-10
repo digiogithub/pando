@@ -42,7 +42,8 @@
     "toggleAutoApprove": "Basculer l’auto-approbation (Shift+Tab)",
     "refresh": "Actualiser",
     "loadMore": "Charger plus",
-    "loading": "Chargement…"
+    "loading": "Chargement…",
+    "clickToSwitchMode": "Cliquer pour changer de mode"
   },
   "nav": {
     "chat": "Chat",
@@ -312,6 +313,7 @@
       "workingDirectory": "Répertoire de travail",
       "workingDirectoryPlaceholder": "/home/user/projet",
       "defaultModel": "Modèle par défaut",
+      "defaultMode": "Mode de fonctionnement par défaut",
       "language": "Langue",
       "theme": "Thème",
       "themeLight": "Clair",
@@ -832,5 +834,12 @@
     "updateWith": "Mettre à jour avec : {{command}}",
     "releaseNotes": "Notes de version",
     "dismiss": "Ignorer"
+  },
+  "modes": {
+    "title": "Changer de mode",
+    "close": "Fermer",
+    "empty": "Aucun mode disponible",
+    "switched": "Mode changé pour {{mode}}",
+    "switchFailed": "Échec du changement de mode"
   }
 }

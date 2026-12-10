@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useSettingsStore } from '@pando/client/stores/settingsStore'
 import { useVersionStore } from '@pando/client/stores/versionStore'
+import { useModesStore } from '@pando/client/stores/modesStore'
 import { useUnsavedChangesGuard } from './unsavedChanges'
 import ModelCombobox from '@/components/shared/ModelCombobox'
 import CopyButton from '@/components/shared/CopyButton'
@@ -36,6 +37,14 @@ export default function GeneralSettings() {
   const { setTheme } = useTheme()
   const versionStatus = useVersionStore((s) => s.status)
   const fetchVersion = useVersionStore((s) => s.fetchVersion)
+  // When an extension offers operating modes the person picks a mode by name,
+  // never a model: the default mode replaces the default model row.
+  const modesAvailable = useModesStore((s) => s.available)
+  const modes = useModesStore((s) => s.modes)
+  const userDefaultMode = useModesStore((s) => s.userDefault)
+  const selectedMode = useModesStore((s) => s.selected)
+  const loadModes = useModesStore((s) => s.load)
+  const selectMode = useModesStore((s) => s.select)
 
   useEffect(() => {
     fetchSettings()
@@ -44,6 +53,10 @@ export default function GeneralSettings() {
   useEffect(() => {
     void fetchVersion()
   }, [fetchVersion])
+
+  useEffect(() => {
+    void loadModes(null)
+  }, [loadModes])
 
   // Adopt the backend theme only on a browser with no local choice yet. The
   // theme picker itself now lives in Appearance; this silent copy of the
@@ -89,9 +102,20 @@ export default function GeneralSettings() {
             onChange={(e) => updateField('working_directory', e.target.value)}
           />
         </SettingsRow>
-        <SettingsRow label={t('settings.general.defaultModel')} stacked>
-          <ModelCombobox value={config.default_model} onChange={(v) => updateField('default_model', v)} />
-        </SettingsRow>
+        {modesAvailable ? (
+          <SettingsRow label={t('settings.general.defaultMode')} htmlFor="general-default-mode">
+            <Select
+              id="general-default-mode"
+              options={modes.map((m) => ({ value: m.id, label: m.label }))}
+              value={userDefaultMode || selectedMode || modes[0]?.id || ''}
+              onChange={(e) => { void selectMode(e.target.value, null) }}
+            />
+          </SettingsRow>
+        ) : (
+          <SettingsRow label={t('settings.general.defaultModel')} stacked>
+            <ModelCombobox value={config.default_model} onChange={(v) => updateField('default_model', v)} />
+          </SettingsRow>
+        )}
         <SettingsRow label={t('settings.general.language')} htmlFor="general-language">
           <Select
             id="general-language"

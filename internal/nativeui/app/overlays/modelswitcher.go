@@ -41,6 +41,16 @@ func (m *modelSwitcher) Build(c *ui.Context) {
 		m.wasOpen = false
 		return
 	}
+	switch pk := m.a.Picker(m.a.ActiveSessionID()); pk.Kind {
+	case app.PickerNone:
+		// The coder model is hidden: there is nothing to switch (CORE-19).
+		sh.ModelSwitcherOpen = false
+		m.wasOpen = false
+		return
+	case app.PickerMode:
+		m.buildModes(c, pk)
+		return
+	}
 	if !m.wasOpen {
 		m.wasOpen = true
 		m.pick.reset()
@@ -207,5 +217,46 @@ func (m *modelSwitcher) choose(md client.Model) {
 			}
 		})
 		a.Toasts.Success("Model switched", md.ID)
+	})
+}
+
+// buildModes is the overlay when an extension offers operating modes: the
+// modes by name and description, never the model behind them (MD-3).
+func (m *modelSwitcher) buildModes(c *ui.Context, pk app.PickerState) {
+	a := m.a
+	sh := a.Shell()
+	if !m.wasOpen {
+		m.wasOpen = true
+		m.pick.reset()
+	}
+	rows := make([]pickRow, 0, len(pk.Modes))
+	for _, md := range pk.Modes {
+		md := md
+		active := md.ID == pk.Selected
+		rows = append(rows, pickRow{ID: "mode:" + md.ID, Icon: modelIcon(false, active), Title: md.Label, Desc: md.Description,
+			Active: active, Run: func() { m.chooseMode(md) }})
+	}
+	kit.Dialog(c, &sh.ModelSwitcherOpen, kit.DialogOpts{
+		Title: a.T("modes.title"),
+		Width: 480,
+		Body: func() {
+			m.pick.build(c, a.T("modes.title")+"…", a.T("modes.empty"), rows, 360, func(r pickRow) {
+				sh.ModelSwitcherOpen = false
+				r.Run()
+			})
+		},
+	})
+}
+
+// chooseMode selects md for the open session, or as the user's default when
+// no session is open (the server records it for new sessions).
+func (m *modelSwitcher) chooseMode(md client.ModeItem) {
+	a := m.a
+	a.SelectMode(a.ActiveSessionID(), md.ID, func(err error) {
+		if err != nil {
+			a.ReportError(a.T("modes.switchFailed"), err)
+			return
+		}
+		a.Toasts.Success(a.T("modes.switched", "mode", md.Label), "")
 	})
 }

@@ -42,7 +42,8 @@
     "toggleAutoApprove": "Toggle auto-approve (Shift+Tab)",
     "refresh": "Refresh",
     "loadMore": "Load more",
-    "loading": "Loading…"
+    "loading": "Loading…",
+    "clickToSwitchMode": "Click to switch mode"
   },
   "nav": {
     "chat": "Chat",
@@ -312,6 +313,7 @@
       "workingDirectory": "Working Directory",
       "workingDirectoryPlaceholder": "/home/user/project",
       "defaultModel": "Default Model",
+      "defaultMode": "Default operating mode",
       "language": "Language",
       "theme": "Theme",
       "themeLight": "Light",
@@ -1079,5 +1081,12 @@
       "settingsHint": "You can change all of this later in Settings.",
       "completeFailed": "Could not save the setup as finished. Check the connection and press Finish again."
     }
+  },
+  "modes": {
+    "title": "Switch mode",
+    "close": "Close",
+    "empty": "No modes available",
+    "switched": "Mode switched to {{mode}}",
+    "switchFailed": "Failed to switch mode"
   }
 }

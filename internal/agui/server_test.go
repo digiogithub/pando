@@ -746,9 +746,9 @@ func (f *fakeAgentService) Resume(context.Context, string, string) error { retur
 func (f *fakeAgentService) ResumeRun(context.Context, string, string) (<-chan agent.AgentEvent, error) {
 	return nil, nil
 }
-func (f *fakeAgentService) ResurrectionCount(string) int                 { return 0 }
-func (f *fakeAgentService) IsSessionBusy(string) bool                    { return false }
-func (f *fakeAgentService) IsBusy() bool                                 { return false }
+func (f *fakeAgentService) ResurrectionCount(string) int { return 0 }
+func (f *fakeAgentService) IsSessionBusy(string) bool    { return false }
+func (f *fakeAgentService) IsBusy() bool                 { return false }
 func (f *fakeAgentService) Update(config.AgentName, models.ModelID) (models.Model, error) {
 	return models.Model{}, nil
 }
@@ -1111,5 +1111,32 @@ func TestResumeOfAdmittedRunNotRejectedEvenWhenCapFull(t *testing.T) {
 	}
 	if current, _ := r.admission.snapshot(); current != 1 {
 		t.Fatalf("a resume must not take a second slot: current=%d", current)
+	}
+}
+
+// CORE-19: /info reports the model of an agent or profile only while the coder
+// model is visible; once it is hidden or locked no model id leaves the server.
+func TestHandleInfoHidesModelWhenCoderModelHidden(t *testing.T) {
+	cfg := testConfig()
+	cfg.Agents = []config.AgentName{config.AgentCoder}
+	cfg.Profiles = map[string]Profile{"p": {Name: "p", Base: config.AgentCoder, Model: "claude-sonnet-4-20250514"}}
+	r := newTestRuntime(cfg, "secret")
+	config.SetForTests(&config.Config{Agents: map[config.AgentName]config.Agent{config.AgentCoder: {Model: "claude-sonnet-4-20250514"}}})
+	t.Cleanup(func() { config.SetForTests(nil) })
+
+	info := func() string {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, defaultPath+"/info", nil)
+		req.Header.Set("Authorization", "Bearer secret")
+		r.handleInfo(rec, req)
+		return rec.Body.String()
+	}
+	if body := info(); !strings.Contains(body, "claude-sonnet-4-20250514") {
+		t.Fatalf("plain: profile model missing from %s", body)
+	}
+	config.SetRestrictedPathSource(func() []string { return []string{"agents.coder.model"} })
+	t.Cleanup(func() { config.SetRestrictedPathSource(nil) })
+	if body := info(); strings.Contains(body, "claude-sonnet-4-20250514") || strings.Contains(body, `"model"`) {
+		t.Fatalf("hidden: model leaked in %s", body)
 	}
 }

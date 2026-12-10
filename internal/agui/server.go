@@ -290,6 +290,9 @@ func (r *Runtime) handleInfo(w http.ResponseWriter, req *http.Request) {
 // without instantiating it: /info must stay cheap enough to be polled and must
 // not warm the agent pool for an agent nobody has run yet.
 func modelDescriptor(name config.AgentName) *ModelDescriptor {
+	if config.ErrIfModelSelectionLocked() != nil {
+		return nil // CORE-19: a hidden coder model is not reported to clients
+	}
 	cfg := config.Get()
 	if cfg == nil {
 		return nil
@@ -317,6 +320,9 @@ func modelDescriptor(name config.AgentName) *ModelDescriptor {
 // Runtime.applySessionOverrides). Like modelDescriptor, it never instantiates
 // an agent or warms the pool.
 func profileModelDescriptor(profile Profile) *ModelDescriptor {
+	if config.ErrIfModelSelectionLocked() != nil {
+		return nil // CORE-19: profile models are ignored while the model is hidden
+	}
 	if profile.Model == "" {
 		return modelDescriptor(profile.Base)
 	}

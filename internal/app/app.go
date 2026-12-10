@@ -967,6 +967,9 @@ func New(ctx context.Context, conn *sql.DB, opts ...AppOptions) (*App, error) {
 	// Skill catalogue requests and installations (CORE-9). Nil is "no hook".
 	skillcatalog.SetRequestDecorator(extensions.SkillCatalogDecorator(app.Extensions))
 	skillcatalog.SetInstallPolicy(extensions.SkillInstallPolicy(app.Extensions))
+	// Mode providers feed the chat surfaces' mode picker and the Mode field of
+	// the decorated requests.
+	extensions.RegisterModes(app.Extensions)
 	app.startExtensionEventFanout(ctx)
 	app.startExtensionMemoryHooks(config.Get())
 	// CORE-21: every subsystem that reads start-up settings is built. From here

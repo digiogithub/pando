@@ -1,3 +1,4 @@
+import { useUIPolicyStore } from '@pando/client/stores/uiPolicyStore'
 import { useState, useRef, isValidElement, type ReactNode, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
@@ -556,6 +557,9 @@ export function routingLabel(routing: RoutingInfo, fallbackText: string): string
 }
 
 export function RoutingRow({ routing, text }: { routing: RoutingInfo; text: string }) {
+  // CORE-19: a model the policy hides is not named on answers either.
+  const modelHidden = useUIPolicyStore((s) => s.isHidden('agents.coder.model'))
+  if (modelHidden) return null
   const warn = routing.kind === 'failover' || routing.kind === 'router_unavailable' || routing.kind === 'route_unusable'
   const Icon = warn ? TriangleAlert : Sparkles
   return (

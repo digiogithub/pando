@@ -42,7 +42,8 @@
     "toggleAutoApprove": "切换自动批准（Shift+Tab）",
     "refresh": "刷新",
     "loadMore": "加载更多",
-    "loading": "加载中…"
+    "loading": "加载中…",
+    "clickToSwitchMode": "点击切换模式"
   },
   "nav": {
     "chat": "聊天",
@@ -312,6 +313,7 @@
       "workingDirectory": "工作目录",
       "workingDirectoryPlaceholder": "/home/user/project",
       "defaultModel": "默认模型",
+      "defaultMode": "默认工作模式",
       "language": "语言",
       "theme": "主题",
       "themeLight": "浅色",
@@ -832,5 +834,12 @@
     "updateWith": "更新命令：{{command}}",
     "releaseNotes": "发行说明",
     "dismiss": "忽略"
+  },
+  "modes": {
+    "title": "切换模式",
+    "close": "关闭",
+    "empty": "没有可用的模式",
+    "switched": "已切换到 {{mode}} 模式",
+    "switchFailed": "切换模式失败"
   }
 }

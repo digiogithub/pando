@@ -8,6 +8,7 @@ import (
 
 	"github.com/digiogithub/pando/internal/config"
 	"github.com/digiogithub/pando/internal/llm/agent"
+	"github.com/digiogithub/pando/internal/llm/models"
 	"github.com/digiogithub/pando/internal/mesnada/persona"
 )
 
@@ -271,5 +272,38 @@ func TestApplySessionOverrides_SystemPrompt(t *testing.T) {
 	newTestRuntime(testConfig(), "secret").applySessionOverrides(s3, &Profile{Name: "b", Base: config.AgentCoder})
 	if got := agent.SessionLLMOverridesFor(s3); got.SystemPrompt != "" {
 		t.Fatalf("unexpected override %+v", got)
+	}
+}
+
+// CORE-19: while the coder model is locked or hidden, a profile's pinned model
+// and Auto are ignored; the persona still applies. Without the lock the model
+// applies as before.
+func TestApplySessionOverrides_ModelIgnoredWhenLocked(t *testing.T) {
+	withTestPersonaManager(t, "backlog-bot")
+	profile := &Profile{Name: "p", Base: config.AgentCoder, Persona: "backlog-bot", Model: "claude-sonnet-4-20250514"}
+
+	free := "agui-model-free"
+	t.Cleanup(func() { agent.SetSessionLLMOverrides(free, agent.SessionLLMOverrides{}) })
+	newTestRuntime(testConfig(), "secret").applySessionOverrides(free, profile)
+	if got := agent.SessionLLMOverridesFor(free); got.Model != "claude-sonnet-4-20250514" {
+		t.Fatalf("unlocked: model = %q, want the profile's", got.Model)
+	}
+
+	config.SetRestrictedPathSource(func() []string { return []string{"agents.coder.model"} })
+	t.Cleanup(func() { config.SetRestrictedPathSource(nil) })
+
+	locked := "agui-model-locked"
+	t.Cleanup(func() { agent.SetSessionLLMOverrides(locked, agent.SessionLLMOverrides{}) })
+	newTestRuntime(testConfig(), "secret").applySessionOverrides(locked, profile)
+	got := agent.SessionLLMOverridesFor(locked)
+	if got.Model != "" || got.Persona != "backlog-bot" {
+		t.Fatalf("locked: model = %q persona = %q, want no model and the persona kept", got.Model, got.Persona)
+	}
+
+	auto := "agui-model-auto"
+	t.Cleanup(func() { agent.SetSessionLLMOverrides(auto, agent.SessionLLMOverrides{}) })
+	newTestRuntime(testConfig(), "secret").applySessionOverrides(auto, &Profile{Name: "a", Base: config.AgentCoder, Model: models.ModelID(config.AutoModelID)})
+	if got := agent.SessionLLMOverridesFor(auto); got.Model != "" {
+		t.Fatalf("locked auto: model = %q", got.Model)
 	}
 }

@@ -3145,6 +3145,7 @@ func createAgentProvider(ctx context.Context, agentName config.AgentName, agentT
 
 	if needsExtraOpts {
 		opts := []provider.ProviderClientOption{
+			provider.WithAgentName(string(agentName)),
 			provider.WithAPIKey(acc.APIKey),
 			provider.WithModel(model),
 			provider.WithSystemMessage(systemMessage),
@@ -3195,7 +3196,7 @@ func createAgentProvider(ctx context.Context, agentName config.AgentName, agentT
 		return agentProvider, nil
 	}
 
-	var extraOpts []provider.ProviderClientOption
+	extraOpts := []provider.ProviderClientOption{provider.WithAgentName(string(agentName))}
 	if retryBudget > 0 {
 		extraOpts = append(extraOpts, provider.WithMaxRetries(retryBudget))
 	}

@@ -42,7 +42,8 @@
     "toggleAutoApprove": "自動承認の切り替え（Shift+Tab）",
     "refresh": "更新",
     "loadMore": "さらに読み込む",
-    "loading": "読み込み中…"
+    "loading": "読み込み中…",
+    "clickToSwitchMode": "クリックしてモードを切り替え"
   },
   "nav": {
     "chat": "チャット",
@@ -312,6 +313,7 @@
       "workingDirectory": "作業ディレクトリ",
       "workingDirectoryPlaceholder": "/home/user/project",
       "defaultModel": "デフォルトモデル",
+      "defaultMode": "既定の動作モード",
       "language": "言語",
       "theme": "テーマ",
       "themeLight": "ライト",
@@ -832,5 +834,12 @@
     "updateWith": "更新コマンド: {{command}}",
     "releaseNotes": "リリースノート",
     "dismiss": "閉じる"
+  },
+  "modes": {
+    "title": "モードを切り替え",
+    "close": "閉じる",
+    "empty": "利用可能なモードはありません",
+    "switched": "モードを {{mode}} に切り替えました",
+    "switchFailed": "モードを切り替えられませんでした"
   }
 }

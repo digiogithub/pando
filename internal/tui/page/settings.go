@@ -34,6 +34,7 @@ import (
 	"github.com/digiogithub/pando/internal/tui/styles"
 	"github.com/digiogithub/pando/internal/tui/theme"
 	"github.com/digiogithub/pando/internal/tui/util"
+	"github.com/digiogithub/pando/pkg/extension"
 )
 
 // configExternalChangeMsg is sent to the settings page when the config file
@@ -985,7 +986,7 @@ func buildSections(app *pandoapp.App) []settings.Section {
 		return nil
 	}
 
-	return applyFieldPolicy(app, []settings.Section{
+	sections := []settings.Section{
 		withGroup(buildGeneralSection(cfg), ""),
 		withGroup(buildAppearanceSection(cfg), ""),
 		withGroup(buildProviderAccountsSection(cfg), ""),
@@ -1012,7 +1013,69 @@ func buildSections(app *pandoapp.App) []settings.Section {
 		withGroup(buildServerSection(cfg), "Services"),
 		withGroup(buildWebUIAccessSection(cfg), "Services"),
 		withGroup(buildOpenLitSection(cfg), "Services"),
-	})
+	}
+	modes, def := extensions.Modes(context.Background())
+	return applyFieldPolicy(app, applyOperatingModes(cfg, sections, modes, def))
+}
+
+// operatingModeKey is the settings key of the default operating mode row.
+const operatingModeKey = "modes.default"
+
+// applyOperatingModes offers the default operating mode, by name, in General
+// and takes the coder model row out of Agents while an extension offers modes
+// (MD-3, MD-8): the person picks a mode, never a model. With no modes on offer
+// the sections are returned untouched, so a plain Pando keeps the model row.
+func applyOperatingModes(cfg *config.Config, sections []settings.Section, modes []extension.Mode, def string) []settings.Section {
+	if len(modes) == 0 {
+		return sections
+	}
+	cur := strings.TrimSpace(cfg.Modes.Default)
+	if cur == "" {
+		cur = def
+	}
+	labels := make([]string, 0, len(modes))
+	value := modes[0].Label
+	for _, m := range modes {
+		labels = append(labels, m.Label)
+		if m.ID == cur {
+			value = m.Label
+		}
+	}
+	row := settings.Field{Label: "Default operating mode", Key: operatingModeKey, Value: value, Type: settings.FieldSelect, Options: labels}
+	coderModel := fmt.Sprintf("agents.%s.model", config.AgentCoder)
+	for i := range sections {
+		switch sections[i].Title {
+		case "General":
+			fields := append([]settings.Field(nil), sections[i].Fields...)
+			at := 0
+			if len(fields) > 0 && fields[0].Type == settings.FieldHeader {
+				at = 1
+			}
+			fields = append(fields[:at], append([]settings.Field{row}, fields[at:]...)...)
+			sections[i].Fields = fields
+		case "Agents":
+			kept := make([]settings.Field, 0, len(sections[i].Fields))
+			for _, f := range sections[i].Fields {
+				if f.Key != coderModel {
+					kept = append(kept, f)
+				}
+			}
+			sections[i].Fields = kept
+		}
+	}
+	return sections
+}
+
+// saveOperatingMode stores the user's default operating mode; the field holds
+// the mode's name, which is mapped back to its id.
+func saveOperatingMode(field settings.Field) error {
+	modes, _ := extensions.Modes(context.Background())
+	for _, m := range modes {
+		if m.Label == field.Value {
+			return config.SetModesDefault(m.ID)
+		}
+	}
+	return fmt.Errorf("unknown operating mode %q", field.Value)
 }
 
 // applyFieldPolicy stamps the assembled sections with everything the host
@@ -4025,6 +4088,8 @@ func persistSetting(app *pandoapp.App, field settings.Field) error {
 		return saveTelemetry(field)
 	case strings.HasPrefix(field.Key, "internalTools."):
 		return saveInternalTools(field)
+	case field.Key == operatingModeKey:
+		return saveOperatingMode(field)
 	case strings.HasPrefix(field.Key, "general."):
 		return saveGeneral(field)
 	case strings.HasPrefix(field.Key, "permissions."):

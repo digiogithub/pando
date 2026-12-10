@@ -19,6 +19,7 @@ import (
 	"github.com/digiogithub/pando/internal/cronjob"
 	"github.com/digiogithub/pando/internal/design"
 	"github.com/digiogithub/pando/internal/evaluator"
+	"github.com/digiogithub/pando/internal/extensions"
 	"github.com/digiogithub/pando/internal/llm/agent"
 	"github.com/digiogithub/pando/internal/llm/models"
 	"github.com/digiogithub/pando/internal/logging"
@@ -137,6 +138,10 @@ type appModel struct {
 
 	showModelDialog bool
 	modelDialog     dialog.ModelDialog
+	// modeDialog replaces the model dialog while an extension offers
+	// operating modes (extension.ModeProvider).
+	showModeDialog bool
+	modeDialog     dialog.ModeDialog
 
 	showInitDialog bool
 	initDialog     dialog.InitDialogCmp
@@ -823,6 +828,23 @@ func (a appModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.showModelDialog = false
 		return a, nil
 
+	case dialog.CloseModeDialogMsg:
+		a.showModeDialog = false
+		return a, nil
+
+	case dialog.ModeSelectedMsg:
+		a.showModeDialog = false
+		// A session that exists keeps the choice for itself; before the first
+		// prompt there is no session, so it becomes the user's default.
+		if sessionID := a.selectedSession.ID; sessionID != "" {
+			if !extensions.SetSessionMode(context.Background(), sessionID, msg.ID) {
+				return a, util.ReportWarn("That mode is no longer available")
+			}
+		} else if err := config.SetModesDefault(msg.ID); err != nil {
+			return a, util.ReportError(err)
+		}
+		return a, util.ReportInfo("Mode: " + msg.Label)
+
 	case dialog.ModelSelectedMsg:
 		a.showModelDialog = false
 
@@ -836,6 +858,9 @@ func (a appModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			sessionID = agent.DraftSessionID
 		}
 
+		if err := config.ErrIfModelSelectionLocked(); err != nil {
+			return a, util.ReportError(err)
+		}
 		if string(msg.Model.ID) == config.AutoModelID {
 			agent.SetSessionAutoMode(sessionID, true)
 			return a, modelChangeReport(util.ReportInfo, "Model changed to Auto for this session")
@@ -1496,6 +1521,15 @@ func (a appModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	}
 
+	if a.showModeDialog {
+		d, modeCmd := a.modeDialog.Update(msg)
+		a.modeDialog = d.(dialog.ModeDialog)
+		cmds = append(cmds, modeCmd)
+		if _, ok := msg.(tea.KeyMsg); ok {
+			return a, tea.Batch(cmds...)
+		}
+	}
+
 	if a.showPersonaDialog {
 		d, personaCmd := a.personaDialog.Update(msg)
 		a.personaDialog = d.(dialog.PersonaDialog)
@@ -1613,6 +1647,17 @@ func (a *appModel) openSessionDialog() tea.Cmd {
 }
 
 func (a *appModel) openModelDialog() tea.Cmd {
+	// CORE-19: with the coder model hidden by the UI policy there is nothing
+	// to switch, and modes (when offered) replace the model choice.
+	if modes, _ := extensions.Modes(context.Background()); len(modes) > 0 {
+		sessionID := a.selectedSession.ID
+		a.modeDialog.SetModes(modes, extensions.SessionMode(context.Background(), sessionID))
+		a.showModeDialog = true
+		return nil
+	}
+	if extensions.ModelHidden(context.Background()) {
+		return nil
+	}
 	a.showModelDialog = true
 	return a.modelDialog.Init()
 }
@@ -2429,6 +2474,13 @@ func (a appModel) View() string {
 		)
 	}
 
+	if a.showModeDialog {
+		overlay := a.modeDialog.View()
+		row := lipgloss.Height(appView)/2 - lipgloss.Height(overlay)/2
+		col := lipgloss.Width(appView)/2 - lipgloss.Width(overlay)/2
+		appView = layout.PlaceOverlay(col, row, overlay, appView, true)
+	}
+
 	if a.showPersonaDialog {
 		overlay := a.personaDialog.View()
 		row := lipgloss.Height(appView) / 2
@@ -2551,7 +2603,7 @@ func (a *appModel) buildDiagnosticsSummary() string {
 
 func (a *appModel) handleMouse(msg tea.MouseMsg) (tea.Cmd, bool) {
 	if a.showQuit || a.showPermissions || a.showAskQuestion || a.showSessionDialog || a.showCommandDialog ||
-		a.showModelDialog || a.showInitDialog || a.showFilepicker || a.showThemeDialog ||
+		a.showModelDialog || a.showModeDialog || a.showInitDialog || a.showFilepicker || a.showThemeDialog ||
 		a.showMultiArgumentsDialog {
 		return nil, false
 	}
@@ -2685,6 +2737,7 @@ func New(app *app.App) tea.Model {
 		sessionDialog:     dialog.NewSessionDialogCmp(),
 		commandDialog:     dialog.NewCommandDialogCmp(),
 		modelDialog:       dialog.NewModelDialogCmp(),
+		modeDialog:        dialog.NewModeDialogCmp(),
 		permissions:       dialog.NewPermissionDialogCmp(),
 		askQuestion:       dialog.NewAskQuestionDialogCmp(),
 		initDialog:        dialog.NewInitDialogCmp(),
