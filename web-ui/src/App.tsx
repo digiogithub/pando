@@ -29,6 +29,8 @@ import DesignView from '@/components/design/DesignView'
 import DesignRouteEffects from '@/components/design/DesignRouteEffects'
 import InstancesPanel from '@/components/instances/InstancesPanel'
 import LoginDialog from '@/components/auth/LoginDialog'
+import GateScreen from '@/components/gate/GateScreen'
+import { useGateStore } from '@pando/client/stores/gateStore'
 import { authenticate, checkHealth } from '@pando/client/services/auth'
 import { BasicAuthRequiredError } from '@pando/client/services/api'
 import { useLanguageSync } from '@/hooks/useLanguageSync'
@@ -151,6 +153,7 @@ function App() {
   const [splashStatus, setSplashStatus] = useState<SplashStatus>('connecting')
   const [showSplash, setShowSplash] = useState(true)
   const [needsLogin, setNeedsLogin] = useState(false)
+  const gateClosed = useGateStore((s) => !s.gate.ready)
   const connectNotifications = useNotificationsStore((s) => s.connect)
   const disconnectNotifications = useNotificationsStore((s) => s.disconnect)
   const connectSessionEvents = useSessionEventsStore((s) => s.connect)
@@ -168,6 +171,9 @@ function App() {
       setSplashStatus('authenticating')
       await authenticate()
       setNeedsLogin(false)
+      // An extension may keep the host closed (CORE-27); read it before the
+      // shell mounts, so a closed host shows the gate and not a wall of errors.
+      await useGateStore.getState().refresh()
       setSplashStatus('ready')
     } catch (err) {
       if (err instanceof BasicAuthRequiredError) {
@@ -198,20 +204,20 @@ function App() {
 
   // Connect to the notifications SSE stream once the app is ready.
   useEffect(() => {
-    if (!showSplash && splashStatus === 'ready') {
+    if (!showSplash && splashStatus === 'ready' && !gateClosed) {
       connectNotifications()
       return () => disconnectNotifications()
     }
-  }, [showSplash, splashStatus, connectNotifications, disconnectNotifications])
+  }, [showSplash, splashStatus, gateClosed, connectNotifications, disconnectNotifications])
 
   // Push session list changes (new/updated/deleted sessions, subagent runs)
   // into the sidebar instead of polling for them.
   useEffect(() => {
-    if (!showSplash && splashStatus === 'ready') {
+    if (!showSplash && splashStatus === 'ready' && !gateClosed) {
       connectSessionEvents()
       return () => disconnectSessionEvents()
     }
-  }, [showSplash, splashStatus, connectSessionEvents, disconnectSessionEvents])
+  }, [showSplash, splashStatus, gateClosed, connectSessionEvents, disconnectSessionEvents])
 
   return (
     <>
@@ -228,7 +234,8 @@ function App() {
         />
       )}
 
-      {!showSplash && !needsLogin && <RouterProvider router={router} />}
+      {!showSplash && !needsLogin && gateClosed && <GateScreen />}
+      {!showSplash && !needsLogin && !gateClosed && <RouterProvider router={router} />}
 
       <ToastContainer />
       {isRootRouterBasename() && <PWAInstallPrompt />}

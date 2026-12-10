@@ -41,6 +41,23 @@ type GateState struct {
 	// Link is where the person can complete the step, when there is one (a
 	// verification URL). Optional.
 	Link string `json:"link,omitempty"`
+	// Action is a button the frontend shows to start the step, when the step has
+	// to be started (request a sign-in code, for example). Optional.
+	Action *GateAction `json:"action,omitempty"`
+}
+
+// GateAction is a step the extension lets the frontend start while the gate is
+// closed. The frontend sends a POST to Route and then asks the gate again; what
+// the step returns reaches the person through the gate's next Message and Link.
+type GateAction struct {
+	// Label is the button text, in the user's language when the extension
+	// knows it.
+	Label string `json:"label"`
+	// Route is the API path to POST to. It must be one of the extension's own
+	// routes (under /api/ext/): the host drops an action that points anywhere
+	// else, because those are the only routes that stay open while the gate is
+	// closed.
+	Route string `json:"route"`
 }
 
 // StartupGateProvider declares that the host must stay closed until the

@@ -15,6 +15,22 @@ export function notifyNetworkError(): void {
   _networkErrorHandler?.()
 }
 
+// Start-up gate handler — registered by gateStore. A guarded request refused
+// while an extension keeps the host closed (CORE-27) answers 403 with the gate
+// state; the shell shows the gate screen instead of an error.
+let _gateClosedHandler: ((body: string) => boolean) | null = null
+export function registerGateClosedHandler(cb: (body: string) => boolean): void {
+  _gateClosedHandler = cb
+}
+
+/** Thrown for a request the host refused because its start-up gate is closed. */
+export class GateClosedError extends Error {
+  constructor() {
+    super('The start-up gate is closed')
+    this.name = 'GateClosedError'
+  }
+}
+
 // Resolve initial base URL from injected runtime config or dev-mode env var.
 // Priority: window.__PANDO_API_BASE__ (injected by backend) > VITE_API_BASE_URL (dev override) > '' (same origin)
 function resolveInitialBaseURL(): string {
@@ -173,6 +189,10 @@ async function fetchApi<T>(path: string, options: FetchOptions = {}): Promise<T>
 
   if (!response.ok) {
     const text = await response.text()
+    // 403, never 401: a 401 above means "token expired" and reloads the page.
+    if (response.status === 403 && _gateClosedHandler?.(text)) {
+      throw new GateClosedError()
+    }
     throw new Error(text || `HTTP ${response.status}`)
   }
 
