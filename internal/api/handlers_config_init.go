@@ -14,7 +14,9 @@ func (s *Server) handleConfigInitStatus(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"hasLocalConfig": config.HasLocalConfigFile(),
 		"hasPandoDir":    config.HasPandoDirectory(),
-		"shouldGenerate": config.ShouldGenerateLocalConfig(),
+		// An extension that already supplies and locks a provider and model has
+		// answered what the generated file would ask (CORE-13).
+		"shouldGenerate": config.ShouldGenerateLocalConfig() && !config.SetupSatisfiedByOverlay(),
 	})
 }
 

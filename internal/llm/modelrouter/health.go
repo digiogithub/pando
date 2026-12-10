@@ -29,6 +29,9 @@ func ProviderFor(dec config.DecisionModelConfig) (systemone.DecisionProvider, er
 // ProviderWithTimeout is ProviderFor with an explicit per-call bound (warm-up
 // needs a longer one: the first call loads the model).
 func ProviderWithTimeout(r config.DecisionRouterConfig, timeout time.Duration) (systemone.DecisionProvider, error) {
+	if err := config.CheckDecisionRouterAllowed(r); err != nil {
+		return nil, err
+	}
 	return systemone.NewProvider(systemone.ProviderKind(r.EffectiveProvider()), systemone.Options{
 		BaseURL:   r.EffectiveBaseURL(),
 		APIKey:    r.EffectiveAPIKey(),

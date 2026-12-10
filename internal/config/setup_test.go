@@ -1,6 +1,7 @@
 package config
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -184,5 +185,100 @@ func TestGetSetupStatusNotLoadedIsRetryable(t *testing.T) {
 	t.Cleanup(func() { cfg = prev })
 	if _, err := GetSetupStatus(); !errors.Is(err, ErrConfigNotLoaded) {
 		t.Fatalf("err = %v, want ErrConfigNotLoaded", err)
+	}
+}
+
+// managedOverlay supplies a provider account that serves a passthrough model
+// and the coder model that uses it, the way an extension pushing a managed
+// configuration does. lock adds the lock on the coder model.
+func managedOverlay(lock bool, passthrough ...string) OverlayProvider {
+	pt := []any{}
+	for _, p := range passthrough {
+		pt = append(pt, p)
+	}
+	return OverlayProviderFunc(func(ctx context.Context) (Overlay, error) {
+		o := Overlay{
+			Source: "test",
+			Values: map[string]any{
+				"providerAccounts": []any{map[string]any{
+					"id": "gw", "type": "openai", "baseUrl": "https://gw.example/v1",
+					"apiKey": "k", "passthroughModels": pt,
+				}},
+				"agents": map[string]any{"coder": map[string]any{"model": "corp/auto?type=code"}},
+			},
+		}
+		if lock {
+			o.Locked = []string{"agents.coder.model"}
+		}
+		return o, nil
+	})
+}
+
+// CORE-13: a configuration whose overlay already yields a provider account and
+// a usable coder model must not open the first-run wizard, locked or not; a
+// plain fresh directory still does (TestSetupStatusFreshDirectoryNeedsSetup).
+func TestSetupWizardSkippedWhenTheOverlayYieldsAUsableModel(t *testing.T) {
+	for _, lock := range []bool{false, true} {
+		isolateGlobalConfig(t)
+		resetOverlayState(t)
+		t.Setenv("PANDO_CONFIG_PARENT_SEARCH", "false")
+		t.Setenv("OLLAMA_BASE_URL", "")
+		t.Setenv("LLAMACPP_BASE_URL", "")
+		RegisterOverlayProvider(managedOverlay(lock, "corp/*"))
+		if _, err := Load(t.TempDir(), false); err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		status, err := GetSetupStatus()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status.ProviderAccounts == 0 || status.CoderModel == "" {
+			t.Fatalf("lock=%v: the overlay did not reach the status: %+v", lock, status)
+		}
+		if status.Needed {
+			t.Errorf("lock=%v: the wizard opens although the overlay yields a usable model: %+v", lock, status)
+		}
+	}
+}
+
+// The same, with the overlay applied after Load, which is when a policy
+// extension's first pull lands on a device that started without one: the
+// agent is not re-validated, so the passthrough model has no catalogue entry
+// yet and only the accounts can say it is usable.
+func TestSetupWizardSkippedWhenTheOverlayArrivesAfterLoad(t *testing.T) {
+	for _, lock := range []bool{false, true} {
+		resetOverlayState(t)
+		loadSetupTestConfig(t)
+		RegisterOverlayProvider(managedOverlay(lock, "corp/*"))
+		if err := ApplyOverlays(context.Background()); err != nil {
+			t.Fatalf("ApplyOverlays: %v", err)
+		}
+		status, err := GetSetupStatus()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status.ProviderAccounts == 0 || status.CoderModel != "corp/auto?type=code" {
+			t.Fatalf("lock=%v: the overlay did not reach the status: %+v", lock, status)
+		}
+		if status.Needed {
+			t.Errorf("lock=%v: the wizard opens although the overlay yields a usable model: %+v", lock, status)
+		}
+	}
+}
+
+// SetupSatisfiedByOverlay is true only for what an extension owns: the same
+// account and model with no lock is the user's own choice and does not
+// qualify, so the "generate a config" prompt still shows for it.
+func TestSetupSatisfiedByOverlayNeedsALock(t *testing.T) {
+	for _, lock := range []bool{false, true} {
+		resetOverlayState(t)
+		loadSetupTestConfig(t)
+		RegisterOverlayProvider(managedOverlay(lock, "corp/*"))
+		if err := ApplyOverlays(context.Background()); err != nil {
+			t.Fatalf("ApplyOverlays: %v", err)
+		}
+		if got := SetupSatisfiedByOverlay(); got != lock {
+			t.Errorf("lock=%v: SetupSatisfiedByOverlay = %v", lock, got)
+		}
 	}
 }

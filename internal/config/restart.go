@@ -37,6 +37,11 @@ var startupKeyPrefixes = []string{
 	"extensions.disabled", // which extensions load
 	"extensions.entries.", // extension enablement and its own configuration, read at Provision
 	"extensions.memory.",  // the memory publisher installed once (startExtensionMemoryHooks)
+	// The Lua filter manager and the agent-vcs snapshot service are built once
+	// in app.New. The host sandbox, the container runtime, the bash ban list
+	// and the tool switches are read on use and deliberately absent.
+	"lua.",
+	"snapshots.",
 }
 
 var restartState struct {

@@ -48,6 +48,8 @@ func (p overlayProvider) ConfigOverlay(ctx context.Context) (ov config.Overlay, 
 		Values:   got.Values,
 		Locked:   got.Locked,
 		Additive: got.Additive,
+		// A subtree the extension declares entirely its own (CORE-17).
+		Authoritative: got.Authoritative,
 	}, nil
 }
 

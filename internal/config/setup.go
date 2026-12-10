@@ -109,8 +109,39 @@ func GetSetupStatus() (SetupStatus, error) {
 
 	status.Completed = SetupCompleted()
 	status.Needed = !status.HasLocalConfig && !status.Completed &&
-		(status.ProviderAccounts == 0 || !status.CoderModelValid)
+		(status.ProviderAccounts == 0 || !status.CoderModelValid) &&
+		!setupSatisfiedByOverlay(status)
 	return status, nil
+}
+
+// SetupSatisfiedByOverlay reports whether the configuration in effect, overlays
+// included, already gives the person a working provider and main model that an
+// extension owns (CORE-13). The first-run assistant and the "no .pando.toml
+// here, generate one" prompt exist to make those two choices; when an
+// extension has made them and locked them, offering to choose again would show
+// a person screens whose answers the core refuses to write. A configuration
+// the user wrote themselves never qualifies: only locked paths do.
+func SetupSatisfiedByOverlay() bool {
+	if cfg == nil {
+		return false
+	}
+	status := SetupStatus{ProviderAccounts: countExplicitProviderAccounts(cfg.ProviderAccounts)}
+	if coder, ok := cfg.Agents[AgentCoder]; ok && coder.Model != "" {
+		status.CoderModel = string(coder.Model)
+		_, supported := models.SupportedModels()[coder.Model]
+		status.CoderModelValid = supported && validateAgent(cfg, AgentCoder, coder) == nil
+	}
+	return setupSatisfiedByOverlay(status)
+}
+
+// setupSatisfiedByOverlay is the rule behind [SetupSatisfiedByOverlay] over an
+// already computed status: an account exists, the coder model is set and
+// usable, and an extension locked the model or the accounts.
+func setupSatisfiedByOverlay(status SetupStatus) bool {
+	if status.ProviderAccounts == 0 || status.CoderModel == "" || !status.CoderModelValid {
+		return false
+	}
+	return IsKeyLocked("agents."+string(AgentCoder)+".model") || IsKeyLocked("providerAccounts")
 }
 
 // setupCompletedMarkerPath is the per-user file recording that the first-run

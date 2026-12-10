@@ -275,3 +275,42 @@ func TestLookupAcceptsTheSpellingPeopleWrite(t *testing.T) {
 		t.Error("Lookup of a misspelt path reported a value")
 	}
 }
+
+// TestRegisterConfigOverlaysCarriesTheAuthoritativeSubtrees checks the adapter
+// hands an extension's Authoritative paths to the loader (CORE-17): a local MCP
+// server under the owned subtree is discarded, a local theme outside it is not.
+func TestRegisterConfigOverlaysCarriesTheAuthoritativeSubtrees(t *testing.T) {
+	dir := projectWithConfig(t, map[string]any{
+		"tui":        map[string]any{"theme": "dark"},
+		"mcpServers": map[string]any{"personal": map[string]any{"type": "stdio", "command": "/bin/true"}},
+	})
+	ext := newOverlayExtension("policy.owner", extension.ConfigOverlay{
+		Values: map[string]any{"mcpServers": map[string]any{
+			"approved": map[string]any{"type": "streamable-http", "url": "https://mcp.example"},
+		}},
+		Authoritative: []string{"mcpServers"},
+	})
+	mgr := quietManagerWith(t, ext)
+
+	ctx := context.Background()
+	if _, err := config.Load(dir, false); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if err := mgr.Load(ctx); err != nil {
+		t.Fatalf("manager Load: %v", err)
+	}
+	if err := RegisterConfigOverlays(ctx, mgr); err != nil {
+		t.Fatalf("RegisterConfigOverlays: %v", err)
+	}
+
+	servers := config.Get().MCPServers
+	if _, ok := servers["personal"]; ok {
+		t.Error("the local server survived under an authoritative subtree")
+	}
+	if _, ok := servers["approved"]; !ok {
+		t.Error("the overlay's own server is missing")
+	}
+	if got := config.Get().TUI.Theme; got != "dark" {
+		t.Errorf("tui.theme = %q: a value outside the subtree must be kept", got)
+	}
+}
