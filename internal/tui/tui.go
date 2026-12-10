@@ -1946,6 +1946,18 @@ func (a *appModel) findCommand(id string) (dialog.Command, bool) {
 	return dialog.Command{}, false
 }
 
+// pageHiddenByPolicy reports whether the UI policy's hidden routes cover a
+// page (CORE-14). Page ids are the route names the other surfaces use
+// ("orchestrator", "logs"), so one policy hides the same page everywhere. The
+// chat page is never hidden: it is where every other navigation returns to,
+// and a terminal with no page left to show is not a policy anyone meant.
+func pageHiddenByPolicy(a *app.App, pageID page.PageID) bool {
+	if pageID == page.ChatPage || a == nil || a.UIPolicy == nil {
+		return false
+	}
+	return a.UIPolicy(context.Background()).IsRouteHidden(string(pageID))
+}
+
 func (a *appModel) moveToPage(pageID page.PageID) tea.Cmd {
 	if a.app.CoderAgent.IsBusy() {
 		// For now we don't move to any page if the agent is busy
@@ -1956,6 +1968,10 @@ func (a *appModel) moveToPage(pageID page.PageID) tea.Cmd {
 	// the chat page mid-goal abandons the only view that tracks it.
 	if goalPage, ok := a.pages[page.ChatPage].(interface{ HasRunningGoal() bool }); ok && goalPage.HasRunningGoal() {
 		return util.ReportWarn("A goal is running. Press Ctrl+C to cancel it first.")
+	}
+
+	if pageHiddenByPolicy(a.app, pageID) {
+		return util.ReportWarn("This page is not available on this installation.")
 	}
 
 	var cmds []tea.Cmd

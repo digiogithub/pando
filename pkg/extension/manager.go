@@ -59,6 +59,11 @@ type Manager struct {
 	// licenseIDs is the set of registered extensions that provide licensing,
 	// discovered in resolveOrder before anything is provisioned.
 	licenseIDs map[ID]bool
+
+	// requiredLogged keeps the "ignored a local disable" notice to once per
+	// extension and manager: the decision is re-taken on every load phase, and
+	// one line per run is what a support engineer needs.
+	requiredLogged sync.Map
 }
 
 // NewManager builds a Manager. It does not load anything: call Load.
@@ -315,15 +320,62 @@ func (m *Manager) LicenseStatus() (LicenseStatus, bool) {
 // advertises is exactly what a real run would load.
 func (m *Manager) enabled(info Info, disabled map[ID]struct{}) bool {
 	if _, off := disabled[info.ID]; off {
-		return false
+		return m.overrideLocalDisable(info, "listed in Extensions.Disabled")
 	}
 	entry, configured := m.opts.Entries[string(info.ID)]
 	if configured {
 		// A configured-but-not-enabled entry stays off, unless it carries
 		// configuration: writing a Config table is itself an opt-in.
-		return entry.Enabled || len(entry.Config) > 0
+		if entry.Enabled || len(entry.Config) > 0 {
+			return true
+		}
+		if info.DefaultEnabled || info.Required {
+			// An entry that exists but says nothing about Enabled decodes
+			// as Enabled = false; for an extension that is on by default
+			// that is a local "off", and only Required can overrule it.
+			return m.overrideLocalDisable(info, "Enabled = false in its configuration entry")
+		}
+		return false
 	}
 	return m.defaultEnabled(info)
+}
+
+// overrideLocalDisable decides whether a Required extension loads although the
+// local configuration switched it off, and logs the refusal when it does.
+//
+// The override applies only when a license provider is compiled in and
+// entitles the extension. The license is what makes the enforcement
+// legitimate: an unlicensed or ungated build behaves like any other and
+// honours the local switch.
+func (m *Manager) overrideLocalDisable(info Info, how string) bool {
+	if !info.Required || !m.requiredGatePasses(info) {
+		return false
+	}
+	if _, seen := m.requiredLogged.LoadOrStore(info.ID, struct{}{}); !seen {
+		m.log.Warn("required extension cannot be switched off locally; ignoring the local setting",
+			"id", info.ID, "setting", how)
+	}
+	return true
+}
+
+// requiredGatePasses reports whether a license provider is present and
+// entitles info. Unlike entitled, a missing provider is a "no" here: Required
+// is an enforcement, and enforcement needs a gate that actually ran.
+func (m *Manager) requiredGatePasses(info Info) bool {
+	m.mu.RLock()
+	provider := m.license
+	m.mu.RUnlock()
+	if provider == nil {
+		return false
+	}
+	if provider.ExtensionInfo().ID == info.ID {
+		return true
+	}
+	var err error
+	if callErr := safeCall(func() error { err = provider.Entitled(info); return nil }); callErr != nil {
+		return false
+	}
+	return err == nil
 }
 
 // disabledSet builds the lookup used by enabled.
@@ -346,8 +398,11 @@ func (m *Manager) disabledSet() map[ID]struct{} {
 // but never thought about the licensing extension would get an ungated build,
 // which is precisely the accident this whole mechanism exists to prevent. It
 // can still be switched off explicitly through [Extensions] Disabled.
+//
+// An extension that declares Info.DefaultEnabled is on by default too, still
+// behind the license gate and its own Validate.
 func (m *Manager) defaultEnabled(info Info) bool {
-	if m.licenseIDs[info.ID] {
+	if m.licenseIDs[info.ID] || info.DefaultEnabled {
 		return true
 	}
 	return info.License == "" || info.License == LicenseMIT

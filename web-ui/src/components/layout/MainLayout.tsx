@@ -10,6 +10,7 @@ import { useModelAutoModeStore } from '@pando/client/stores/modelAutoModeStore'
 import { isProjectChildMode } from '@pando/client/services/api'
 import { authenticate } from '@pando/client/services/auth'
 import Sidebar from './Sidebar'
+import HiddenRouteGuard from './HiddenRouteGuard'
 import Header from './Header'
 import ProjectTabBar from './ProjectTabBar'
 import {
@@ -181,7 +182,9 @@ export default function MainLayout() {
           <div
             className={workspaceRoute ? 'shell-main-inner shell-main-inner--workspace' : 'shell-main-inner'}
           >
-            <Outlet />
+            <HiddenRouteGuard>
+              <Outlet />
+            </HiddenRouteGuard>
           </div>
         </main>
       </div>

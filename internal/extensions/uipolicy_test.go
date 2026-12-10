@@ -221,3 +221,45 @@ func TestCurrentUIPolicyMemoisesAndInvalidates(t *testing.T) {
 		t.Fatalf("providers asked %d times after invalidation, want 2", calls)
 	}
 }
+
+// CORE-14: hidden routes are unioned across providers like hidden sections,
+// normalised to their slash-free form, and cover the routes beneath them only.
+// They never reach the configuration write path: a page is a view, not a
+// setting.
+func TestUIPolicyHiddenRoutes(t *testing.T) {
+	first := &uiPolicyExt{
+		baseExt: baseExt{id: "policy.a"}, has: true,
+		policy: extension.UIPolicy{HiddenRoutes: []string{"/orchestrator/", "logs"}},
+	}
+	second := &uiPolicyExt{
+		baseExt: baseExt{id: "policy.b"}, has: true,
+		policy: extension.UIPolicy{HiddenRoutes: []string{"Logs", "ext/memory"}},
+	}
+	policy := UIPolicyResolver(managerWith(t, first, second))(context.Background())
+
+	want := []string{"ext/memory", "logs", "orchestrator"}
+	if !reflect.DeepEqual(policy.HiddenRoutes, want) {
+		t.Fatalf("hidden routes = %v, want %v", policy.HiddenRoutes, want)
+	}
+	if policy.Empty() {
+		t.Fatal("a policy with only hidden routes reported itself empty")
+	}
+	for route, hidden := range map[string]bool{
+		"/orchestrator":   true,
+		"orchestrator/42": true,
+		"/LOGS":           true,
+		"/ext/memory":     true,
+		"/ext":            false,
+		"/ext/other":      false,
+		"/logsarchive":    false,
+		"/chat":           false,
+		"":                false,
+	} {
+		if got := policy.IsRouteHidden(route); got != hidden {
+			t.Errorf("IsRouteHidden(%q) = %v, want %v", route, got, hidden)
+		}
+	}
+	if len(policy.RestrictedPaths()) != 0 {
+		t.Fatalf("hidden routes leaked into the write path: %v", policy.RestrictedPaths())
+	}
+}

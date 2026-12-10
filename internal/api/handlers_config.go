@@ -1348,6 +1348,10 @@ type UIPolicyResponse struct {
 	ReadOnlySections []string               `json:"readOnlySections"`
 	ReadOnlyLabel    string                 `json:"readOnlyLabel"`
 	Banner           UIPolicyBannerResponse `json:"banner"`
+	// HiddenRoutes lists the navigation destinations not to offer, as UI
+	// paths without the leading slash ("orchestrator", "ext/<panel id>").
+	// Never null.
+	HiddenRoutes []string `json:"hiddenRoutes"`
 }
 
 // handleConfigUIPolicy reports the UI policy the loaded extensions declare, so
@@ -1378,6 +1382,10 @@ func (s *Server) handleConfigUIPolicy(w http.ResponseWriter, r *http.Request) {
 	}
 	if resp.ReadOnlySections == nil {
 		resp.ReadOnlySections = []string{}
+	}
+	resp.HiddenRoutes = policy.HiddenRoutes
+	if resp.HiddenRoutes == nil {
+		resp.HiddenRoutes = []string{}
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
