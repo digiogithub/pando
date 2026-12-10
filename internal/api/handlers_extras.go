@@ -196,45 +196,38 @@ func (s *Server) handleInstallSkill(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body: "+err.Error())
 		return
 	}
-	if req.Name == "" || req.Source == "" {
-		writeError(w, http.StatusBadRequest, "name and source are required")
+	if req.Name == "" || (req.Source == "" && req.SkillID == "") {
+		writeError(w, http.StatusBadRequest, "name and a source or skillId are required")
 		return
 	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 
-	content, err := catalog.FetchSkillContent(ctx, req.Source, req.Name)
+	baseURL := "https://skills.sh"
+	if cfg := config.Get(); cfg != nil && cfg.SkillsCatalog.BaseURL != "" {
+		baseURL = cfg.SkillsCatalog.BaseURL
+	}
+	res, err := catalog.Install(ctx, catalog.NewClient(baseURL), catalog.InstallRequest{
+		Name: req.Name, Source: req.Source, SkillID: req.SkillID, Project: req.Scope == "project",
+	})
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "failed to fetch skill content: "+err.Error())
-		return
-	}
-
-	global := req.Scope != "project"
-	targetDir := catalog.ResolveSkillsDir(!global)
-
-	if err := catalog.InstallSkill(content, req.Name, targetDir); err != nil {
-		if errors.Is(err, catalog.ErrSkillAlreadyInstalled) {
+		var refused *catalog.RefusedError
+		switch {
+		case errors.Is(err, catalog.ErrSkillAlreadyInstalled):
 			writeError(w, http.StatusConflict, "skill already installed")
-			return
+		case errors.As(err, &refused):
+			// The policy's own words reach the user: they say who can
+			// change the decision.
+			writeError(w, http.StatusForbidden, "skill not installed: "+err.Error())
+		case errors.Is(err, catalog.ErrNoContent):
+			writeError(w, http.StatusBadGateway, "failed to fetch skill content: "+err.Error())
+		default:
+			writeError(w, http.StatusInternalServerError, "failed to install skill: "+err.Error())
 		}
-		writeError(w, http.StatusInternalServerError, "failed to install skill: "+err.Error())
 		return
 	}
-
-	scope := "global"
-	if !global {
-		scope = "project"
-	}
-	entry := catalog.LockEntry{
-		Name:        req.Name,
-		Source:      req.Source,
-		SkillID:     req.SkillID,
-		Scope:       scope,
-		InstalledAt: time.Now(),
-		Checksum:    catalog.ChecksumContent(content),
-	}
-	_ = catalog.AddLockEntry(targetDir, entry) // best-effort
+	targetDir := res.Dir
 
 	writeJSON(w, http.StatusOK, map[string]string{"status": "installed", "name": req.Name, "dir": targetDir})
 }

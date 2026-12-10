@@ -73,6 +73,7 @@ func (c *Client) Search(ctx context.Context, query string, limit int) (*SearchRe
 	}
 
 	req.Header.Set("Accept", "application/json")
+	decorate(ctx, req)
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -105,6 +106,7 @@ func (c *Client) GetContent(ctx context.Context, skillID string) (string, error)
 	if err != nil {
 		return "", fmt.Errorf("catalog: create request: %w", err)
 	}
+	decorate(ctx, req)
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -147,4 +149,22 @@ func formatFloat(val float64) string {
 		return s[:len(s)-2]
 	}
 	return s
+}
+
+// BaseURL is the catalogue this client talks to.
+func (c *Client) BaseURL() string { return c.baseURL }
+
+// decorate applies the extension headers to a catalogue request. A header
+// that would replace one already set (Accept, Content-Type) is not applied.
+func decorate(ctx context.Context, req *http.Request) {
+	fn := decorator()
+	if fn == nil {
+		return
+	}
+	for name, value := range fn(ctx, req.URL.String()) {
+		if req.Header.Get(name) != "" {
+			continue
+		}
+		req.Header.Set(name, value)
+	}
 }
