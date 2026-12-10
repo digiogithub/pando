@@ -52,6 +52,13 @@ func IsPassthroughModel(id models.ModelID) bool {
 	return ok
 }
 
+// Size defaults of a passthrough model, the same a fetched model that reports
+// no limits gets.
+const (
+	PassthroughContextWindow   int64 = 128_000
+	PassthroughMaxOutputTokens int64 = 4096
+)
+
 // registerPassthroughModel adds a minimal catalogue entry for a passthrough id
 // and returns it. The entry names the account and sends the id unchanged as
 // the API model; it declares no reasoning ability, so nothing downstream tries
@@ -67,6 +74,14 @@ func registerPassthroughModel(id models.ModelID) (models.Model, bool) {
 		Provider:  acc.Type,
 		APIModel:  string(id),
 		AccountID: acc.ID,
+		// A passthrough id is served by a gateway that decides the real model
+		// per request, so nothing here knows its size. Zero is not "unknown"
+		// to the agent: it read as a context window of nothing, and every
+		// session was "too large after compaction" before a single request
+		// went out. The defaults are the ones a fetched model with no
+		// reported limits gets.
+		ContextWindow:    PassthroughContextWindow,
+		DefaultMaxTokens: PassthroughMaxOutputTokens,
 	}
 	models.SetSupportedModel(m)
 	return m, true
