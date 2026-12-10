@@ -378,6 +378,9 @@ type agent struct {
 	toolsMu  sync.RWMutex
 	tools    []tools.BaseTool
 	provider provider.Provider
+	// providerRebuildMu serialises ensureProviders, so two sessions starting a
+	// turn together build the new provider once.
+	providerRebuildMu sync.Mutex
 
 	titleProvider             provider.Provider
 	summarizeProvider         provider.Provider
@@ -1127,6 +1130,7 @@ func (a *agent) Run(ctx context.Context, sessionID string, content string, attac
 func (a *agent) runInternal(ctx context.Context, sessionID string, content string, attachments ...message.Attachment) (<-chan AgentEvent, error) {
 	a.clearRunStatusMessages(sessionID)
 	logging.Debug("Agent.Run called", "sessionID", sessionID, "contentLength", len(content), "attachmentCount", len(attachments))
+	a.ensureProviders()
 	if a.provider == nil {
 		return nil, ErrNoModel
 	}
@@ -2449,6 +2453,64 @@ func (a *agent) Update(agentName config.AgentName, modelID models.ModelID) (mode
 	}
 
 	return a.provider.Model(), nil
+}
+
+// ensureProviders rebuilds the agent's providers when the configuration now
+// names a model they were not built for (CORE-26).
+//
+// Providers are built once, when the agent is created. A model that did not
+// exist then left the agent without one for the life of the process, even
+// after the configuration that makes it valid arrived. The case that matters:
+// a managed endpoint starts on its cached configuration with the provider
+// accounts withheld until Control confirms them, so the gateway's passthrough
+// model is unknown at creation; the confirmed configuration reloads a moment
+// later, and every turn still answered "no model configured" while the model
+// setting itself was locked. Checking at the start of a turn covers that and
+// any other configuration reload, the way Update does for a model picked in a
+// surface.
+func (a *agent) ensureProviders() {
+	cfg := config.Get()
+	if cfg == nil {
+		return
+	}
+	agentCfg, ok := cfg.Agents[a.agentName]
+	if !ok || agentCfg.Model == "" {
+		return
+	}
+	want, _ := models.ResolveModelID(agentCfg.Model)
+	if a.provider != nil && a.provider.Model().ID == want {
+		return
+	}
+	a.providerRebuildMu.Lock()
+	defer a.providerRebuildMu.Unlock()
+	if a.provider != nil && a.provider.Model().ID == want {
+		return
+	}
+	p, err := createAgentProvider(context.Background(), a.agentName, a.currentTools(), a.skillManager, nil)
+	if err != nil {
+		logging.Debug("Agent provider still not available", "agent", a.agentName, "model", agentCfg.Model, "error", err)
+		return
+	}
+	logging.Info("Agent provider rebuilt for the configured model", "agent", a.agentName, "model", p.Model().ID)
+	a.provider = p
+	if a.skillManager != nil && (a.agentName == config.AgentCoder || a.agentName == config.AgentTask) {
+		a.contextManager = skills.NewContextManager(a.skillManager, effectiveMaxTokens(a.agentName, p.Model()))
+	}
+	if a.agentName != config.AgentCoder {
+		return
+	}
+	// The coder also owns the title and summary providers, which were built
+	// at the same moment and failed for the same reason.
+	if a.titleProvider == nil {
+		if tp, err := createAgentProvider(context.Background(), config.AgentTitle, nil, nil, nil); err == nil {
+			a.titleProvider = tp
+		}
+	}
+	if a.summarizeProvider == nil {
+		if sp, err := createAgentProvider(context.Background(), config.AgentSummarizer, nil, nil, nil); err == nil {
+			a.summarizeProvider = sp
+		}
+	}
 }
 
 func (a *agent) Summarize(ctx context.Context, sessionID string) error {

@@ -45,6 +45,11 @@ func TestValidateAgentPassthroughModel(t *testing.T) {
 	if !ok || m.APIModel != "alchemai/auto" || m.AccountID != "alchemai" {
 		t.Fatalf("catalogue entry = %+v ok=%v", m, ok)
 	}
+	// A zero context window read as "nothing fits": every session was too
+	// large before a request went out.
+	if m.ContextWindow != PassthroughContextWindow || m.DefaultMaxTokens != PassthroughMaxOutputTokens {
+		t.Fatalf("passthrough size = %d/%d, want the fetched-model defaults", m.ContextWindow, m.DefaultMaxTokens)
+	}
 
 	// A disabled account no longer vouches for the id.
 	cfg.ProviderAccounts[0].Disabled = true
