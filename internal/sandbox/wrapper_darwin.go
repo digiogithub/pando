@@ -10,6 +10,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/digiogithub/pando/pkg/product"
 )
 
 // sandboxExecPath is Apple's Seatbelt launcher. Deprecated by Apple but still
@@ -116,7 +118,7 @@ func seatbeltProbePolicies() []Policy {
 	base := Policy{
 		Workspace:      tmp,
 		WritableRoots:  []string{tmp, "/tmp", "/private/var/folders"},
-		ProtectedPaths: []string{tmp + "/.pando", tmp + "/.git/hooks"},
+		ProtectedPaths: []string{tmp + "/" + product.DirName(), tmp + "/.git/hooks"},
 		DenyPaths:      []string{home + "/.ssh", tmp + "/*.pando-probe-secret"},
 	}
 	ws := base
