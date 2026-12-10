@@ -96,6 +96,9 @@ type terminalFocusChangedMsg struct {
 }
 
 type appModel struct {
+	// gate is the start-up gate screen (CORE-27): while an extension keeps the
+	// host closed it replaces the application and swallows its input.
+	gate            gateModel
 	width, height   int
 	currentPage     page.PageID
 	previousPage    page.PageID
@@ -284,6 +287,7 @@ func (a appModel) Init() tea.Cmd {
 	cmd = a.waitForDesignEvent()
 	cmds = append(cmds, cmd)
 	cmds = append(cmds, waitForRestartRequired())
+	cmds = append(cmds, a.gate.pollCmd())
 	cmd = a.help.Init()
 	cmds = append(cmds, cmd)
 	cmd = a.sessionDialog.Init()
@@ -409,6 +413,13 @@ func (a *appModel) autoOpenDesignArtifact(artifactID string) tea.Cmd {
 func (a appModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmds []tea.Cmd
 	var cmd tea.Cmd
+	// The start-up gate sees every message first: while it is closed the
+	// application gets no key or mouse event.
+	gate, gateCmd, gateHandled := a.gate.Update(msg)
+	a.gate = gate
+	if gateHandled {
+		return a, gateCmd
+	}
 	switch msg := msg.(type) {
 	case tea.MouseMsg:
 		if cmd, handled := a.handleMouse(msg); handled {
@@ -2279,6 +2290,9 @@ func (a appModel) minimalNeedsFullView() bool {
 }
 
 func (a appModel) View() string {
+	if a.gate.closed() {
+		return a.gate.View()
+	}
 	pageView := a.pages[a.currentPage].View()
 	if chat.IsMinimalMode() && a.minimalNeedsFullView() {
 		if fv, ok := a.pages[a.currentPage].(interface{ FullView() string }); ok {
@@ -2728,6 +2742,7 @@ func New(app *app.App) tea.Model {
 	startPage := page.ChatPage
 	chatPage := page.NewChatPage(app)
 	model := &appModel{
+		gate:              newGateModel(),
 		currentPage:       startPage,
 		loadedPages:       make(map[page.PageID]bool),
 		keys:              DefaultKeyMap(),

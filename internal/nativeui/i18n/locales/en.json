@@ -1088,5 +1088,11 @@
     "empty": "No modes available",
     "switched": "Mode switched to {{mode}}",
     "switchFailed": "Failed to switch mode"
+  },
+  "gate": {
+    "defaultTitle": "Not available yet",
+    "openLink": "Open the page",
+    "actionFailed": "That could not be started. Try again.",
+    "hint": "This screen updates by itself."
   }
 }

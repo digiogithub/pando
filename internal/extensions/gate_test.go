@@ -3,6 +3,8 @@ package extensions
 import (
 	"context"
 	"errors"
+	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -156,5 +158,72 @@ func TestAnActionOutsideTheExtensionRoutesIsDropped(t *testing.T) {
 	registerGate(t, ext)
 	if st := CurrentGate(); st.Action == nil || st.Action.Route != "/api/ext/control/login" {
 		t.Fatalf("action = %+v, want the extension's own route kept", st.Action)
+	}
+}
+
+// gateRoutesExtension is a gate that also serves the route its action points at.
+type gateRoutesExtension struct {
+	*gateExtension
+	hits   int
+	status int
+}
+
+func (e *gateRoutesExtension) BasePath() string { return "signin" }
+func (e *gateRoutesExtension) Routes() []extension.Route {
+	return []extension.Route{{Pattern: "POST login", Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		e.hits++
+		if e.status != 0 {
+			http.Error(w, "Control is not reachable", e.status)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})}}
+}
+
+func newGateRoutesExtension(id extension.ID) *gateRoutesExtension {
+	g := newGateExtension(id, extension.GateState{Reason: "signin_required"})
+	e := &gateRoutesExtension{gateExtension: g}
+	e.info.New = func() extension.Extension { return e }
+	return e
+}
+
+// TestRunGateActionPostsToTheExtensionRoute: the TUI has no HTTP hop, so the
+// host runs the extension's own route in process, and reports a failure with
+// the body the handler wrote.
+func TestRunGateActionPostsToTheExtensionRoute(t *testing.T) {
+	ext := newGateRoutesExtension("gate.routes")
+	registerGate(t, ext)
+
+	if err := RunGateAction(context.Background(), "/api/ext/signin/login"); err != nil {
+		t.Fatalf("RunGateAction: %v", err)
+	}
+	if ext.hits != 1 {
+		t.Errorf("handler hits = %d, want 1", ext.hits)
+	}
+
+	ext.status = http.StatusBadGateway
+	err := RunGateAction(context.Background(), "/api/ext/signin/login")
+	if err == nil || !strings.Contains(err.Error(), "Control is not reachable") {
+		t.Errorf("error = %v, want the handler's message", err)
+	}
+}
+
+// TestRunGateActionRefusesWhatIsNotAnExtensionRoute: the same rule that keeps
+// only /api/ext/ open while the gate is closed.
+func TestRunGateActionRefusesWhatIsNotAnExtensionRoute(t *testing.T) {
+	ext := newGateRoutesExtension("gate.routes")
+	registerGate(t, ext)
+	if err := RunGateAction(context.Background(), "/api/v1/sessions"); err == nil {
+		t.Error("an action outside /api/ext/ ran")
+	}
+	if ext.hits != 0 {
+		t.Errorf("handler hits = %d, want none", ext.hits)
+	}
+}
+
+func TestRunGateActionWithNoGateIsAnError(t *testing.T) {
+	gateManager.Store(nil)
+	if err := RunGateAction(context.Background(), "/api/ext/signin/login"); err == nil {
+		t.Error("an action ran on a host with no gate")
 	}
 }
