@@ -33,6 +33,7 @@ import (
 	"github.com/digiogithub/pando/internal/tui/layout"
 	"github.com/digiogithub/pando/internal/tui/util"
 	"github.com/digiogithub/pando/internal/vulnhunter"
+	"github.com/digiogithub/pando/pkg/extension"
 )
 
 type ChatLayoutMode int
@@ -549,7 +550,7 @@ func (p *ChatPageModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 
-		cmd := p.sendMessage(content, nil)
+		cmd := p.sendMessageWithMetadata(content, nil, msg.Metadata)
 		if cmd != nil {
 			return p, cmd
 		}
@@ -852,6 +853,14 @@ func (p *ChatPageModel) updateChatTabWorkspace(msg tea.Msg) tea.Cmd {
 }
 
 func (p *ChatPageModel) sendMessage(text string, attachments []message.Attachment) tea.Cmd {
+	return p.sendMessageWithMetadata(text, attachments, nil)
+}
+
+// sendMessageWithMetadata is sendMessage for a prompt an extension command
+// produced: a new run carries the command's turn metadata in its context
+// (extension.WithTurnMetadata). Steering into a running turn cannot change
+// that turn's metadata, so it is dropped there.
+func (p *ChatPageModel) sendMessageWithMetadata(text string, attachments []message.Attachment, metadata map[string]string) tea.Cmd {
 	if cmd, ok := p.handleGoalCommand(text); ok {
 		return cmd
 	}
@@ -913,7 +922,7 @@ func (p *ChatPageModel) sendMessage(text string, attachments []message.Attachmen
 		return util.ReportError(err)
 	}
 
-	_, err = p.app.CoderAgent.Run(context.Background(), p.session.ID, text, attachments...)
+	_, err = p.app.CoderAgent.Run(extension.WithTurnMetadata(context.Background(), metadata), p.session.ID, text, attachments...)
 	if err != nil {
 		if errors.Is(err, agentpkg.ErrNoModel) {
 			return util.CmdHandler(dialog.OpenModelDialogMsg{})

@@ -86,6 +86,9 @@ func IsExtensionCommand(name string) bool {
 type ExtensionResult struct {
 	Prompt string
 	Output string
+	// Metadata is extension.SlashResult.Metadata. A caller that runs Prompt
+	// starts the turn with extension.WithTurnMetadata(ctx, Metadata).
+	Metadata map[string]string
 }
 
 // RunExtension executes an extension slash command. It reports false when no
@@ -126,7 +129,7 @@ func RunExtension(ctx context.Context, name, args string) (res ExtensionResult, 
 		if runErr != nil {
 			return ExtensionResult{}, true, runErr
 		}
-		return ExtensionResult{Prompt: out.Prompt, Output: out.Output}, true, nil
+		return ExtensionResult{Prompt: out.Prompt, Output: out.Output, Metadata: out.Metadata}, true, nil
 	}
 	return ExtensionResult{}, false, nil
 }

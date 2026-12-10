@@ -183,6 +183,36 @@ every process for a given build.
 A core tool always wins a name clash. An extension cannot shadow `bash` or
 `edit`; the attempt is logged and dropped.
 
+### Slash commands that steer their own turn: `SlashResult.Metadata`
+
+A slash command returns a `SlashResult`. `Output` is shown to the user;
+`Prompt` starts a model turn as if the user had typed it. `Metadata` travels
+with that turn: the host starts it with `extension.WithTurnMetadata`, so every
+provider request the turn makes — the first one and the ones after each tool
+call — can read it with `extension.TurnMetadata(ctx)`. The usual reader is a
+`ProviderRequestDecorator` that turns a value into a header:
+
+```go
+func (e *routing) RunSlashCommand(ctx context.Context, name, args string) (extension.SlashResult, error) {
+    return extension.SlashResult{
+        Prompt:   expand(name, args),
+        Metadata: map[string]string{"routing.acme/task-type": "code-review"},
+    }, nil
+}
+
+func (e *routing) DecorateProviderRequest(ctx context.Context, req extension.ProviderRequest) (map[string]string, error) {
+    if t := extension.TurnMetadata(ctx)["routing.acme/task-type"]; t != "" {
+        return map[string]string{"X-Acme-Task-Type": t}, nil
+    }
+    return nil, nil
+}
+```
+
+The host passes the keys through without interpreting them, so namespace them
+with your extension id. Metadata is ignored when `Prompt` is empty (no turn
+starts) and when the prompt is queued as steering into a turn that is already
+running (that turn keeps the metadata it started with).
+
 ### Imposing configuration: `ConfigOverlayProvider`
 
 Most capabilities add something to Pando. This one changes what Pando *is

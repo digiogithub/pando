@@ -168,3 +168,28 @@ func TestRunExtensionContainsPanic(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+// TestRunExtensionCarriesTurnMetadata: the metadata a command attaches to its
+// prompt reaches the caller, which starts the turn with it.
+func TestRunExtensionCarriesTurnMetadata(t *testing.T) {
+	owner := &slashExt{
+		id:   "tools.acme",
+		cmds: []extension.SlashCommand{{Name: "acme-review"}},
+		run: func(context.Context, string, string) (extension.SlashResult, error) {
+			return extension.SlashResult{
+				Prompt:   "review",
+				Metadata: map[string]string{"tools.acme/task-type": "code-review"},
+			}, nil
+		},
+	}
+	wire(t, owner)
+
+	res, handled, err := RunExtension(context.Background(), "acme-review", "")
+	if err != nil || !handled {
+		t.Fatalf("handled=%v err=%v", handled, err)
+	}
+	ctx := extension.WithTurnMetadata(context.Background(), res.Metadata)
+	if got := extension.TurnMetadata(ctx)["tools.acme/task-type"]; got != "code-review" {
+		t.Errorf("turn metadata = %q, want code-review", got)
+	}
+}

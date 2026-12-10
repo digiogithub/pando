@@ -9,6 +9,7 @@ import (
 	"github.com/digiogithub/pando/internal/agentsmd"
 	pandocommands "github.com/digiogithub/pando/internal/commands"
 	"github.com/digiogithub/pando/internal/vulnhunter"
+	"github.com/digiogithub/pando/pkg/extension"
 	acpsdk "github.com/madeindigio/acp-go-sdk"
 )
 
@@ -139,7 +140,7 @@ func (a *PandoACPAgent) processExtensionCommand(
 	if strings.TrimSpace(res.Prompt) == "" {
 		return acpsdk.StopReasonEndTurn, nil
 	}
-	return a.processPromptWithAgent(ctx, acpSession, res.Prompt)
+	return a.processPromptWithAgent(extension.WithTurnMetadata(ctx, res.Metadata), acpSession, res.Prompt)
 }
 
 func (a *PandoACPAgent) processGoalPrompt(
