@@ -319,6 +319,9 @@ func (p *baseProvider[C]) cleanMessages(messages []message.Message) (cleaned []m
 }
 
 func (p *baseProvider[C]) SendMessages(ctx context.Context, messages []message.Message, tools []tools.BaseTool) (*ProviderResponse, error) {
+	if err := checkGate(ctx); err != nil {
+		return nil, err
+	}
 	messages = p.cleanMessages(messages)
 	if cfg := config.Get(); cfg != nil && cfg.Debug {
 		logging.Debug("Sending messages", "model", p.options.model.APIModel, "message_count", len(messages))
@@ -332,6 +335,12 @@ func (p *baseProvider[C]) Model() models.Model {
 }
 
 func (p *baseProvider[C]) StreamResponse(ctx context.Context, messages []message.Message, tools []tools.BaseTool) <-chan ProviderEvent {
+	if err := checkGate(ctx); err != nil {
+		refused := make(chan ProviderEvent, 1)
+		refused <- ProviderEvent{Type: EventError, Error: err}
+		close(refused)
+		return refused
+	}
 	messages = p.cleanMessages(messages)
 	if cfg := config.Get(); cfg != nil && cfg.Debug {
 		logging.Debug("Starting stream response", "model", p.options.model.APIModel, "message_count", len(messages), "tool_count", len(tools))

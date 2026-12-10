@@ -145,3 +145,27 @@ func decoratorMiddleware(info RequestInfo) func(*http.Request, func(*http.Reques
 		return next(req)
 	}
 }
+
+// gate is the process-wide start-up gate: consulted before every model call.
+var gate atomic.Pointer[func(ctx context.Context) error]
+
+// SetGate installs the check consulted before SendMessages and StreamResponse.
+// A non-nil error refuses the call with that error, so a closed start-up gate
+// stops every model call, including the ones the agent loop does not make
+// itself (titles, summaries, judges). Passing nil removes the check, which is
+// exactly a host with no gate.
+func SetGate(fn func(ctx context.Context) error) {
+	if fn == nil {
+		gate.Store(nil)
+		return
+	}
+	gate.Store(&fn)
+}
+
+// checkGate runs the installed gate check, nil when there is none.
+func checkGate(ctx context.Context) error {
+	if fn := gate.Load(); fn != nil {
+		return (*fn)(ctx)
+	}
+	return nil
+}
