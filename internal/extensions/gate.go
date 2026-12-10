@@ -1,7 +1,10 @@
 package extensions
 
 import (
+	"bytes"
 	"context"
+	"fmt"
+	"net/http"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -92,3 +95,53 @@ func askGate(p extension.StartupGateProvider) extension.GateState {
 		return unavailable
 	}
 }
+
+// RunGateAction runs the step a closed gate offers, in this process: it POSTs to
+// the extension's own route exactly as the WebUI does over HTTP, for the
+// surfaces (the TUI) that have no HTTP hop. Only a route under /api/ext/ runs,
+// the same rule that decides which routes stay open while the gate is closed.
+// A status of 400 or more is returned as an error carrying the body.
+func RunGateAction(ctx context.Context, route string) error {
+	if !strings.HasPrefix(route, ExtRoutePrefix) {
+		return fmt.Errorf("gate action %q is not an extension route", route)
+	}
+	mgr := gateManager.Load()
+	if mgr == nil {
+		return fmt.Errorf("no extension keeps the host closed")
+	}
+	mux := http.NewServeMux()
+	RegisterRoutes(mgr, mux)
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, route, strings.NewReader("{}"))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	rec := &gateRecorder{header: http.Header{}, status: http.StatusOK}
+	mux.ServeHTTP(rec, req)
+	if rec.status >= 400 {
+		msg := strings.TrimSpace(rec.body.String())
+		if msg == "" {
+			msg = http.StatusText(rec.status)
+		}
+		return fmt.Errorf("%s: %s", route, msg)
+	}
+	return nil
+}
+
+// gateRecorder is the smallest http.ResponseWriter that keeps what a handler
+// wrote; httptest is not imported into non-test code.
+type gateRecorder struct {
+	header http.Header
+	status int
+	body   bytes.Buffer
+}
+
+func (r *gateRecorder) Header() http.Header         { return r.header }
+func (r *gateRecorder) WriteHeader(status int)      { r.status = status }
+func (r *gateRecorder) Write(b []byte) (int, error) { return r.body.Write(b) }
+
+// HasGate reports whether any extension keeps a start-up gate on this host. A
+// surface that polls the gate does so only when there is one, so a plain host
+// pays nothing for it.
+func HasGate() bool { return gateManager.Load() != nil }
