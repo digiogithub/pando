@@ -2,6 +2,7 @@ package extensions
 
 import (
 	"context"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -76,6 +77,13 @@ func askGate(p extension.StartupGateProvider) extension.GateState {
 	case st := <-done:
 		if !st.Ready && st.Reason == "" {
 			st.Reason = "closed"
+		}
+		if st.Action != nil && !strings.HasPrefix(st.Action.Route, "/api/ext/") {
+			// Only the extension's own routes are open while the gate is
+			// closed; an action pointing elsewhere could never run.
+			logging.Warn("Extension gate action ignored: its route is not under /api/ext/",
+				"extension", ownerName(p.ExtensionInfo().ID), "route", st.Action.Route)
+			st.Action = nil
 		}
 		return st
 	case <-time.After(gateCallTimeout):

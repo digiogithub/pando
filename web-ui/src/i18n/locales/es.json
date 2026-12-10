@@ -1088,5 +1088,11 @@
     "empty": "No hay modos disponibles",
     "switched": "Modo cambiado a {{mode}}",
     "switchFailed": "No se pudo cambiar de modo"
+  },
+  "gate": {
+    "defaultTitle": "Aún no disponible",
+    "openLink": "Abrir la página",
+    "actionFailed": "No se pudo iniciar. Inténtalo de nuevo.",
+    "hint": "Esta pantalla se actualiza sola."
   }
 }

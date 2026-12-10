@@ -1,0 +1,21 @@
+/* ============================================================
+   Start-up gate — the screen shown while the host is closed
+   Class prefix: .gate-*
+   ============================================================ */
+
+.gate-shell {
+  position: fixed;
+  inset: 0;
+  background: var(--bg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+}
+.gate-card { width: 420px; max-width: 90vw; display: flex; flex-direction: column; align-items: stretch; gap: 1rem; }
+.gate-mark { display: flex; justify-content: center; }
+.gate-title { font-size: var(--text-lg); font-weight: 600; color: var(--fg); text-align: center; }
+.gate-message { font-size: var(--text-sm); color: var(--fg-muted); line-height: 1.5; text-align: center; overflow-wrap: anywhere; }
+.gate-link { align-self: center; font-size: var(--text-sm); color: var(--accent, var(--fg)); text-decoration: underline; }
+.gate-error { padding: 0.5rem 0.75rem; background: var(--danger-soft); color: var(--danger); border-radius: var(--radius-sm); font-size: var(--text-sm); }
+.gate-hint { font-size: var(--text-xs, var(--text-sm)); color: var(--fg-muted); text-align: center; }

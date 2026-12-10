@@ -136,3 +136,25 @@ func TestTheGateFollowsTheProvider(t *testing.T) {
 		t.Errorf("GateCheck = %v after the provider became ready", err)
 	}
 }
+
+// TestAnActionOutsideTheExtensionRoutesIsDropped: only /api/ext/ stays open
+// while the gate is closed, so an action pointing elsewhere could never run and
+// is not offered.
+func TestAnActionOutsideTheExtensionRoutesIsDropped(t *testing.T) {
+	registerGate(t, newGateExtension("gate.a", extension.GateState{
+		Reason: "signin_required",
+		Action: &extension.GateAction{Label: "Sign in", Route: "/api/v1/sessions"},
+	}))
+	if st := CurrentGate(); st.Action != nil {
+		t.Fatalf("action = %+v, want it dropped", st.Action)
+	}
+
+	ext := newGateExtension("gate.b", extension.GateState{
+		Reason: "signin_required",
+		Action: &extension.GateAction{Label: "Sign in", Route: "/api/ext/control/login"},
+	})
+	registerGate(t, ext)
+	if st := CurrentGate(); st.Action == nil || st.Action.Route != "/api/ext/control/login" {
+		t.Fatalf("action = %+v, want the extension's own route kept", st.Action)
+	}
+}
