@@ -119,6 +119,7 @@ func TestAgentStructAndKnownAgentNamesUnchangedByProfileStory(t *testing.T) {
 		"UseDecisionModel", // PANDO-EP-0017
 		// Harness knobs (step cap, completion check, run-end compaction, elapsed notice).
 		"MaxSteps", "CompletionCheck", "RunEndCompactThreshold", "ElapsedNoticeMinutes",
+		"ContextStrategy",
 	}
 	typ := reflect.TypeOf(Agent{})
 	if typ.NumField() != len(wantAgentFields) {

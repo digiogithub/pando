@@ -153,6 +153,35 @@ type Agent struct {
 	// ElapsedNoticeMinutes adds a wall-time <system-update> to long runs every N
 	// minutes. 0 = off.
 	ElapsedNoticeMinutes int `json:"elapsedNoticeMinutes,omitempty"`
+	// ContextStrategy selects how a compaction boundary is built: "compact"
+	// (default, LLM summary), "recall" (experimental: deterministic checkpoint
+	// plus a verbatim tail, no summarizer call) or "hybrid" (lean LLM summary
+	// plus the checkpoint sections). Empty inherits Config.ContextStrategy.
+	ContextStrategy string `json:"contextStrategy,omitempty"`
+}
+
+// ContextStrategy values.
+const (
+	ContextStrategyCompact = "compact"
+	ContextStrategyRecall  = "recall"
+	ContextStrategyHybrid  = "hybrid"
+)
+
+// ResolveContextStrategy returns the effective context strategy for an agent:
+// the agent's own value when valid, otherwise the global one, otherwise
+// "compact". Unknown values fall back to the next level.
+func ResolveContextStrategy(global string, a Agent) string {
+	for _, v := range []string{a.ContextStrategy, global} {
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case ContextStrategyCompact:
+			return ContextStrategyCompact
+		case ContextStrategyRecall:
+			return ContextStrategyRecall
+		case ContextStrategyHybrid:
+			return ContextStrategyHybrid
+		}
+	}
+	return ContextStrategyCompact
 }
 
 // DefaultUnattendedMaxSteps is the step cap applied to non-interactive runs and
@@ -1478,17 +1507,20 @@ type Config struct {
 	ContextPaths []string            `json:"contextPaths,omitempty"`
 	// EditTools selects which file-editing tools are advertised to the model:
 	// "auto" (default, per model family), "both", "edit" or "patch".
-	EditTools         string                  `json:"editTools,omitempty" toml:"EditTools,omitempty"`
-	Skills            SkillsConfig            `json:"skills,omitempty"`
-	SkillsCatalog     SkillsCatalogConfig     `json:"skillsCatalog,omitempty"`
-	TUI               TUIConfig               `json:"tui"`
-	Desktop           DesktopConfig           `json:"desktop,omitempty" toml:"Desktop"`
-	Permissions       PermissionsConfig       `json:"permissions,omitempty"`
-	Goal              GoalConfig              `json:"goal,omitempty" toml:"Goal"`
-	Mesnada           MesnadaConfig           `json:"mesnada,omitempty"`
-	Shell             ShellConfig             `json:"shell,omitempty"`
-	Bash              BashConfig              `json:"bash,omitempty"`
-	AutoCompact       bool                    `json:"autoCompact,omitempty"`
+	EditTools     string              `json:"editTools,omitempty" toml:"EditTools,omitempty"`
+	Skills        SkillsConfig        `json:"skills,omitempty"`
+	SkillsCatalog SkillsCatalogConfig `json:"skillsCatalog,omitempty"`
+	TUI           TUIConfig           `json:"tui"`
+	Desktop       DesktopConfig       `json:"desktop,omitempty" toml:"Desktop"`
+	Permissions   PermissionsConfig   `json:"permissions,omitempty"`
+	Goal          GoalConfig          `json:"goal,omitempty" toml:"Goal"`
+	Mesnada       MesnadaConfig       `json:"mesnada,omitempty"`
+	Shell         ShellConfig         `json:"shell,omitempty"`
+	Bash          BashConfig          `json:"bash,omitempty"`
+	AutoCompact   bool                `json:"autoCompact,omitempty"`
+	// ContextStrategy is the global default for agents.<name>.contextStrategy:
+	// compact (default), recall or hybrid.
+	ContextStrategy   string                  `json:"contextStrategy,omitempty"`
 	Remembrances      RemembrancesConfig      `json:"remembrances,omitempty"`
 	Server            APIServerConfig         `json:"server,omitempty"`
 	Lua               LuaConfig               `json:"lua,omitempty"`
@@ -6147,6 +6179,7 @@ func UpdateAgent(agentName AgentName, agent Agent) error {
 		agent.CompletionCheck = oldAgent.CompletionCheck
 		agent.RunEndCompactThreshold = oldAgent.RunEndCompactThreshold
 		agent.ElapsedNoticeMinutes = oldAgent.ElapsedNoticeMinutes
+		agent.ContextStrategy = oldAgent.ContextStrategy
 	}
 	cfg.Agents[agentName] = agent
 

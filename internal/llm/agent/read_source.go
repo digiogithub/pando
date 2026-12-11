@@ -25,17 +25,13 @@ func newSessionReadSource(sessions session.Service, messages message.Service) to
 			return nil, err
 		}
 		if sess.SummaryMessageID != "" {
-			cut := -1
-			for i, m := range msgs {
-				if m.ID == sess.SummaryMessageID {
-					cut = i
-					break
-				}
-			}
-			if cut < 0 {
+			// The model's context after the compaction point: the boundary
+			// message, the verbatim tail of a recall checkpoint, and what follows.
+			active, ok := activeMessages(msgs, sess.SummaryMessageID)
+			if !ok {
 				return nil, nil // fail closed: compaction point unknown
 			}
-			msgs = msgs[cut+1:]
+			msgs = active[1:]
 		}
 
 		results := make(map[string]message.ToolResult)

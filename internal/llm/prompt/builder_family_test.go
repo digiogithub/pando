@@ -141,6 +141,10 @@ func TestToolGuidanceIsConditional(t *testing.T) {
 	assert.Contains(t, onlySearch, "tool_search")
 	assert.NotContains(t, onlySearch, "cache_read")
 	assert.NotContains(t, onlySearch, "dedicated tools")
+
+	hist := render(&PromptData{HasSessionHistory: true})
+	assert.Contains(t, hist, "searched with `session_history`")
+	assert.NotContains(t, onlySearch, "session_history")
 }
 
 func TestBuildPromptPassesModelToFamilyClassification(t *testing.T) {

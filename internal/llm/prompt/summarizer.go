@@ -30,3 +30,18 @@ Requirements:
 - Mention unfinished work explicitly.
 - If the task was interrupted during tool use or implementation, call that out clearly.`
 }
+
+// LeanSummarizerPrompt is the prompt of the hybrid context strategy. Exact
+// details (paths, errors, the user's wording) are kept outside the summary and
+// can be searched later, so the summary only carries the thread of the work.
+func LeanSummarizerPrompt(_ models.ModelProvider) string {
+	return `You are preparing a short handover note for another coding agent that will continue this session.
+
+Exact identifiers, error text and the user's own messages are preserved separately, so do not try to keep every detail. Capture the thread of the work and write only the note itself, using these sections:
+1. Objective - what the user wants and the constraints that shape the solution.
+2. Decisions - choices made and the reason for each.
+3. Work state - what is done, what is partly done, and anything that was interrupted.
+4. Next move - the single most useful next step, and open questions or blockers.
+
+Keep it brief and use bullets.`
+}

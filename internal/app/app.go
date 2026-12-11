@@ -60,6 +60,7 @@ import (
 	"github.com/digiogithub/pando/internal/rag/kb"
 	"github.com/digiogithub/pando/internal/savings"
 	"github.com/digiogithub/pando/internal/session"
+	sessionhistory "github.com/digiogithub/pando/internal/session/history"
 	"github.com/digiogithub/pando/internal/skills"
 	skillcatalog "github.com/digiogithub/pando/internal/skills/catalog"
 	"github.com/digiogithub/pando/internal/tui/styles"
@@ -288,6 +289,9 @@ func New(ctx context.Context, conn *sql.DB, opts ...AppOptions) (*App, error) {
 	files := history.NewService(rawQ, conn)
 	// project.NewService uses *db.Queries directly (UpdateProjectName is not in db.Querier).
 	projects := project.NewService(rawQ)
+
+	// Full-session history search for the session_history tool.
+	sessionhistory.SetDefault(sessionhistory.NewSQLiteSearcher(conn))
 
 	app := &App{
 		ResumeHandlers: agent.NewResumeRegistry(),

@@ -969,3 +969,22 @@ func TestPartialMesnadaDelegationTablePreservesDefaults(t *testing.T) {
 			loaded.Mesnada.Delegation.MaxDepth, defaultDelegationMaxDepth)
 	}
 }
+
+func TestResolveContextStrategy(t *testing.T) {
+	cases := []struct {
+		global, agent, want string
+	}{
+		{"", "", ContextStrategyCompact},
+		{"recall", "", ContextStrategyRecall},
+		{"recall", "hybrid", ContextStrategyHybrid},
+		{"hybrid", "compact", ContextStrategyCompact},
+		{"bogus", "", ContextStrategyCompact},
+		{"hybrid", "bogus", ContextStrategyHybrid},
+		{"", " RECALL ", ContextStrategyRecall},
+	}
+	for _, c := range cases {
+		if got := ResolveContextStrategy(c.global, Agent{ContextStrategy: c.agent}); got != c.want {
+			t.Errorf("global=%q agent=%q: got %q want %q", c.global, c.agent, got, c.want)
+		}
+	}
+}

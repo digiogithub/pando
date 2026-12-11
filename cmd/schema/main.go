@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"sort"
 
 	"github.com/digiogithub/pando/internal/config"
 	"github.com/digiogithub/pando/internal/llm/models"
@@ -549,6 +550,12 @@ func generateSchema() map[string]any {
 					"minimum":     0,
 					"default":     0,
 				},
+				"contextStrategy": map[string]any{
+					"type":        "string",
+					"description": "How compaction builds its boundary: compact (LLM summary), recall (experimental: deterministic checkpoint + verbatim tail, no summarizer call) or hybrid (lean summary + checkpoint). Empty inherits the global contextStrategy",
+					"enum":        []string{"compact", "recall", "hybrid"},
+					"default":     "compact",
+				},
 			},
 			"required": []string{"model"},
 		},
@@ -559,6 +566,7 @@ func generateSchema() map[string]any {
 	for modelID := range models.SupportedModels() {
 		modelEnum = append(modelEnum, string(modelID))
 	}
+	sort.Strings(modelEnum) // map order is random; keep the generated file stable
 	agentSchema["additionalProperties"].(map[string]any)["properties"].(map[string]any)["model"].(map[string]any)["enum"] = modelEnum
 
 	// Add specific agent properties

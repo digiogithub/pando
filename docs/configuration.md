@@ -155,6 +155,7 @@ Each entry under `agents` accepts these optional harness settings (JSON keys sho
 | `completionCheck` | `off` | `light` adds one reminder when a run ends with unfinished todo items. |
 | `runEndCompactThreshold` | 0.70 | Context usage fraction above which a finished run compacts in the background; negative disables. |
 | `elapsedNoticeMinutes` | 0 (off) | Adds a wall-time `<system-update>` notice to long runs every N minutes. |
+| `contextStrategy` | `compact` | How compaction builds the boundary. `compact`: LLM summary. `recall` (experimental): no summarizer call; a deterministic checkpoint (goal, todos, user requests, anchor index, edited files, last assistant text) plus a verbatim tail of recent messages. `hybrid`: a lean LLM summary plus the same checkpoint sections. Empty inherits the top-level `contextStrategy`. With the `session_history` tool available, summaries and checkpoints point the model at it to recover compacted details. |
 
 ## Decision model
 

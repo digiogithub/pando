@@ -1921,24 +1921,14 @@ func (a *agent) loadSessionMessagesFromSummary(ctx context.Context, sessionID st
 }
 
 func applySummaryBoundary(msgs []message.Message, summaryMessageID string) []message.Message {
-	if summaryMessageID == "" {
+	active, ok := activeMessages(msgs, summaryMessageID)
+	if !ok {
 		return sanitizeMessagesForPrompt(msgs)
 	}
-	summaryMsgIndex := -1
-	for i, msg := range msgs {
-		if msg.ID == summaryMessageID {
-			summaryMsgIndex = i
-			break
-		}
+	if len(active) > 0 {
+		active[0].Role = message.User
 	}
-	if summaryMsgIndex == -1 {
-		return sanitizeMessagesForPrompt(msgs)
-	}
-	msgs = msgs[summaryMsgIndex:]
-	if len(msgs) > 0 {
-		msgs[0].Role = message.User
-	}
-	return sanitizeMessagesForPrompt(msgs)
+	return sanitizeMessagesForPrompt(active)
 }
 
 // imageOptionsForModel builds the imageopt.Options for the given model from the
@@ -2861,29 +2851,71 @@ func (a *agent) generateAndPersistSummary(ctx context.Context, sessionID string,
 		return nil, fmt.Errorf("no messages to summarize")
 	}
 
-	sendCtx := context.WithValue(ctx, tools.SessionIDContextKey, sessionID)
-	response, usedProvider, usedFallback, err := a.sendSummaryRequest(sendCtx, sessionID, msgs, mode)
-	if err != nil {
-		return nil, err
+	// The messages the model currently sees: the region this boundary replaces.
+	var active []message.Message
+	skip := 0
+	if cur, serr := a.sessions.Get(ctx, sessionID); serr == nil {
+		var has bool
+		if active, has = activeMessages(msgs, cur.SummaryMessageID); has {
+			skip = 1
+		}
+	}
+	if len(active) == 0 {
+		active = msgs
+	}
+	historyTool := a.hasSessionHistoryTool()
+	strategy := config.ContextStrategyCompact
+	if mode == summaryModeCompaction {
+		strategy = a.contextStrategy()
 	}
 
-	summary := strings.TrimSpace(response.Content)
-	if summary == "" {
+	var (
+		summary      string
+		summaryText  string
+		usedProvider provider.Provider
+		usedFallback bool
+		usage        provider.TokenUsage
+		model        models.Model
+		completion   int64
+	)
+
+	if strategy == config.ContextStrategyRecall && a.provider != nil {
+		window := a.contextWindowTokens()
+		if cp, ok := buildRecallCheckpoint(active, skip, window, historyTool); ok {
+			summaryText, summary = cp.text, cp.text
+			model = a.provider.Model()
+			completion = cp.tokens
+		} else {
+			logging.Info("recall context strategy: no safe verbatim tail, falling back to compact", "sessionID", sessionID)
+		}
+	}
+
+	if summaryText == "" {
+		sendCtx := context.WithValue(ctx, tools.SessionIDContextKey, sessionID)
+		lean := mode == summaryModeCompaction && strategy == config.ContextStrategyHybrid
+		var response *provider.ProviderResponse
+		response, usedProvider, usedFallback, err = a.sendSummaryRequest(sendCtx, sessionID, msgs, mode, lean)
+		if err != nil {
+			return nil, err
+		}
+		summary = strings.TrimSpace(response.Content)
+		if summary == "" {
+			if mode == summaryModeCompaction {
+				return nil, fmt.Errorf("empty compaction summary returned")
+			}
+			return nil, fmt.Errorf("empty summary returned")
+		}
+		usage, model, completion = response.Usage, usedProvider.Model(), response.Usage.OutputTokens
+
+		// Exact identifiers and the user's own words survive any summary.
+		extras := strings.TrimSpace(withRecoveryFooter(checkpointSections(active), historyTool))
 		if mode == summaryModeCompaction {
-			return nil, fmt.Errorf("empty compaction summary returned")
+			summaryText = a.buildCompactionContinuationSummary(msgs, summary, extras)
+		} else if extras != "" {
+			summaryText = summary + "\n\n" + extras
+		} else {
+			summaryText = summary
 		}
-		return nil, fmt.Errorf("empty summary returned")
-	}
-
-	if mode == summaryModeCompaction {
-		// Keep delegated work visible after the history is gone.
-		if section := a.subagentsSection(sessionID); section != "" {
-			summary += "\n\n" + section
-		}
-	}
-	summaryText := summary
-	if mode == summaryModeCompaction {
-		summaryText = a.buildCompactionContinuationSummary(msgs, summary)
 	}
 
 	// Persist phase: summary message, session boundary and post-compaction
@@ -2902,7 +2934,7 @@ func (a *agent) generateAndPersistSummary(ctx context.Context, sessionID string,
 				Time:   time.Now().Unix(),
 			},
 		},
-		Model: usedProvider.Model().ID,
+		Model: model.ID,
 	})
 	if err != nil {
 		if mode == summaryModeCompaction {
@@ -2919,10 +2951,8 @@ func (a *agent) generateAndPersistSummary(ctx context.Context, sessionID string,
 		return nil, fmt.Errorf("failed to get session: %w", err)
 	}
 	sess.SummaryMessageID = summaryMsg.ID
-	sess.CompletionTokens = response.Usage.OutputTokens
+	sess.CompletionTokens = completion
 	sess.PromptTokens = 0
-	model := usedProvider.Model()
-	usage := response.Usage
 	cost := model.CostPer1MInCached/1e6*float64(usage.CacheCreationTokens) +
 		model.CostPer1MOutCached/1e6*float64(usage.CacheReadTokens) +
 		model.CostPer1MIn/1e6*float64(usage.InputTokens) +
@@ -2938,15 +2968,27 @@ func (a *agent) generateAndPersistSummary(ctx context.Context, sessionID string,
 	// rebuild it on the next turn, as Grok Build re-injects memory after compaction.
 	invalidateSessionMemoryBlock(sessionID)
 	if mode == summaryModeCompaction {
-		// Goal and todo reminder right after the summary, created in the same
-		// operation as the summary boundary (the history stays append-only).
+		// Goal, todo list and running subagents right after the boundary,
+		// created in the same operation (the history stays append-only).
 		a.persistPostCompactionUpdate(ctx, sessionID)
 	}
 
 	return &summaryResult{message: summaryMsg, text: summary, model: model, usage: usage, usedFallback: usedFallback}, nil
 }
 
-func (a *agent) sendSummaryRequest(ctx context.Context, sessionID string, msgs []message.Message, mode summaryMode) (*provider.ProviderResponse, provider.Provider, bool, error) {
+// contextWindowTokens is the context window the agent works with.
+func (a *agent) contextWindowTokens() int64 {
+	agentCfg, _ := agentConfig(a.agentName)
+	if agentCfg.ContextWindowOverride > 0 {
+		return agentCfg.ContextWindowOverride
+	}
+	if a.provider == nil {
+		return 0
+	}
+	return a.provider.Model().ContextWindow
+}
+
+func (a *agent) sendSummaryRequest(ctx context.Context, sessionID string, msgs []message.Message, mode summaryMode, lean bool) (*provider.ProviderResponse, provider.Provider, bool, error) {
 	providerToUse := a.summarizeProvider
 	if providerToUse == nil {
 		providerToUse = a.summarizeFallbackProvider
@@ -2959,7 +3001,7 @@ func (a *agent) sendSummaryRequest(ctx context.Context, sessionID string, msgs [
 		if mode == summaryModeManual {
 			return buildManualSummaryMessages(msgs, p)
 		}
-		return buildCompactionSummaryMessages(sessionID, msgs, p)
+		return buildCompactionSummaryMessages(sessionID, msgs, p, lean)
 	}
 
 	messages := buildMessages(providerToUse)
@@ -3008,8 +3050,11 @@ func buildManualSummaryMessages(msgs []message.Message, p provider.Provider) []m
 	return append(trimmed, promptMsg)
 }
 
-func buildCompactionSummaryMessages(sessionID string, msgs []message.Message, p provider.Provider) []message.Message {
+func buildCompactionSummaryMessages(sessionID string, msgs []message.Message, p provider.Provider, lean bool) []message.Message {
 	promptText := prompt.SummarizerPrompt(p.Model().Provider)
+	if lean {
+		promptText = prompt.LeanSummarizerPrompt(p.Model().Provider)
+	}
 	structured := buildStructuredConversationSummary(sessionID, msgs)
 	budgeted := trimTextToSummaryBudget(structured, p)
 	return []message.Message{{
@@ -3156,7 +3201,10 @@ func indentSummaryBlock(text string) string {
 	return strings.Join(lines, "\n")
 }
 
-func (a *agent) buildCompactionContinuationSummary(msgs []message.Message, summary string) string {
+func (a *agent) buildCompactionContinuationSummary(msgs []message.Message, summary, extras string) string {
+	if strings.TrimSpace(extras) != "" {
+		summary += "\n\n" + extras
+	}
 	summaryText := fmt.Sprintf("The following is a summary of the earlier conversation:\n\n%s\n\n---\nConversation continues below:", summary)
 	if summaryNeedsContinuationPrompt(msgs) {
 		return fmt.Sprintf(continuationMarkerTemplate, summaryText)

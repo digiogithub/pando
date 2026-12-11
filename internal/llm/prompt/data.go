@@ -32,6 +32,8 @@ type PromptData struct {
 	HasPatch      bool
 	HasToolSearch bool
 	HasCacheRead  bool
+	// HasSessionHistory is true when the session_history tool is available.
+	HasSessionHistory bool
 
 	// Capabilities (conditional section flags)
 	HasRemembrances  bool

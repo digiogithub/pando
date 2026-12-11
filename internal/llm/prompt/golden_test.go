@@ -41,7 +41,7 @@ func buildGolden(t *testing.T, c goldenCase) string {
 		// Fixed inputs: the output must not depend on the machine or the day.
 		WithEnvironment("/work/project", true, "linux", "2026-12-11"),
 		WithGitInfo("main", "", ""),
-		WithTools([]string{"bash", "edit", "view", "patch", "tool_search", "cache_read"}),
+		WithTools([]string{"bash", "edit", "view", "patch", "tool_search", "cache_read", "session_history"}),
 		WithModel(c.model),
 	)
 	require.NoError(t, err)

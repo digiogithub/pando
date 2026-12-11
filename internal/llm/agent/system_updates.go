@@ -431,7 +431,7 @@ func fileChangeNotices(prev, cur map[string]string, content map[string]string) [
 // afterCompaction returns the notices that belong right after a compaction
 // summary: the goal reminder (goal mode) and the todo list, which live outside
 // the conversation and would otherwise be lost in the summary.
-func (s *systemUpdates) afterCompaction(sessionID string, todos []tools.TodoItem) []string {
+func (s *systemUpdates) afterCompaction(sessionID string, todos []tools.TodoItem, extra ...string) []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := s.state(sessionID)
@@ -443,6 +443,11 @@ func (s *systemUpdates) afterCompaction(sessionID string, todos []tools.TodoItem
 		notices = append(notices, formatTodoList(todos))
 	}
 	st.todoSig = todoListSignature(todos)
+	for _, e := range extra {
+		if strings.TrimSpace(e) != "" {
+			notices = append(notices, e)
+		}
+	}
 	return notices
 }
 
@@ -518,9 +523,9 @@ func (a *agent) appendSystemUpdates(ctx context.Context, sessionID string, histo
 	return history
 }
 
-// persistPostCompactionUpdate creates the goal/todo reminder right after a
+// persistPostCompactionUpdate creates the goal/todo/subagents reminder right after a
 // compaction summary, in the same operation that sets the summary boundary.
 func (a *agent) persistPostCompactionUpdate(ctx context.Context, sessionID string) {
-	notices := sysUpdates.afterCompaction(sessionID, tools.GetSessionTodos(sessionID))
+	notices := sysUpdates.afterCompaction(sessionID, tools.GetSessionTodos(sessionID), a.subagentsSection(sessionID))
 	a.persistSystemUpdate(ctx, sessionID, notices)
 }

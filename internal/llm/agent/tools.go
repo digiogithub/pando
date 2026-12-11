@@ -202,6 +202,7 @@ func CoderAgentTools(
 		tools.NewPatchTool(lspProvider, permissions, history),
 		tools.NewWriteTool(lspProvider, permissions, history),
 		tools.NewTodoWriteTool(),
+		tools.NewSessionHistoryTool(),
 	}
 	base = append(base, maybeAskUserQuestionTool(userInput)...)
 	base = append(base, DesignTools(permissions)...)
@@ -248,6 +249,7 @@ func CoderAgentToolsWithMesnada(
 				tools.NewPatchTool(lspProvider, permissions, history),
 				tools.NewWriteTool(lspProvider, permissions, history),
 				tools.NewTodoWriteTool(),
+				tools.NewSessionHistoryTool(),
 			},
 			maybeAskUserQuestionTool(userInput)...,
 		)
