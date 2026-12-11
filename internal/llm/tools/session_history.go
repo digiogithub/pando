@@ -11,6 +11,53 @@ import (
 // SessionHistoryToolName is the name of the session history search/read tool.
 const SessionHistoryToolName = "session_history"
 
+// Output caps for one session_history call. The tool must never be able to
+// refill the context it exists to relieve: the total is bounded by an absolute
+// cap and by a share of what is left of the model's window.
+const (
+	sessionHistoryMaxChars       = 12000
+	sessionHistoryMinChars       = 1500
+	sessionHistoryBudgetShareDiv = 4 // at most 1/4 of the remaining context
+	charsPerToken                = 4
+)
+
+type remainingContextKey struct{}
+
+// WithRemainingContextBudget records how many tokens are left in the model's
+// context window for the tool calls of the current step.
+func WithRemainingContextBudget(ctx context.Context, tokens int64) context.Context {
+	return context.WithValue(ctx, remainingContextKey{}, tokens)
+}
+
+func remainingContextBudget(ctx context.Context) (int64, bool) {
+	v, ok := ctx.Value(remainingContextKey{}).(int64)
+	return v, ok
+}
+
+// sessionHistoryCharCap is the maximum size of one call's output.
+func sessionHistoryCharCap(ctx context.Context) int {
+	limit := sessionHistoryMaxChars
+	if rem, ok := remainingContextBudget(ctx); ok {
+		share := int(rem) * charsPerToken / sessionHistoryBudgetShareDiv
+		if share < sessionHistoryMinChars {
+			share = sessionHistoryMinChars
+		}
+		if share < limit {
+			limit = share
+		}
+	}
+	return limit
+}
+
+func capSessionHistoryOutput(ctx context.Context, text string) string {
+	limit := sessionHistoryCharCap(ctx)
+	r := []rune(text)
+	if len(r) <= limit {
+		return text
+	}
+	return string(r[:limit]) + fmt.Sprintf("\n[output truncated to %d chars to protect the remaining context; narrow the query, lower limit, or read fewer messages]\n", limit)
+}
+
 // SessionHistoryParams holds the input for the session_history tool.
 type SessionHistoryParams struct {
 	Query     string   `json:"query,omitempty"`
@@ -61,7 +108,7 @@ With "query" it returns the best matching messages with their message ids and a 
 			},
 			"full": map[string]any{
 				"type":        "boolean",
-				"description": "With message_id: return up to 12000 chars per message instead of 2000.",
+				"description": "With message_id: return up to 12000 chars per message instead of 2000 (the whole reply is capped to a share of the remaining context).",
 			},
 		},
 		Required: []string{},
@@ -108,13 +155,13 @@ func (t *sessionHistoryTool) Run(ctx context.Context, call ToolCall) (ToolRespon
 		if err != nil {
 			return NewTextErrorResponse(err.Error()), nil
 		}
-		return NewTextResponse(formatExcerpts(p.MessageID, ex)), nil
+		return NewTextResponse(capSessionHistoryOutput(ctx, formatExcerpts(p.MessageID, ex))), nil
 	}
 	hits, err := searcher.Search(ctx, sessionID, p.Query, history.SearchOptions{Limit: p.Limit, Roles: p.Roles})
 	if err != nil {
 		return NewTextErrorResponse(err.Error()), nil
 	}
-	return NewTextResponse(formatHits(p.Query, hits)), nil
+	return NewTextResponse(capSessionHistoryOutput(ctx, formatHits(p.Query, hits))), nil
 }
 
 func formatHits(query string, hits []history.Hit) string {

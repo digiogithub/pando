@@ -69,3 +69,34 @@ func TestSessionHistoryTool(t *testing.T) {
 		t.Error("nil searcher must error")
 	}
 }
+
+type bigSearcher struct{ fakeSearcher }
+
+func (b *bigSearcher) Read(_ context.Context, _, messageID string, _ history.ReadOptions) ([]history.Excerpt, error) {
+	var ex []history.Excerpt
+	for i := 0; i < 20; i++ {
+		ex = append(ex, history.Excerpt{MessageID: messageID, Role: "user", Text: strings.Repeat("x", 12000)})
+	}
+	return ex, nil
+}
+
+func TestSessionHistoryOutputCap(t *testing.T) {
+	tool := &sessionHistoryTool{searcher: &bigSearcher{}}
+	ctx := context.WithValue(context.Background(), SessionIDContextKey, "s")
+	r := runHistoryTool(t, tool, ctx, `{"message_id":"m","full":true,"limit":30}`)
+	if n := len([]rune(r.Content)); n > sessionHistoryMaxChars+300 || !strings.Contains(r.Content, "output truncated") {
+		t.Fatalf("absolute cap not applied: %d chars", n)
+	}
+	// 4000 tokens left => 25% => 4000 chars.
+	small := WithRemainingContextBudget(ctx, 4000)
+	r = runHistoryTool(t, tool, small, `{"message_id":"m","full":true,"limit":30}`)
+	if n := len([]rune(r.Content)); n > 4000+300 || n < 3900 {
+		t.Fatalf("budget cap not applied: %d chars", n)
+	}
+	// Nearly exhausted budget still returns the minimum useful amount.
+	tiny := WithRemainingContextBudget(ctx, 10)
+	r = runHistoryTool(t, tool, tiny, `{"message_id":"m","full":true,"limit":30}`)
+	if n := len([]rune(r.Content)); n < sessionHistoryMinChars || n > sessionHistoryMinChars+300 {
+		t.Fatalf("floor not applied: %d chars", n)
+	}
+}

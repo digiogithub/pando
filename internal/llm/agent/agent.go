@@ -1569,6 +1569,8 @@ func (a *agent) processGeneration(ctx context.Context, sessionID, content string
 	}
 	a.reportContextFilter(sessionID, eventCh, filterColl.snapshot())
 
+	compactGuard := &compactionGuard{}
+	ctx = withCompactionGuard(ctx, compactGuard)
 	msgHistory, err = a.ensureHistoryFitsBeforeSend(ctx, sessionID, msgHistory, requestProvider, eventCh)
 	if err != nil {
 		return a.err(err)
@@ -1711,21 +1713,26 @@ func (a *agent) processGeneration(ctx context.Context, sessionID, content string
 			msgHistory = a.appendSystemUpdates(ctx, sessionID, msgHistory, runUpdates, false, stepNotices...)
 
 			// Check if we should auto-compact context before continuing the loop
-			if sess, sessErr := a.sessions.Get(ctx, sessionID); sessErr == nil && a.shouldCompact(sess) {
-				compactMsg := "\n\n⚡ Auto-compacting context to free space...\n"
-				sysEv := AgentEvent{Type: AgentEventTypeSystemMessage, SessionID: sessionID, SystemMessage: compactMsg}
-				a.publishEvent(sysEv)
-				eventCh <- sysEv
-				if compactErr := a.compactContext(ctx, sessionID); compactErr != nil {
-					a.emitCompactionError(sessionID, compactErr, eventCh)
-				} else {
-					if newMsgs, reloadErr := a.loadSessionMessagesFromSummary(ctx, sessionID); reloadErr == nil {
-						msgHistory = newMsgs
+			if sess, sessErr := a.sessions.Get(ctx, sessionID); sessErr == nil {
+				if used, compactAt := sess.PromptTokens+sess.CompletionTokens, a.autoCompactAt(); compactGuard.allow(len(msgHistory), used, compactAt) && a.shouldCompact(sess) {
+					compactMsg := "\n\n⚡ Auto-compacting context to free space...\n"
+					sysEv := AgentEvent{Type: AgentEventTypeSystemMessage, SessionID: sessionID, SystemMessage: compactMsg}
+					a.publishEvent(sysEv)
+					eventCh <- sysEv
+					if compactErr := a.compactContext(ctx, sessionID); compactErr != nil {
+						a.emitCompactionError(sessionID, compactErr, eventCh)
+					} else {
+						preHistory := msgHistory
+						if newMsgs, reloadErr := a.loadSessionMessagesFromSummary(ctx, sessionID); reloadErr == nil {
+							msgHistory = newMsgs
+							compactGuard.record(used, estimateMessagesTokens(preHistory), estimateMessagesTokens(newMsgs), compactAt, len(newMsgs))
+						}
+						a.emitAutoSummarizeDone(sessionID, eventCh)
+						doneMsg := "✓ Context compacted. Continuing...\n\n"
+						doneEv := AgentEvent{Type: AgentEventTypeSystemMessage, SessionID: sessionID, SystemMessage: doneMsg}
+						a.publishEvent(doneEv)
+						eventCh <- doneEv
 					}
-					doneMsg := "✓ Context compacted. Continuing...\n\n"
-					doneEv := AgentEvent{Type: AgentEventTypeSystemMessage, SessionID: sessionID, SystemMessage: doneMsg}
-					a.publishEvent(doneEv)
-					eventCh <- doneEv
 				}
 			}
 
@@ -1755,6 +1762,7 @@ func (a *agent) processGeneration(ctx context.Context, sessionID, content string
 					"\n\n⚡ The context window was exhausted mid-response. Compacting and retrying...\n\n",
 					"Context window exceeded; compacting and retrying")
 				if compactErr := a.compactContext(ctx, sessionID); compactErr == nil {
+					a.emitAutoSummarizeDone(sessionID, eventCh)
 					if reloaded, reloadErr := a.loadSessionMessagesFromSummary(ctx, sessionID); reloadErr == nil {
 						msgHistory = reloaded
 						continue
@@ -1884,6 +1892,18 @@ func (a *agent) ensureHistoryFitsBeforeSend(ctx context.Context, sessionID strin
 		return sanitizeToolCallHistory(msgHistory), nil
 	}
 
+	guard := compactionGuardFrom(ctx)
+	estimate, budget := estimateMessagesTokens(msgHistory), providerInputBudget(a.agentName, requestProvider.Model())
+	if !guard.allow(len(msgHistory), estimate, budget) {
+		// Compaction already proved ineffective in this run (the fixed overhead
+		// alone sits at the limit): trim instead of looping on summaries.
+		trimmed := fitMessagesToProviderBudget(msgHistory, a.agentName, requestProvider.Model())
+		if estimateMessagesTokens(trimmed) <= budget {
+			return trimmed, nil
+		}
+		return nil, fmt.Errorf("session exceeds %s context budget and compaction is not making progress", requestProvider.Model().ID)
+	}
+
 	compactMsg := "\n\n⚡ Auto-compacting context before sending request...\n"
 	a.addRunStatusMessage(sessionID, "Auto-compacting context before sending request")
 	compactEv := AgentEvent{Type: AgentEventTypeSystemMessage, SessionID: sessionID, SystemMessage: compactMsg}
@@ -1912,6 +1932,8 @@ func (a *agent) ensureHistoryFitsBeforeSend(ctx context.Context, sessionID strin
 		return nil, fmt.Errorf("session remains too large for %s after compaction", requestProvider.Model().ID)
 	}
 
+	guard.record(estimate, estimate, estimateMessagesTokens(reloaded), budget, len(reloaded))
+	a.emitAutoSummarizeDone(sessionID, eventCh)
 	doneMsg := "✓ Context compacted before sending request.\n\n"
 	a.addRunStatusMessage(sessionID, "Context compacted before sending request")
 	doneEv := AgentEvent{Type: AgentEventTypeSystemMessage, SessionID: sessionID, SystemMessage: doneMsg}
@@ -2198,6 +2220,9 @@ func (a *agent) streamAndHandleEvents(ctx context.Context, sessionID string, msg
 	// context-window estimates as each tool result is produced. The next confirmed
 	// usage (EventComplete on the following request) reconciles these estimates.
 	tokenBasePrompt, tokenBaseCompletion, tokenContextWindow := a.tokenEstimateBase(ctx, sessionID, requestProvider.Model())
+	if tokenContextWindow > 0 {
+		toolCtx = tools.WithRemainingContextBudget(toolCtx, max(0, tokenContextWindow-tokenBasePrompt-tokenBaseCompletion))
+	}
 	var estimatedToolTokens int64
 	for i, toolCall := range toolCalls {
 		select {
@@ -2633,6 +2658,17 @@ func (a *agent) publishTokenUsage(sessionID string, eventCh chan<- AgentEvent, i
 	}
 }
 
+// sessionTokensFromUsage maps the last request's usage to the session counters.
+// PromptTokens is the whole input of that request (fresh + cache writes + cache
+// reads: the context the model saw, fixed overhead included) and
+// CompletionTokens is only the tokens it generated, so their sum is the context
+// after that reply. Providers report cached input separately (Input excludes
+// it); cache reads used to be added to CompletionTokens, which made it look like
+// a constant overhead estimate.
+func sessionTokensFromUsage(usage provider.TokenUsage) (prompt, completion int64) {
+	return usage.InputTokens + usage.CacheCreationTokens + usage.CacheReadTokens, usage.OutputTokens
+}
+
 func (a *agent) TrackUsage(ctx context.Context, sessionID string, model models.Model, usage provider.TokenUsage) error {
 	sess, err := a.sessions.Get(ctx, sessionID)
 	if err != nil {
@@ -2647,8 +2683,7 @@ func (a *agent) TrackUsage(ctx context.Context, sessionID string, model models.M
 	logging.Debug("TrackUsage", "sessionID", sessionID, "model", model.ID, "cost", cost, "inputTokens", usage.InputTokens, "outputTokens", usage.OutputTokens)
 
 	sess.Cost += cost
-	sess.CompletionTokens = usage.OutputTokens + usage.CacheReadTokens
-	sess.PromptTokens = usage.InputTokens + usage.CacheCreationTokens
+	sess.PromptTokens, sess.CompletionTokens = sessionTokensFromUsage(usage)
 	sess.CacheReadTokens = usage.CacheReadTokens
 	sess.CacheCreationTokens = usage.CacheCreationTokens
 	sess.ReasoningTokens = usage.ReasoningTokens
@@ -2828,46 +2863,57 @@ func (a *agent) SummarizeStream(ctx context.Context, sessionID string) (<-chan A
 	return events, nil
 }
 
-// shouldCompact returns true if the active session is close to exhausting the
-// model context after reserving output and tool overhead budget.
-func (a *agent) shouldCompact(sess session.Session) bool {
+// compactionTrigger returns the token count at which auto-compaction fires, or
+// ok=false when auto-compaction is off for this agent.
+func (a *agent) compactionTrigger() (compactAt, contextWindow, reserved int64, threshold float64, ok bool) {
 	if a.provider == nil {
-		return false
+		return 0, 0, 0, 0, false
 	}
 	cfg := config.Get()
-	agentCfg, ok := cfg.Agents[a.agentName]
-	if !ok && a.agentName != config.AgentCoder {
-		return false
+	agentCfg, found := cfg.Agents[a.agentName]
+	if !found && a.agentName != config.AgentCoder {
+		return 0, 0, 0, 0, false
 	}
 	// The coder always auto-compacts; other agents use their own AutoCompact
 	// when it is explicitly set in the config, otherwise the global value.
 	if !config.ResolveAutoCompact(a.agentName, cfg.AutoCompact, agentCfg) {
-		return false
+		return 0, 0, 0, 0, false
 	}
-	threshold := agentCfg.AutoCompactThreshold
+	threshold = agentCfg.AutoCompactThreshold
 	if threshold <= 0 {
 		threshold = 0.85
 	}
 	// Use config override if set, otherwise fall back to model's reported context window.
-	contextWindow := agentCfg.ContextWindowOverride
+	contextWindow = agentCfg.ContextWindowOverride
 	if contextWindow <= 0 {
 		contextWindow = a.provider.Model().ContextWindow
 	}
 	if contextWindow <= 0 {
-		return false
+		return 0, 0, 0, 0, false
 	}
-	reservedTokens := summaryOutputReservationTokens + summaryToolOverheadTokens
-	availableContext := contextWindow - reservedTokens
+	reserved = summaryOutputReservationTokens + summaryToolOverheadTokens
+	availableContext := contextWindow - reserved
 	if availableContext <= 0 {
 		availableContext = contextWindow
 	}
+	return int64(float64(availableContext) * threshold), contextWindow, reserved, threshold, true
+}
+
+// shouldCompact returns true if the active session is close to exhausting the
+// model context after reserving output and tool overhead budget. The used
+// tokens are the last request's real input plus its output (see
+// sessionTokensFromUsage), not a cumulative total.
+func (a *agent) shouldCompact(sess session.Session) bool {
+	compactAt, contextWindow, reserved, threshold, ok := a.compactionTrigger()
+	if !ok {
+		return false
+	}
 	usedTokens := sess.PromptTokens + sess.CompletionTokens
-	compactAt := int64(float64(availableContext) * threshold)
 	should := usedTokens >= compactAt
 	if should {
 		logging.InfoPersist(fmt.Sprintf(
-			"Auto-compact triggered: used=%d tokens, available=%d tokens (window=%d, reserved=%d), threshold=%.0f%% (%d tokens)",
-			usedTokens, availableContext, contextWindow, reservedTokens, threshold*100, compactAt,
+			"Auto-compact triggered: used=%d tokens (window=%d, reserved=%d), threshold=%.0f%% (%d tokens)",
+			usedTokens, contextWindow, reserved, threshold*100, compactAt,
 		))
 	}
 	return should
@@ -2982,8 +3028,10 @@ func (a *agent) generateAndPersistSummary(ctx context.Context, sessionID string,
 		return nil, fmt.Errorf("failed to get session: %w", err)
 	}
 	sess.SummaryMessageID = summaryMsg.ID
-	sess.CompletionTokens = completion
-	sess.PromptTokens = 0
+	// The context right after the boundary is the new summary/checkpoint; the
+	// next request replaces this estimate with the provider's real input count.
+	sess.PromptTokens = completion
+	sess.CompletionTokens = 0
 	cost := model.CostPer1MInCached/1e6*float64(usage.CacheCreationTokens) +
 		model.CostPer1MOutCached/1e6*float64(usage.CacheReadTokens) +
 		model.CostPer1MIn/1e6*float64(usage.InputTokens) +

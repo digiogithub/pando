@@ -1220,8 +1220,8 @@ func runSetupSession(ctx context.Context, t *pandoSetupTool, _ setupArgs) (strin
 	// The session record keeps the last turn's counters, not a running total, so
 	// label them as such: reporting them as session totals would be a lie.
 	sb.WriteString("\n### Tokens (last turn)\n\n")
-	sb.WriteString(fmt.Sprintf("- prompt: %d (input + cache writes)\n", info.PromptTokens))
-	sb.WriteString(fmt.Sprintf("- completion: %d (output + cache reads)\n", info.CompletionTokens))
+	sb.WriteString(fmt.Sprintf("- prompt: %d (whole input of the last request, cache included)\n", info.PromptTokens))
+	sb.WriteString(fmt.Sprintf("- completion: %d (generated tokens of the last request)\n", info.CompletionTokens))
 	sb.WriteString(fmt.Sprintf("- cache read: %d\n", info.CacheReadTokens))
 	sb.WriteString(fmt.Sprintf("- cache write: %d\n", info.CacheCreationTokens))
 	if info.ReasoningTokens > 0 {

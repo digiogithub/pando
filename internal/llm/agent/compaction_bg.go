@@ -94,6 +94,7 @@ func (a *agent) startRunEndCompaction(sessionID string) {
 			}
 			return
 		}
+		a.emitAutoSummarizeDone(sessionID, nil)
 		logging.Debug("run-end compaction done", "sessionID", sessionID)
 	}()
 }

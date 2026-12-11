@@ -250,8 +250,8 @@ func TestRecallStrategyBoundaryBeforeTailNoSummarizerCall(t *testing.T) {
 	if est := estimateFullTokens(active); est > 40000 {
 		t.Fatalf("active context still huge: %d tokens", est)
 	}
-	if sessions.sess[sid].CompletionTokens <= 0 {
-		t.Fatal("completion tokens should estimate the new context size")
+	if sessions.sess[sid].PromptTokens <= 0 || sessions.sess[sid].CompletionTokens != 0 {
+		t.Fatal("prompt tokens should estimate the new context size and completion tokens be zero")
 	}
 
 	// A second recall compaction chains cleanly: no duplicate of the old checkpoint.

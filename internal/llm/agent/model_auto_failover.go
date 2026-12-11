@@ -138,6 +138,7 @@ func (a *agent) handleAutoStreamError(
 			logging.Debug("model_auto: compaction after context-length error failed", "error", cerr)
 			return current, history, false, nil
 		}
+		a.emitAutoSummarizeDone(sessionID, eventCh)
 		reloaded, rerr := a.loadSessionMessagesFromSummary(ctx, sessionID)
 		if rerr != nil {
 			return current, history, false, nil
