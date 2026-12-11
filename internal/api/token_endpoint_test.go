@@ -62,13 +62,17 @@ func TestTokenHolderCanStillRefreshOnAnExposedServer(t *testing.T) {
 
 // TestLoopbackServerStillHandsOutItsToken: on a loopback bind the token is
 // already readable by the same user from the state directory, and the local Web
-// UI fetches it on every load. Gating it there would protect nothing and break
-// `pando app`.
+// UI fetches it on every load. Gating it there with a credential would protect
+// nothing and break `pando app`. What it must not do is answer a browser page
+// from another origin or one that was DNS-rebound to loopback (token_guard.go),
+// so the request carries the Host a real client sends.
 func TestLoopbackServerStillHandsOutItsToken(t *testing.T) {
 	s := withBasicAuth(t, "127.0.0.1", false)
 
+	req := request(TokenPath, "127.0.0.1:5000")
+	req.Host = "127.0.0.1:8765"
 	rec := httptest.NewRecorder()
-	tokenStack(s).ServeHTTP(rec, request(TokenPath, "127.0.0.1:5000"))
+	tokenStack(s).ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("a loopback server refused its own token: %d %s", rec.Code, rec.Body.String())

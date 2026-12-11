@@ -621,6 +621,14 @@ func (s *Server) corsMiddleware(next http.Handler) http.Handler {
 			return
 		}
 
+		// The token endpoint is never cross-origin readable: the Web UI asks for
+		// its token from its own origin, and a wildcard here let any page on the
+		// web read the credential that opens every other route (ALCH-T-0117).
+		if r.URL.Path == TokenPath {
+			next.ServeHTTP(w, r)
+			return
+		}
+
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Pando-Token, X-Pando-Client, Authorization")
@@ -684,6 +692,13 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 				return
 			}
 			if s.tokenEndpointAuthenticated(r) {
+				// Authenticated by the bind or by basic auth is not enough
+				// against a browser: it must not be a cross-site or rebound
+				// request (see token_guard.go).
+				if ok, code := s.tokenRequestBrowserSafe(r); !ok {
+					writeJSON(w, http.StatusForbidden, map[string]string{"error": code})
+					return
+				}
 				next.ServeHTTP(w, r)
 				return
 			}
