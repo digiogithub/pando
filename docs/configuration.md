@@ -109,6 +109,26 @@ apiKey  = 'env:LOCAL_LLM_KEY'
 X-Tenant = 'env:LOCAL_LLM_TENANT'
 ```
 
+**OpenAI options.** `openaiResponsesApi` (bool) forces the Responses API on or off for the
+account; unset keeps the automatic choice per model. `openaiVerbosity` (`low`, `medium`, `high`,
+`off`) sets the Responses API text verbosity; empty keeps the provider default.
+
+**Anthropic options** (both off by default; context management is never sent to Bedrock):
+
+```toml
+[[providerAccounts]]
+id                  = 'anthropic'
+type                = 'anthropic'
+anthropicCacheTtl1h = true          # 1 hour prompt-cache TTL instead of 5 minutes
+
+[providerAccounts.anthropicContextManagement]
+enabled            = true           # server-side clear_tool_uses context editing
+triggerFraction    = 0.70           # fraction of the context window that starts clearing
+keepToolUses       = 5              # most recent tool uses kept intact
+clearAtLeastTokens = 0              # minimum tokens a pass must free (0 = no minimum)
+excludeTools       = ['memory', 'todo_write']  # never cleared (empty = built-in list)
+```
+
 **Secret references.** `apiKey` and every `extraHeaders` value may be `env:NAME`, where `NAME`
 matches `[A-Za-z_][A-Za-z0-9_]*`. The variable is read from the process environment each time the
 account is used, so the file never holds the secret and a restart with a different environment
@@ -121,6 +141,20 @@ and a warning naming the variable, never a value, is logged once.
 when `providerAccounts` is present: an in-memory account with `id` equal to the provider type is
 added for each type that has no account yet. A type that already has an account is never
 duplicated or overridden. These added accounts are not written to the configuration file.
+
+## Edit tools and agent harness settings
+
+`editTools` (`auto` default, `both`, `edit`, `patch`) selects which file-editing tools are
+advertised to the model; `auto` picks per model family.
+
+Each entry under `agents` accepts these optional harness settings (JSON keys shown):
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `maxSteps` | 0 | Cap on model requests per run. 0 = unlimited for the interactive coder, 200 for non-interactive runs and other agents; negative = unlimited everywhere. On the last step the model is told to wrap up. |
+| `completionCheck` | `off` | `light` adds one reminder when a run ends with unfinished todo items. |
+| `runEndCompactThreshold` | 0.70 | Context usage fraction above which a finished run compacts in the background; negative disables. |
+| `elapsedNoticeMinutes` | 0 (off) | Adds a wall-time `<system-update>` notice to long runs every N minutes. |
 
 ## Decision model
 

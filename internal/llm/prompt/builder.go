@@ -104,6 +104,11 @@ func (b *PromptBuilder) Build(ctx context.Context) (string, error) {
 		sections = append(sections, s)
 	}
 
+	// 1b. Tool-conditional guidance (empty when no relevant tool is present).
+	if s := b.renderSection(ctx, "base/tool_guidance"); s.Content != "" {
+		sections = append(sections, s)
+	}
+
 	// 2. Agent-specific section
 	agentName := strings.ToLower(b.agentName)
 	if agentName != "" && b.registry.Exists("agents/"+agentName) {
@@ -353,8 +358,9 @@ func (b *PromptBuilder) checkCapability(ctx context.Context, name string, availa
 //
 // Resolution order:
 //  1. Lua hook_provider_select override (highest priority)
-//  2. Family-specific template: providers/{provider}/{family}  (e.g. providers/openai/o-series)
-//  3. Provider-level fallback: providers/{provider}            (e.g. providers/openai)
+//  2. Family-specific template: providers/{provider}/{family}, then
+//     providers/{vendor}/{family} for the underlying vendor
+//  3. Provider-level fallback: providers/{provider}, then providers/{vendor}
 func (b *PromptBuilder) selectProvider(ctx context.Context) string {
 	providerName := strings.ToLower(b.provider)
 	if providerName == "" {
@@ -377,16 +383,30 @@ func (b *PromptBuilder) selectProvider(ctx context.Context) string {
 		}
 	}
 
-	// 2. Try family-specific template first
+	// 2. Family-specific template: the provider's own, then the underlying
+	// vendor's (copilot+claude -> anthropic, azure+gpt -> openai, ...).
+	vendor := templateVendor(b.provider, b.data.Model)
 	if b.data.ModelFamily != FamilyDefault {
-		familyTemplate := "providers/" + providerName + "/" + string(b.data.ModelFamily)
-		if b.registry.Exists(familyTemplate) {
-			logging.Debug("Using model-family template", "provider", providerName, "family", string(b.data.ModelFamily), "template", familyTemplate)
-			return familyTemplate
+		dirs := []string{providerName}
+		if vendor != "" && vendor != providerName {
+			dirs = append(dirs, vendor)
+		}
+		for _, dir := range dirs {
+			familyTemplate := "providers/" + dir + "/" + string(b.data.ModelFamily)
+			if b.registry.Exists(familyTemplate) {
+				logging.Debug("Using model-family template", "provider", providerName, "family", string(b.data.ModelFamily), "template", familyTemplate)
+				return familyTemplate
+			}
 		}
 	}
 
-	// 3. Fall back to provider-level template
+	// 3. Provider-level template, then the vendor-level one.
+	if t := "providers/" + providerName; b.registry.Exists(t) {
+		return t
+	}
+	if vendor != "" {
+		return "providers/" + vendor
+	}
 	return "providers/" + providerName
 }
 

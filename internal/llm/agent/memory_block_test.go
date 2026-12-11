@@ -138,9 +138,9 @@ func TestSystemPromptIsByteStableAcrossTurns(t *testing.T) {
 	config.SetForTests(&config.Config{WorkingDir: t.TempDir()})
 	t.Cleanup(func() { config.SetForTests(prevCfg) })
 
-	first := buildSystemMessage(sessionPromptCtx("s1", "turn one"), config.AgentCoder, models.ProviderAnthropic, nil, nil, nil, "")
+	first := buildSystemMessage(sessionPromptCtx("s1", "turn one"), config.AgentCoder, models.ProviderAnthropic, "claude-sonnet-4-6", nil, nil, nil, "")
 	time.Sleep(1100 * time.Millisecond) // crosses a second boundary: a clock in the prompt would show
-	second := buildSystemMessage(sessionPromptCtx("s1", "turn two"), config.AgentCoder, models.ProviderAnthropic, nil, nil, nil, "")
+	second := buildSystemMessage(sessionPromptCtx("s1", "turn two"), config.AgentCoder, models.ProviderAnthropic, "claude-sonnet-4-6", nil, nil, nil, "")
 
 	if first != second {
 		t.Fatalf("system prompt changed between turns of one session:\n--- first\n%s\n--- second\n%s", first, second)
@@ -206,9 +206,9 @@ INSERT INTO session_template_selections VALUES ('s1', 'base/workflow', 'base/wor
 	prompt.SetGlobalEvaluator(variantEvaluatorAdapter{svc: newSvc()})
 	t.Cleanup(func() { prompt.SetGlobalEvaluator(nil) })
 
-	first := buildSystemMessage(sessionPromptCtx("s1", "turn one"), config.AgentCoder, models.ProviderAnthropic, nil, nil, nil, "")
+	first := buildSystemMessage(sessionPromptCtx("s1", "turn one"), config.AgentCoder, models.ProviderAnthropic, "claude-sonnet-4-6", nil, nil, nil, "")
 	time.Sleep(1100 * time.Millisecond)
-	second := buildSystemMessage(sessionPromptCtx("s1", "turn two"), config.AgentCoder, models.ProviderAnthropic, nil, nil, nil, "")
+	second := buildSystemMessage(sessionPromptCtx("s1", "turn two"), config.AgentCoder, models.ProviderAnthropic, "claude-sonnet-4-6", nil, nil, nil, "")
 	if first != second {
 		t.Fatalf("system prompt with variants changed between turns:\n--- first\n%s\n--- second\n%s", first, second)
 	}
@@ -218,14 +218,14 @@ INSERT INTO session_template_selections VALUES ('s1', 'base/workflow', 'base/wor
 
 	// Restart: a fresh evaluator on the same DB serves the same bytes.
 	prompt.SetGlobalEvaluator(variantEvaluatorAdapter{svc: newSvc()})
-	third := buildSystemMessage(sessionPromptCtx("s1", "turn three"), config.AgentCoder, models.ProviderAnthropic, nil, nil, nil, "")
+	third := buildSystemMessage(sessionPromptCtx("s1", "turn three"), config.AgentCoder, models.ProviderAnthropic, "claude-sonnet-4-6", nil, nil, nil, "")
 	if first != third {
 		t.Fatalf("system prompt changed across an evaluator restart")
 	}
 
 	// A new session with no persisted choice is frozen on its first build.
-	a := buildSystemMessage(sessionPromptCtx("s2", "q"), config.AgentCoder, models.ProviderAnthropic, nil, nil, nil, "")
-	b := buildSystemMessage(sessionPromptCtx("s2", "q2"), config.AgentCoder, models.ProviderAnthropic, nil, nil, nil, "")
+	a := buildSystemMessage(sessionPromptCtx("s2", "q"), config.AgentCoder, models.ProviderAnthropic, "claude-sonnet-4-6", nil, nil, nil, "")
+	b := buildSystemMessage(sessionPromptCtx("s2", "q2"), config.AgentCoder, models.ProviderAnthropic, "claude-sonnet-4-6", nil, nil, nil, "")
 	if a != b {
 		t.Fatalf("new session prompt not stable across turns")
 	}
@@ -293,7 +293,7 @@ CREATE TABLE session_skill_injections (session_id TEXT NOT NULL, skill_id TEXT N
 	writeLearnedSkill(t, wd, "rule-b", "pending", "RULE-B-KEEP-DIFFS-SMALL")
 
 	build := func(session, q string) string {
-		return buildSystemMessage(sessionPromptCtx(session, q), config.AgentCoder, models.ProviderAnthropic, nil, nil, nil, "")
+		return buildSystemMessage(sessionPromptCtx(session, q), config.AgentCoder, models.ProviderAnthropic, "claude-sonnet-4-6", nil, nil, nil, "")
 	}
 	first := build("skill-s1", "turn one")
 	if !strings.Contains(first, "RULE-A-ALWAYS-RUN-TESTS") || strings.Contains(first, "RULE-B") {

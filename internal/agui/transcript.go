@@ -38,6 +38,10 @@ func toAGUIMessages(msgs []message.Message) []Message {
 			}
 			continue
 		}
+		// Harness notices are stored as user messages but are not user turns.
+		if m.IsSystemUpdate() {
+			continue
+		}
 		out = append(out, Message{
 			ID:        m.ID,
 			Role:      aguiRole(m.Role),

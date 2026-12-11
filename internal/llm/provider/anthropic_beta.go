@@ -31,6 +31,10 @@ func (a *anthropicClient) useBetaAPI() bool {
 	if a.options.useBedrock {
 		return false
 	}
+	if a.options.cacheTTL1h {
+		// The 1h cache TTL is only expressible on the beta param types.
+		return true
+	}
 	cfg := config.Get()
 	return cfg != nil && cfg.Image.UseFilesAPI
 }
@@ -39,7 +43,7 @@ func (a *anthropicClient) useBetaAPI() bool {
 // thinking options plus the Files beta header.
 func (a *anthropicClient) betaRequestOptions() []option.RequestOption {
 	opts := a.thinkingRequestOptions()
-	return append(opts, option.WithHeader("anthropic-beta", anthropicFilesBeta))
+	return append(opts, option.WithHeader("anthropic-beta", a.requestBetaHeader(anthropicFilesBeta)))
 }
 
 // uploadImage uploads image bytes to the Anthropic Files API and returns the
@@ -116,16 +120,28 @@ func (a *anthropicClient) betaImageBlock(ctx context.Context, mime string, data 
 // convertMessagesBeta mirrors convertMessages using beta content blocks, routing
 // every image through the Files API (file_id) when possible.
 func (a *anthropicClient) convertMessagesBeta(ctx context.Context, messages []message.Message) []anthropic.BetaMessageParam {
-	var out []anthropic.BetaMessageParam
-	for i, msg := range messages {
-		cache := i > len(messages)-3
+	return a.convertMessagesBetaWith(ctx, messages, replayAll)
+}
 
+// convertMessagesBetaWith converts history to beta params, then finishes the
+// request tail explicitly (no-prefill guard first, cache breakpoints after, so
+// the appended user turn is covered by them).
+func (a *anthropicClient) convertMessagesBetaWith(ctx context.Context, messages []message.Message, mode replayMode) []anthropic.BetaMessageParam {
+	out := a.convertMessagesBetaRaw(ctx, messages, mode)
+	if a.plan().caps.NoPrefill && len(out) > 0 && out[len(out)-1].Role == anthropic.BetaMessageParamRoleAssistant {
+		logging.Warn("Trailing assistant message rejected by this model (no prefill); appending a user turn")
+		out = append(out, anthropic.NewBetaUserMessage(anthropic.NewBetaTextBlock(continuePrefill)))
+	}
+	a.markTailCacheBeta(out)
+	return out
+}
+
+func (a *anthropicClient) convertMessagesBetaRaw(ctx context.Context, messages []message.Message, mode replayMode) []anthropic.BetaMessageParam {
+	var out []anthropic.BetaMessageParam
+	for mi, msg := range messages {
 		switch msg.Role {
 		case message.User:
 			text := anthropic.BetaTextBlockParam{Text: msg.Content().String()}
-			if cache && !a.options.disableCache {
-				text.CacheControl = anthropic.BetaCacheControlEphemeralParam{Type: "ephemeral"}
-			}
 			blocks := []anthropic.BetaContentBlockParamUnion{{OfText: &text}}
 			for _, bin := range msg.BinaryContent() {
 				img := a.betaImageBlock(ctx, bin.MIMEType, bin.Data)
@@ -135,16 +151,25 @@ func (a *anthropicClient) convertMessagesBeta(ctx context.Context, messages []me
 
 		case message.Assistant:
 			var blocks []anthropic.BetaContentBlockParamUnion
-			if msg.Content().String() != "" {
-				text := anthropic.BetaTextBlockParam{Text: msg.Content().String()}
-				if cache && !a.options.disableCache {
-					text.CacheControl = anthropic.BetaCacheControlEphemeralParam{Type: "ephemeral"}
+			rb := a.replayBlocksForMode(messages, mi, mode)
+			calls := msg.ToolCalls()
+			content := msg.Content().String()
+			for _, part := range assistantPartOrder(rb, content != "", len(calls)) {
+				switch part.kind {
+				case 'T':
+					if b := rb[part.index]; b.Type == "redacted" {
+						blocks = append(blocks, anthropic.NewBetaRedactedThinkingBlock(b.Data))
+					} else {
+						blocks = append(blocks, anthropic.NewBetaThinkingBlock(b.Signature, b.Thinking))
+					}
+				case 'X':
+					text := anthropic.BetaTextBlockParam{Text: content}
+					blocks = append(blocks, anthropic.BetaContentBlockParamUnion{OfText: &text})
+				case 'U':
+					toolCall := calls[part.index]
+					inputMap := sanitizeToolCallArgumentsMap(toolCall.Name, toolCall.Input)
+					blocks = append(blocks, anthropic.NewBetaToolUseBlock(toolCall.ID, inputMap, toolCall.Name))
 				}
-				blocks = append(blocks, anthropic.BetaContentBlockParamUnion{OfText: &text})
-			}
-			for _, toolCall := range msg.ToolCalls() {
-				inputMap := sanitizeToolCallArgumentsMap(toolCall.Name, toolCall.Input)
-				blocks = append(blocks, anthropic.NewBetaToolUseBlock(toolCall.ID, inputMap, toolCall.Name))
 			}
 			if len(blocks) == 0 {
 				continue
@@ -190,7 +215,7 @@ func (a *anthropicClient) convertToolsBeta(tools []toolsPkg.BaseTool) []anthropi
 			},
 		}
 		if i == len(tools)-1 && !a.options.disableCache {
-			toolParam.CacheControl = anthropic.BetaCacheControlEphemeralParam{Type: "ephemeral"}
+			toolParam.CacheControl = a.betaCacheParam()
 		}
 		betaTools[i] = anthropic.BetaToolUnionParam{OfTool: &toolParam}
 	}
@@ -199,15 +224,16 @@ func (a *anthropicClient) convertToolsBeta(tools []toolsPkg.BaseTool) []anthropi
 
 func (a *anthropicClient) preparedMessagesBeta(messages []anthropic.BetaMessageParam, tools []anthropic.BetaToolUnionParam) anthropic.BetaMessageNewParams {
 	var thinkingParam anthropic.BetaThinkingConfigParamUnion
+	plan := a.plan()
 	temperature := anthropic.Float(0)
-	if budgetTokens := thinkingBudgetTokens(a.options.thinkingMode, a.options.reasoningEffort, a.providerOptions.maxTokens); budgetTokens > 0 {
-		if !isAdaptiveThinkingModel(a.providerOptions.model.APIModel) {
-			thinkingParam = anthropic.BetaThinkingConfigParamOfEnabled(budgetTokens)
+	if plan.thinkingActive {
+		if !plan.adaptive {
+			thinkingParam = anthropic.BetaThinkingConfigParamOfEnabled(plan.budget)
 		}
 		temperature = anthropic.Float(1)
 	}
 
-	return anthropic.BetaMessageNewParams{
+	params := anthropic.BetaMessageNewParams{
 		Model:       anthropic.Model(a.providerOptions.model.APIModel),
 		MaxTokens:   a.providerOptions.maxTokens,
 		Temperature: temperature,
@@ -217,14 +243,49 @@ func (a *anthropicClient) preparedMessagesBeta(messages []anthropic.BetaMessageP
 		System: []anthropic.BetaTextBlockParam{
 			{
 				Text:         a.providerOptions.systemMessage,
-				CacheControl: anthropic.BetaCacheControlEphemeralParam{Type: "ephemeral"},
+				CacheControl: a.betaCacheParam(),
 			},
 		},
 	}
+	if plan.caps.NoSampling {
+		params.Temperature = anthropic.BetaMessageNewParams{}.Temperature
+	}
+	return params
+}
+
+// countThinkingBeta counts thinking and redacted_thinking blocks in msgs.
+func countThinkingBeta(msgs []anthropic.BetaMessageParam) int {
+	n := 0
+	for _, m := range msgs {
+		for _, b := range m.Content {
+			if b.OfThinking != nil || b.OfRedactedThinking != nil {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// containsThinkingBeta reports whether any beta message carries a thinking block.
+func containsThinkingBeta(msgs []anthropic.BetaMessageParam) bool {
+	for _, m := range msgs {
+		for _, b := range m.Content {
+			if b.OfThinking != nil || b.OfRedactedThinking != nil {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (a *anthropicClient) toolCallsBeta(msg anthropic.BetaMessage) []message.ToolCall {
 	var toolCalls []message.ToolCall
+	defer func() {
+		if len(toolCalls) > 0 {
+			attachThinking(toolCalls, encodeThinkingPayload(a.providerOptions.model.APIModel,
+				thinkingBlocksOfTurnBeta(msg)))
+		}
+	}()
 	for _, block := range msg.Content {
 		if variant, ok := block.AsAny().(anthropic.BetaToolUseBlock); ok {
 			input := variant.JSON.Input.Raw()
@@ -258,7 +319,8 @@ func (a *anthropicClient) usageBeta(msg anthropic.BetaMessage) TokenUsage {
 }
 
 func (a *anthropicClient) sendBeta(ctx context.Context, messages []message.Message, tools []toolsPkg.BaseTool) (*ProviderResponse, error) {
-	prepared := a.preparedMessagesBeta(a.convertMessagesBeta(ctx, messages), a.convertToolsBeta(tools))
+	mode := a.thinkingReplayMode(ctx, messages)
+	prepared := a.preparedMessagesBeta(a.convertMessagesBetaWith(ctx, messages, mode), a.convertToolsBeta(tools))
 	requestOptions := a.betaRequestOptions()
 	cfg := config.Get()
 	if cfg != nil && cfg.Debug {
@@ -272,6 +334,14 @@ func (a *anthropicClient) sendBeta(ctx context.Context, messages []message.Messa
 		resp, err := a.client.Beta.Messages.New(ctx, prepared, requestOptions...)
 		if err != nil {
 			logging.Error("Error in Anthropic beta API call", "error", err)
+			if mode != replayNone && isThinkingReplayError(err) && containsThinkingBeta(prepared.Messages) {
+				logging.Warn("Anthropic rejected replayed thinking blocks; retrying once without them", "error", err)
+				mode, prepared.Messages = degradeReplay(mode, countThinkingBeta(prepared.Messages), func(m replayMode) ([]anthropic.BetaMessageParam, int) {
+					out := a.convertMessagesBetaWith(ctx, messages, m)
+					return out, countThinkingBeta(out)
+				})
+				continue
+			}
 			if inputTokens, contextLimit, ok := parseContextOverflowError(err); ok {
 				const safetyBuffer = 1000
 				const floorOutputTokens = 3000
@@ -312,7 +382,8 @@ func (a *anthropicClient) sendBeta(ctx context.Context, messages []message.Messa
 }
 
 func (a *anthropicClient) streamBeta(ctx context.Context, messages []message.Message, tools []toolsPkg.BaseTool) <-chan ProviderEvent {
-	prepared := a.preparedMessagesBeta(a.convertMessagesBeta(ctx, messages), a.convertToolsBeta(tools))
+	mode := a.thinkingReplayMode(ctx, messages)
+	prepared := a.preparedMessagesBeta(a.convertMessagesBetaWith(ctx, messages, mode), a.convertToolsBeta(tools))
 	requestOptions := a.betaRequestOptions()
 	cfg := config.Get()
 	if cfg != nil && cfg.Debug {
@@ -327,6 +398,7 @@ func (a *anthropicClient) streamBeta(ctx context.Context, messages []message.Mes
 			attempts++
 			stream := a.client.Beta.Messages.NewStreaming(ctx, prepared, requestOptions...)
 			acc := anthropic.BetaMessage{}
+			stopDetails := ""
 			currentToolCallID := ""
 
 			for stream.Next() {
@@ -342,10 +414,11 @@ func (a *anthropicClient) streamBeta(ctx context.Context, messages []message.Mes
 						eventChan <- ProviderEvent{Type: EventContentStart}
 					} else if event.ContentBlock.Type == "tool_use" {
 						currentToolCallID = event.ContentBlock.ID
-						eventChan <- ProviderEvent{
-							Type:     EventToolUseStart,
-							ToolCall: &message.ToolCall{ID: event.ContentBlock.ID, Name: event.ContentBlock.Name, Finished: false},
+						startCall := &message.ToolCall{ID: event.ContentBlock.ID, Name: event.ContentBlock.Name, Finished: false}
+						if blocks := thinkingBlocksBeforeToolBeta(acc, event.ContentBlock.ID); len(blocks) > 0 {
+							startCall.ThoughtSignature = encodeThinkingPayload(a.providerOptions.model.APIModel, blocks)
 						}
+						eventChan <- ProviderEvent{Type: EventToolUseStart, ToolCall: startCall}
 					}
 				case anthropic.BetaRawContentBlockDeltaEvent:
 					if event.Delta.Type == "thinking_delta" && event.Delta.Thinking != "" {
@@ -365,6 +438,10 @@ func (a *anthropicClient) streamBeta(ctx context.Context, messages []message.Mes
 					} else {
 						eventChan <- ProviderEvent{Type: EventContentStop}
 					}
+				case anthropic.BetaRawMessageDeltaEvent:
+					if d := stopDetailsText(event.Delta.RawJSON()); d != "" {
+						stopDetails = d
+					}
 				case anthropic.BetaRawMessageStopEvent:
 					content := ""
 					for _, block := range acc.Content {
@@ -379,6 +456,7 @@ func (a *anthropicClient) streamBeta(ctx context.Context, messages []message.Mes
 							ToolCalls:    a.toolCallsBeta(acc),
 							Usage:        a.usageBeta(acc),
 							FinishReason: a.finishReason(string(acc.StopReason)),
+							StopDetails:  stopDetails,
 						},
 					}
 				}
@@ -388,6 +466,16 @@ func (a *anthropicClient) streamBeta(ctx context.Context, messages []message.Mes
 			if err == nil || errors.Is(err, io.EOF) {
 				close(eventChan)
 				return
+			}
+			if mode != replayNone && isThinkingReplayError(err) && containsThinkingBeta(prepared.Messages) {
+				logging.Warn("Anthropic rejected replayed thinking blocks; retrying once without them", "error", err)
+				mode, prepared.Messages = degradeReplay(mode, countThinkingBeta(prepared.Messages), func(m replayMode) ([]anthropic.BetaMessageParam, int) {
+					out := a.convertMessagesBetaWith(ctx, messages, m)
+					return out, countThinkingBeta(out)
+				})
+				acc = anthropic.BetaMessage{}
+				currentToolCallID = ""
+				continue
 			}
 			if inputTokens, contextLimit, ok := parseContextOverflowError(err); ok {
 				const safetyBuffer = 1000

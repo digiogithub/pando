@@ -46,13 +46,13 @@ func NewMesnadaAwaitTool(orch *orchestrator.Orchestrator) BaseTool {
 func (t *MesnadaAwaitTool) Info() ToolInfo {
 	return ToolInfo{
 		Name: mesnadaAwaitToolName,
-		Description: "Registers a NON-BLOCKING wait for one or more delegated Mesnada tasks and then tells you to END YOUR TURN. This is the PREFERRED way to wait for background work spawned with mesnada_spawn_agent: it does NOT block and does NOT poll. After calling it you should stop and finish — you will be AUTOMATICALLY RESUMED with the task results once the wait condition is met (or the safety timeout fires). " +
-			"Contrast with mesnada_wait_task, which BLOCKS the current turn until a single task finishes — reserve that for short foreground waits where you truly cannot continue. " +
+		Description: "Registers a non-blocking wait for one or more delegated Mesnada tasks, then asks you to end your turn. Use it to wait for background work spawned with mesnada_spawn_agent: it does not block or poll, and the session resumes automatically with the task results once the wait condition is met or the safety timeout fires. " +
+			"Contrast with mesnada_wait_task, which blocks the current turn until a single task finishes — use that only for short foreground waits where you cannot continue without the result. " +
 			"If the awaited tasks have already finished, this returns their results immediately so you can continue without ending your turn.",
 		Parameters: map[string]any{
 			"task_ids": map[string]any{
 				"type":        "array",
-				"description": "Optional: the delegated task IDs to await. Leave empty to await ALL currently-outstanding delegated tasks spawned by this session.",
+				"description": "Optional: the delegated task IDs to await. Leave empty to await all currently-outstanding delegated tasks spawned by this session.",
 				"items": map[string]any{
 					"type": "string",
 				},

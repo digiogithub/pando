@@ -502,7 +502,7 @@ func recentUserPrompts(msgs []message.Message, n int) []string {
 	}
 	var out []string
 	for i := len(msgs) - 1; i >= 0 && len(out) < n; i-- {
-		if msgs[i].Role != message.User {
+		if msgs[i].Role != message.User || msgs[i].IsSystemUpdate() {
 			continue
 		}
 		if text := strings.TrimSpace(msgs[i].Content().Text); text != "" {

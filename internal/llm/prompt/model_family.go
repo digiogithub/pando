@@ -8,11 +8,13 @@ type ModelFamily string
 
 const (
 	// Anthropic families
+	FamilyClaude5 ModelFamily = "claude-5" // Claude 5 generation (Opus/Sonnet/Haiku/Fable 5.x)
 	FamilyClaude4 ModelFamily = "claude-4" // Claude 4.x — reasoning capable, extended thinking
 	FamilyClaude3 ModelFamily = "claude-3" // Claude 3.x — older, standard chat
 
 	// OpenAI families
-	FamilyGPT5    ModelFamily = "gpt-5"    // GPT-5.x — latest flagship
+	FamilyGPT6    ModelFamily = "gpt-6"    // GPT-6.x and "latest" aliases — current flagship
+	FamilyGPT5    ModelFamily = "gpt-5"    // GPT-5.x — previous flagship
 	FamilyGPT     ModelFamily = "gpt"      // GPT-4o, GPT-4.1, etc. — standard chat
 	FamilyOSeries ModelFamily = "o-series" // o1, o3, o4 — reasoning-first models
 
@@ -24,86 +26,120 @@ const (
 	FamilyDefault ModelFamily = "" // Use provider-level template
 )
 
+// Vendor names used for template lookup (providers/{vendor}/...).
+const (
+	vendorAnthropic = "anthropic"
+	vendorOpenAI    = "openai"
+	vendorGemini    = "gemini"
+)
+
+// familyRule maps a model id to a family. A rule matches when the normalised
+// model id has one of the prefixes or contains one of the substrings.
+type familyRule struct {
+	prefixes   []string
+	substrings []string
+	family     ModelFamily
+}
+
+func (r familyRule) matches(model string) bool {
+	for _, p := range r.prefixes {
+		if strings.HasPrefix(model, p) {
+			return true
+		}
+	}
+	for _, s := range r.substrings {
+		if strings.Contains(model, s) {
+			return true
+		}
+	}
+	return false
+}
+
+func classifyByRules(rules []familyRule, model string) ModelFamily {
+	for _, r := range rules {
+		if r.matches(model) {
+			return r.family
+		}
+	}
+	return FamilyDefault
+}
+
+// Rules are ordered: the first match wins. Model ids are normalised first
+// (lowercase, dots turned into dashes) so "claude-opus-4.5" and
+// "claude-opus-4-5" are the same.
+var anthropicFamilyRules = []familyRule{
+	{substrings: []string{"claude-opus-5", "claude-sonnet-5", "claude-haiku-5", "claude-fable", "claude-mythos", "claude-5"}, family: FamilyClaude5},
+	{substrings: []string{"claude-opus-4", "claude-sonnet-4", "claude-haiku-4", "claude-4", "claude-3-7"}, family: FamilyClaude4},
+	{substrings: []string{"claude"}, family: FamilyClaude3},
+}
+
+var openAIFamilyRules = []familyRule{
+	// o-series is matched by isOSeriesModel before this table.
+	{prefixes: []string{"gpt-6", "gpt-latest", "chatgpt-latest"}, family: FamilyGPT6},
+	{prefixes: []string{"gpt-5"}, family: FamilyGPT5},
+	{prefixes: []string{"gpt-"}, family: FamilyGPT},
+}
+
+var geminiFamilyRules = []familyRule{
+	{substrings: []string{"gemini-3"}, family: FamilyGemini3},
+	{substrings: []string{"gemini"}, family: FamilyGemini},
+}
+
+func normalizeModelID(model string) string {
+	m := strings.ToLower(strings.TrimSpace(model))
+	return strings.ReplaceAll(m, ".", "-")
+}
+
+// templateVendor returns the vendor whose templates describe the underlying
+// model: anthropic, openai or gemini. It is empty when the model is unknown.
+// Hosting providers (bedrock, vertexai, azure) and aggregators (copilot) are
+// resolved to the vendor of the model they serve.
+func templateVendor(provider, model string) string {
+	p := strings.ToLower(strings.TrimSpace(provider))
+	m := normalizeModelID(model)
+	switch p {
+	case "anthropic", "bedrock":
+		return vendorAnthropic
+	case "openai", "azure":
+		return vendorOpenAI
+	case "gemini":
+		return vendorGemini
+	case "vertexai":
+		if strings.Contains(m, "gemini") {
+			return vendorGemini
+		}
+		return vendorAnthropic
+	case "copilot":
+		switch {
+		case strings.Contains(m, "claude"):
+			return vendorAnthropic
+		case strings.Contains(m, "gemini"):
+			return vendorGemini
+		case isOSeriesModel(m) || strings.HasPrefix(m, "gpt-") || strings.HasPrefix(m, "chatgpt-"):
+			return vendorOpenAI
+		}
+	}
+	return ""
+}
+
 // ClassifyModelFamily determines the model family from the provider and model
 // API name. This drives template selection: the builder will look for
-// providers/{provider}/{family}.md.tpl before falling back to providers/{provider}.md.tpl.
+// providers/{provider}/{family}.md.tpl (then the same family under the
+// underlying vendor) before falling back to providers/{provider}.md.tpl.
 func ClassifyModelFamily(provider, model string) ModelFamily {
-	p := strings.ToLower(strings.TrimSpace(provider))
-	m := strings.ToLower(strings.TrimSpace(model))
-
-	switch {
-	case p == "anthropic" || p == "bedrock" || p == "vertexai":
-		return classifyAnthropicFamily(m)
-	case p == "openai" || p == "azure":
-		return classifyOpenAIFamily(m)
-	case p == "copilot":
-		return classifyCopilotFamily(m)
-	case p == "gemini":
-		return classifyGeminiFamily(m)
-	default:
-		return FamilyDefault
-	}
-}
-
-func classifyAnthropicFamily(model string) ModelFamily {
-	// Claude 4.x models: claude-sonnet-4*, claude-opus-4*, claude-haiku-4*
-	if strings.Contains(model, "claude-sonnet-4") ||
-		strings.Contains(model, "claude-opus-4") ||
-		strings.Contains(model, "claude-haiku-4") {
-		return FamilyClaude4
-	}
-	// Claude 3.7 with reasoning
-	if strings.Contains(model, "claude-3-7") || strings.Contains(model, "claude-3.7") {
-		return FamilyClaude4 // 3.7 is reasoning-capable like 4.x
-	}
-	// Claude 3.x
-	if strings.Contains(model, "claude-3") || strings.Contains(model, "claude") {
-		return FamilyClaude3
+	m := normalizeModelID(model)
+	switch templateVendor(provider, m) {
+	case vendorAnthropic:
+		return classifyByRules(anthropicFamilyRules, m)
+	case vendorOpenAI:
+		if isOSeriesModel(m) {
+			return FamilyOSeries
+		}
+		return classifyByRules(openAIFamilyRules, m)
+	case vendorGemini:
+		return classifyByRules(geminiFamilyRules, m)
 	}
 	return FamilyDefault
-}
-
-func classifyOpenAIFamily(model string) ModelFamily {
-	// o-series reasoning models
-	if isOSeriesModel(model) {
-		return FamilyOSeries
-	}
-	// GPT-5.x
-	if strings.HasPrefix(model, "gpt-5") {
-		return FamilyGPT5
-	}
-	// GPT-4.x, GPT-4o
-	if strings.HasPrefix(model, "gpt-4") || strings.HasPrefix(model, "gpt-") {
-		return FamilyGPT
-	}
-	return FamilyDefault
-}
-
-func classifyCopilotFamily(model string) ModelFamily {
-	// Copilot wraps multiple providers — classify by underlying model
-	if strings.Contains(model, "claude") {
-		return classifyAnthropicFamily(model)
-	}
-	if isOSeriesModel(model) {
-		return FamilyOSeries
-	}
-	if strings.HasPrefix(model, "gpt-5") {
-		return FamilyGPT5
-	}
-	if strings.HasPrefix(model, "gpt-") {
-		return FamilyGPT
-	}
-	if strings.Contains(model, "gemini") {
-		return classifyGeminiFamily(model)
-	}
-	return FamilyDefault
-}
-
-func classifyGeminiFamily(model string) ModelFamily {
-	if strings.Contains(model, "gemini-3") {
-		return FamilyGemini3
-	}
-	return FamilyGemini
 }
 
 // isOSeriesModel detects OpenAI o-series reasoning models (o1, o3, o4, etc.)

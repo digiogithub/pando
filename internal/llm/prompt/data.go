@@ -24,6 +24,15 @@ type PromptData struct {
 	Model       string
 	ModelFamily ModelFamily // Classified model family for template selection
 
+	// Tools holds the names of the tools available to the agent. The
+	// Has* tool flags below drive tool-conditional guidance.
+	Tools         []string
+	HasBash       bool
+	HasEdit       bool
+	HasPatch      bool
+	HasToolSearch bool
+	HasCacheRead  bool
+
 	// Capabilities (conditional section flags)
 	HasRemembrances  bool
 	HasOrchestration bool // mesnada sub-agents

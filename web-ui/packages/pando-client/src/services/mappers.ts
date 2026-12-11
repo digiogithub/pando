@@ -144,6 +144,12 @@ function mapParts(parts: RawPart[], resultMap: Map<string, { content: string; is
   return out
 }
 
+/** True for a user-role harness notice: text wrapped in <system-update> tags. */
+export function isSystemUpdateText(text: string): boolean {
+  const t = text.trim()
+  return t.startsWith('<system-update>') && t.endsWith('</system-update>')
+}
+
 export function mapMessage(raw: RawMessage): Message {
   return mapMessageWithResults(raw, new Map())
 }
@@ -152,13 +158,18 @@ export function mapMessageWithResults(
   raw: RawMessage,
   resultMap: Map<string, { content: string; is_error: boolean }>,
 ): Message {
+  const content = mapParts(raw.Parts ?? [], resultMap)
+  const firstText = content.find((c) => c.type === 'text')
+  const systemUpdate =
+    raw.Role === 'user' && firstText?.type === 'text' && isSystemUpdateText(firstText.text ?? '')
   return {
     id: raw.ID,
     session_id: raw.SessionID,
     role: raw.Role as 'user' | 'assistant' | 'system',
-    content: mapParts(raw.Parts ?? [], resultMap),
+    content,
     model: raw.Model || undefined,
     created_at: unixToISO(raw.CreatedAt),
+    ...(systemUpdate ? { systemUpdate: true } : {}),
   }
 }
 

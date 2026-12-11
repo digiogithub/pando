@@ -42,8 +42,7 @@ All templates use Go's `text/template` syntax and are embedded from `internal/ll
 | `base/environment.md.tpl` | Working directory, platform, date, project listing |
 | `base/conventions.md.tpl` | Code style and convention rules |
 | `base/workflow.md.tpl` | Before/while/after acting guidelines |
-| `base/tone.md.tpl` | Response style and brevity examples |
-| `base/tools_policy.md.tpl` | Tool usage rules and best practices |
+| `base/tool_guidance.md.tpl` | Tool-conditional notes (emitted only when the tool is available) |
 
 ### Agent Templates
 

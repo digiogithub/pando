@@ -6,6 +6,7 @@ import (
 
 	"github.com/digiogithub/pando/internal/config"
 	"github.com/digiogithub/pando/internal/history"
+	"github.com/digiogithub/pando/internal/llm/models"
 	"github.com/digiogithub/pando/internal/llm/tools"
 	"github.com/digiogithub/pando/internal/luaengine"
 	"github.com/digiogithub/pando/internal/mcpgateway"
@@ -111,6 +112,12 @@ func toolDescriptionsFrom(baseTools []tools.BaseTool) []ToolDescription {
 		descs[i] = ToolDescription{Name: info.Name, Description: info.Description}
 	}
 	return descs
+}
+
+// AdvertisedToolsForModel applies the per-model edit tool profile to the tool
+// list sent to the provider. Dispatch must keep using the unfiltered list.
+func AdvertisedToolsForModel(list []tools.BaseTool, model models.Model) []tools.BaseTool {
+	return tools.AdvertisedEditTools(list, string(model.Provider), model.APIModel)
 }
 
 func CoderAgentTools(

@@ -441,6 +441,65 @@ func generateSchema() map[string]any {
 
 	schema["properties"].(map[string]any)["providers"] = providerSchema
 
+	schema["properties"].(map[string]any)["editTools"] = map[string]any{
+		"type":        "string",
+		"description": "Which file-editing tools are advertised to the model: auto (per model family), both, edit or patch",
+		"enum":        []string{"auto", "both", "edit", "patch"},
+		"default":     "auto",
+	}
+
+	schema["properties"].(map[string]any)["providerAccounts"] = map[string]any{
+		"type":        "array",
+		"description": "Named provider accounts",
+		"items": map[string]any{
+			"type":     "object",
+			"required": []string{"id", "type"},
+			"properties": map[string]any{
+				"id":           map[string]any{"type": "string", "description": "Account identifier"},
+				"displayName":  map[string]any{"type": "string"},
+				"type":         map[string]any{"type": "string", "description": "Provider type (anthropic, openai, openai-compatible, ollama, ...)"},
+				"apiKey":       map[string]any{"type": "string", "description": "API key or an env:NAME reference"},
+				"baseUrl":      map[string]any{"type": "string"},
+				"extraHeaders": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}},
+				"disabled":     map[string]any{"type": "boolean", "default": false},
+				"passthroughModels": map[string]any{
+					"type":        "array",
+					"description": "Model ids or path.Match patterns served without catalogue validation",
+					"items":       map[string]any{"type": "string"},
+				},
+				"openaiResponsesApi": map[string]any{
+					"type":        "boolean",
+					"description": "Force the OpenAI Responses API on or off for this account (unset = automatic per model)",
+				},
+				"openaiVerbosity": map[string]any{
+					"type":        "string",
+					"description": "Responses API text verbosity (empty = provider default; off omits it)",
+					"enum":        []string{"", "low", "medium", "high", "off"},
+				},
+				"anthropicContextManagement": map[string]any{
+					"type":        "object",
+					"description": "Anthropic server-side context editing (clear_tool_uses). Off by default; ignored on Bedrock",
+					"properties": map[string]any{
+						"enabled":            map[string]any{"type": "boolean", "default": false},
+						"triggerFraction":    map[string]any{"type": "number", "description": "Context window fraction that starts clearing (default 0.70)"},
+						"keepToolUses":       map[string]any{"type": "integer", "description": "Most recent tool uses kept intact (default 5)"},
+						"clearAtLeastTokens": map[string]any{"type": "integer", "description": "Minimum tokens a clearing pass must free"},
+						"excludeTools": map[string]any{
+							"type":        "array",
+							"description": "Tools whose results are never cleared (overrides the default list)",
+							"items":       map[string]any{"type": "string"},
+						},
+					},
+				},
+				"anthropicCacheTtl1h": map[string]any{
+					"type":        "boolean",
+					"description": "Use the 1 hour prompt-cache TTL for Anthropic requests (default 5 minutes)",
+					"default":     false,
+				},
+			},
+		},
+	}
+
 	// Add agents
 	agentSchema := map[string]any{
 		"type":        "object",
@@ -467,6 +526,28 @@ func generateSchema() map[string]any {
 					"type":        "boolean",
 					"description": "Only for the persona-selector agent: pick the persona with a model auto mode decision model, using the agent's own model as fallback",
 					"default":     false,
+				},
+				"maxSteps": map[string]any{
+					"type":        "integer",
+					"description": "Cap on model requests per run (0 = unlimited for the interactive coder, 200 for non-interactive runs and other agents; negative = unlimited everywhere)",
+					"default":     0,
+				},
+				"completionCheck": map[string]any{
+					"type":        "string",
+					"description": "Single end-of-run check: off, or light (one reminder when the run ends with unfinished todo items)",
+					"enum":        []string{"off", "light"},
+					"default":     "off",
+				},
+				"runEndCompactThreshold": map[string]any{
+					"type":        "number",
+					"description": "Context usage fraction (0.0-1.0) above which a finished run compacts in the background (0 = 0.70; negative disables)",
+					"default":     0,
+				},
+				"elapsedNoticeMinutes": map[string]any{
+					"type":        "integer",
+					"description": "Add a wall-time <system-update> to long runs every N minutes (0 = off)",
+					"minimum":     0,
+					"default":     0,
 				},
 			},
 			"required": []string{"model"},

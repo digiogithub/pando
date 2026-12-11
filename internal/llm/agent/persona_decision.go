@@ -185,6 +185,8 @@ func touchPersonaSession(s *personaSession) {
 // state of a session.
 func ForgetSessionPersona(sessionID string) {
 	sessionID = strings.TrimSpace(sessionID)
+	// The app calls this on session deletion: drop the harness-notice baselines too.
+	sysUpdates.forget(sessionID)
 	personaStateMu.Lock()
 	delete(personaSessions, sessionID)
 	personaStateMu.Unlock()

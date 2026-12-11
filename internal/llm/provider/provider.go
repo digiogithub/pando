@@ -49,6 +49,9 @@ type ProviderResponse struct {
 	ToolCalls    []message.ToolCall
 	Usage        TokenUsage
 	FinishReason message.FinishReason
+	// StopDetails is provider text explaining the stop (refusal category and
+	// explanation); empty when the provider sent none.
+	StopDetails string
 }
 
 type ProviderEvent struct {
@@ -374,25 +377,25 @@ func WithSystemMessage(systemMessage string) ProviderClientOption {
 
 func WithAnthropicOptions(anthropicOptions ...AnthropicOption) ProviderClientOption {
 	return func(options *providerClientOptions) {
-		options.anthropicOptions = anthropicOptions
+		options.anthropicOptions = append(options.anthropicOptions, anthropicOptions...)
 	}
 }
 
 func WithOpenAIOptions(openaiOptions ...OpenAIOption) ProviderClientOption {
 	return func(options *providerClientOptions) {
-		options.openaiOptions = openaiOptions
+		options.openaiOptions = append(options.openaiOptions, openaiOptions...)
 	}
 }
 
 func WithGeminiOptions(geminiOptions ...GeminiOption) ProviderClientOption {
 	return func(options *providerClientOptions) {
-		options.geminiOptions = geminiOptions
+		options.geminiOptions = append(options.geminiOptions, geminiOptions...)
 	}
 }
 
 func WithBedrockOptions(bedrockOptions ...BedrockOption) ProviderClientOption {
 	return func(options *providerClientOptions) {
-		options.bedrockOptions = bedrockOptions
+		options.bedrockOptions = append(options.bedrockOptions, bedrockOptions...)
 	}
 }
 

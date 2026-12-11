@@ -1109,7 +1109,7 @@ func (a *PandoACPAgent) currentSessionTitle(ctx context.Context, acpSession *ACP
 		return ""
 	}
 	for _, msg := range msgs {
-		if msg.Role != message.User {
+		if msg.Role != message.User || msg.IsSystemUpdate() {
 			continue
 		}
 		text := strings.TrimSpace(msg.Content().Text)

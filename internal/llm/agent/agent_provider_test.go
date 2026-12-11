@@ -184,6 +184,7 @@ func TestBuildSystemMessageUsesTemplatePromptBuilder(t *testing.T) {
 		context.Background(),
 		config.AgentCoder,
 		models.ProviderAnthropic,
+		"claude-sonnet-4-6",
 		[]tools.BaseTool{
 			fakePromptTool{name: "kb_search_documents"},
 			fakePromptTool{name: "mesnada_spawn_agent"},
@@ -207,6 +208,7 @@ func TestBuildSystemMessageCleanModeReturnsEmptyPrompt(t *testing.T) {
 		ctx,
 		config.AgentCoder,
 		models.ProviderAnthropic,
+		"claude-sonnet-4-6",
 		nil,
 		nil,
 		nil,
@@ -240,7 +242,7 @@ func TestBuildSystemMessageSessionSystemPromptReplacesBase(t *testing.T) {
 	t.Cleanup(func() { SetSessionLLMOverrides(sid, SessionLLMOverrides{}) })
 
 	build := func(persona string) string {
-		return buildSystemMessage(ctx, config.AgentCoder, models.ProviderAnthropic, nil, nil, nil, persona)
+		return buildSystemMessage(ctx, config.AgentCoder, models.ProviderAnthropic, "claude-sonnet-4-6", nil, nil, nil, persona)
 	}
 
 	baseline := build("")
@@ -255,4 +257,25 @@ func TestBuildSystemMessageSessionSystemPromptReplacesBase(t *testing.T) {
 
 	SetSessionLLMOverrides(sid, SessionLLMOverrides{})
 	assert.Equal(t, baseline, build(""), "empty SystemPrompt must keep the built-in prompt byte-for-byte")
+}
+
+func TestAnthropicAccountOptions(t *testing.T) {
+	assert.Empty(t, anthropicAccountOptions(nil))
+	assert.Empty(t, anthropicAccountOptions(&config.ProviderAccount{Type: models.ProviderAnthropic}))
+	// Disabled context management stays off.
+	assert.Empty(t, anthropicAccountOptions(&config.ProviderAccount{
+		Type:                       models.ProviderAnthropic,
+		AnthropicContextManagement: &config.AnthropicContextManagementConfig{Enabled: false},
+	}))
+	got := anthropicAccountOptions(&config.ProviderAccount{
+		Type:                       models.ProviderAnthropic,
+		AnthropicContextManagement: &config.AnthropicContextManagementConfig{Enabled: true, KeepToolUses: 3},
+		AnthropicCacheTTL1h:        true,
+	})
+	assert.Len(t, got, 2)
+	// Other provider types never receive Anthropic options.
+	assert.Empty(t, anthropicAccountOptions(&config.ProviderAccount{
+		Type:                models.ProviderBedrock,
+		AnthropicCacheTTL1h: true,
+	}))
 }

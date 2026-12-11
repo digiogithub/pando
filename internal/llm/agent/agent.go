@@ -583,6 +583,10 @@ type activeRun struct {
 	// done is closed once the run goroutine has exited, after its entry was removed.
 	done     chan struct{}
 	doneOnce sync.Once
+	// background marks a run-end compaction holding the session's slot. Any new
+	// run cancels it and waits for it to release the slot; it is never "busy"
+	// from a frontend's point of view (a new message must start a run).
+	background bool
 }
 
 func (r *activeRun) markDone() { r.doneOnce.Do(func() { close(r.done) }) }
@@ -601,7 +605,25 @@ func (a *agent) acquireRun(ctx context.Context, key string, cancel context.Cance
 			return run, nil
 		}
 		old, ok := existing.(*activeRun)
-		if !ok || !old.cancelled.Load() {
+		if !ok {
+			return nil, ErrSessionBusy
+		}
+		if old.background {
+			// A run-end compaction owns the slot: cancel it and wait for it to
+			// release the slot, however long that takes (bounded by ctx only).
+			old.cancelled.Store(true)
+			if old.cancel != nil {
+				old.cancel()
+			}
+			select {
+			case <-old.done:
+				a.activeRequests.CompareAndDelete(key, old)
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+			continue
+		}
+		if !old.cancelled.Load() {
 			return nil, ErrSessionBusy
 		}
 		select {
@@ -623,7 +645,16 @@ func (a *agent) waitCancelledRun(ctx context.Context, key string) {
 	if !ok {
 		return
 	}
-	if old, ok := v.(*activeRun); ok && old.cancelled.Load() {
+	if old, ok := v.(*activeRun); ok && old.background {
+		old.cancelled.Store(true)
+		if old.cancel != nil {
+			old.cancel()
+		}
+		select {
+		case <-old.done:
+		case <-ctx.Done():
+		}
+	} else if ok && old.cancelled.Load() {
 		select {
 		case <-old.done:
 		case <-time.After(cancelledRunWait):
@@ -969,7 +1000,7 @@ func (a *agent) IsSessionBusy(sessionID string) bool {
 	// A cancelled run still unwinding is not busy from a caller's view: a new
 	// message must start a run (which waits for the unwind), not be steered.
 	run, ok := v.(*activeRun)
-	return ok && !run.cancelled.Load()
+	return ok && !run.cancelled.Load() && !run.background
 }
 
 func (a *agent) generateTitle(ctx context.Context, sessionID string, content string) error {
@@ -1159,6 +1190,10 @@ func (a *agent) runInternal(ctx context.Context, sessionID string, content strin
 		return nil, err
 	}
 	a.clearRunStatusMessages(sessionID)
+	if cfg := config.Get(); cfg != nil {
+		// Applied per run so a config reload takes effect on the next turn.
+		tools.SetEditToolsMode(cfg.EditTools)
+	}
 	logging.Debug("Agent.Run called", "sessionID", sessionID, "contentLength", len(content), "attachmentCount", len(attachments))
 	a.ensureProviders()
 	if a.provider == nil {
@@ -1236,6 +1271,9 @@ func (a *agent) runInternal(ctx context.Context, sessionID string, content strin
 		cancel()
 		a.publishEvent(result)
 		events <- result
+		if result.Error == nil {
+			a.startRunEndCompaction(sessionID)
+		}
 	}()
 	return events, nil
 }
@@ -1368,21 +1406,6 @@ func (a *agent) processGeneration(ctx context.Context, sessionID, content string
 	logging.Debug("processGeneration", "sessionID", sessionID, "existingMessages", len(msgs), "hasSummary", session.SummaryMessageID != "")
 	msgs = applySummaryBoundary(msgs, session.SummaryMessageID)
 
-	// Trim message history to fit within 40% of the current model's context window.
-	// This prevents overflowing when the model was switched to one with a smaller
-	// context window mid-conversation. The 40% budget leaves ample room for the new
-	// user message, tool calls, and the model's response.
-	if a.provider != nil {
-		contextWindow := effectiveContextWindow(a.agentName, a.provider.Model())
-		before := len(msgs)
-		msgs = trimMessagesToContextBudget(msgs, contextWindow, 0.40)
-		if len(msgs) < before {
-			a.emitStatus(sessionID, eventCh,
-				fmt.Sprintf("\n\n⚠️ Message history trimmed to fit the context budget (%d messages dropped).\n", before-len(msgs)),
-				fmt.Sprintf("Message history trimmed (%d messages dropped)", before-len(msgs)))
-		}
-	}
-
 	// Sanitize history: if an assistant message has tool_calls but no matching
 	// tool results follow (e.g. the session was interrupted mid-tool-execution),
 	// insert synthetic "interrupted" results so the API does not reject the request.
@@ -1509,6 +1532,12 @@ func (a *agent) processGeneration(ctx context.Context, sessionID, content string
 		}
 	}
 
+	// Harness notices due at turn start go right before the new user message
+	// (append-only: they are persisted and never moved afterwards).
+	runUpdates := runUpdateContext{start: time.Now()}
+	sysUpdates.resetRun(sessionID)
+	msgs = a.appendSystemUpdates(ctx, sessionID, msgs, runUpdates, true)
+
 	userMsg, err := a.createUserMessage(ctx, sessionID, content, attachmentParts)
 	if err != nil {
 		return a.err(fmt.Errorf("failed to create user message: %w", err))
@@ -1556,6 +1585,15 @@ func (a *agent) processGeneration(ctx context.Context, sessionID, content string
 	defer endModelSwitchRun(sessionID)
 
 	outputLimitContinuations := 0
+	maxSteps := a.effectiveMaxSteps()
+	steps := 0
+	guard := &loopGuard{}
+	completionChecked := false
+	// Per-run one-shot guards for stop reasons that are not a finished answer.
+	emptyReplyNudged := false
+	contextExceededCompacted := false
+	pauseResumes := 0
+	ranTools := false
 	for {
 		// Check for cancellation before each iteration
 		select {
@@ -1571,8 +1609,18 @@ func (a *agent) processGeneration(ctx context.Context, sessionID, content string
 		requestProvider, msgHistory = a.applyPendingModelSwitch(
 			promptCtx, sessionID, requestProvider, content, personaContent, msgHistory, eventCh)
 
+		// Soft step cap: the final allowed step keeps the tools defined (prompt
+		// cache) but refuses to run them, and the model is told to wrap up.
+		steps++
+		lastStep := maxSteps > 0 && steps >= maxSteps
+		streamCtx := runCtx
+		if lastStep {
+			streamCtx = context.WithValue(runCtx, lastStepKey{}, true)
+			msgHistory = a.appendSystemUpdates(ctx, sessionID, msgHistory, runUpdates, false, lastStepNotice)
+		}
+
 		logging.Debug("processGeneration iteration", "sessionID", sessionID, "historyLength", len(msgHistory))
-		agentMessage, toolResults, err := a.streamAndHandleEvents(runCtx, sessionID, msgHistory, requestProvider, eventCh)
+		agentMessage, toolResults, err := a.streamAndHandleEvents(streamCtx, sessionID, msgHistory, requestProvider, eventCh)
 		if err != nil {
 			if errors.Is(err, context.Canceled) {
 				agentMessage.AddFinish(message.FinishReasonCanceled)
@@ -1616,14 +1664,39 @@ func (a *agent) processGeneration(ctx context.Context, sessionID, content string
 			logging.Info("Result", "session_id", sessionID, "message", agentMessage.FinishReason(), "toolResults", summary)
 		}
 		logging.Debug("Result full", "message", agentMessage.FinishReason(), "toolResults", toolResults)
+		if lastStep {
+			a.emitStatus(sessionID, eventCh,
+				fmt.Sprintf("\n\n⚠️ Step limit reached (%d steps). The run was asked to wrap up.\n\n", maxSteps),
+				fmt.Sprintf("Step limit reached (%d steps); run ended", maxSteps))
+			return AgentEvent{Type: AgentEventTypeResponse, Message: agentMessage, SessionID: sessionID, Done: true}
+		}
+		if agentMessage.FinishReason() != message.FinishReasonMaxTokens {
+			outputLimitContinuations = 0 // the cap is on consecutive truncations
+		}
 		if (agentMessage.FinishReason() == message.FinishReasonToolUse) && toolResults != nil {
 			// We are not done, we need to respond with the tool response
+			ranTools = true
 			msgHistory = append(msgHistory, agentMessage, *toolResults)
+
+			// Doom-loop guard: warn once about a repeated call, stop if it persists.
+			var stepNotices []string
+			verdict, detail := guard.observe(agentMessage.ToolCalls(), toolResults.ToolResults())
+			switch verdict {
+			case loopWarn:
+				stepNotices = append(stepNotices, doomLoopNotice(detail))
+			case loopStop:
+				msg := doomLoopStopMessage(detail)
+				a.emitStatus(sessionID, eventCh, "\n\n⚠️ "+msg+"\n\n", msg)
+				return AgentEvent{Type: AgentEventTypeResponse, Message: agentMessage, SessionID: sessionID, Done: true}
+			}
 
 			// Safe boundary: inject any queued steering feedback now that the
 			// tool results for this iteration are persisted and the history is in a
 			// valid tool_call/tool_result shape.
 			msgHistory, _ = a.drainSteeringInto(ctx, sessionID, msgHistory, eventCh)
+
+			// Harness notices due at this step boundary (append-only).
+			msgHistory = a.appendSystemUpdates(ctx, sessionID, msgHistory, runUpdates, false, stepNotices...)
 
 			// Check if we should auto-compact context before continuing the loop
 			if sess, sessErr := a.sessions.Get(ctx, sessionID); sessErr == nil && a.shouldCompact(sess) {
@@ -1645,6 +1718,43 @@ func (a *agent) processGeneration(ctx context.Context, sessionID, content string
 			}
 
 			continue
+		}
+
+		// A refusal is a final answer, not a blank turn: say so and end the run.
+		// (Server-side fallbacks are not used; the SDK has no type for them.)
+		if agentMessage.FinishReason() == message.FinishReasonRefusal {
+			msg := refusalNotice(agentMessage.FinishDetails())
+			a.emitStatus(sessionID, eventCh, "\n\n⚠️ "+msg+"\n\n", "Model refusal; turn stopped")
+			return AgentEvent{Type: AgentEventTypeResponse, Message: agentMessage, SessionID: sessionID, Done: true}
+		}
+
+		// pause_turn: the server paused a long turn; resend so it can continue.
+		if agentMessage.FinishReason() == message.FinishReasonPauseTurn && pauseResumes < maxPauseResumes {
+			pauseResumes++
+			msgHistory = append(msgHistory, agentMessage)
+			continue
+		}
+
+		// The context window ran out mid-generation: compact once, then retry.
+		if agentMessage.FinishReason() == message.FinishReasonContextExceeded {
+			if !contextExceededCompacted {
+				contextExceededCompacted = true
+				a.emitStatus(sessionID, eventCh,
+					"\n\n⚡ The context window was exhausted mid-response. Compacting and retrying...\n\n",
+					"Context window exceeded; compacting and retrying")
+				if compactErr := a.compactContext(ctx, sessionID); compactErr == nil {
+					if reloaded, reloadErr := a.loadSessionMessagesFromSummary(ctx, sessionID); reloadErr == nil {
+						msgHistory = reloaded
+						continue
+					}
+				} else {
+					a.emitCompactionError(sessionID, compactErr, eventCh)
+				}
+			}
+			a.emitStatus(sessionID, eventCh,
+				"\n\n⚠️ The context window is exhausted and could not be compacted. Start a new session or compact manually.\n\n",
+				"Context window exceeded; turn stopped")
+			return AgentEvent{Type: AgentEventTypeResponse, Message: agentMessage, SessionID: sessionID, Done: true}
 		}
 
 		// The response hit the output token limit. Any tool call it was writing
@@ -1688,6 +1798,26 @@ func (a *agent) processGeneration(ctx context.Context, sessionID, content string
 			continue
 		}
 
+		// Single completion check (opt-in): when the run ends with unfinished
+		// todo items, ask once to finish or state what is left.
+		if !completionChecked && agentMessage.FinishReason() == message.FinishReasonEndTurn && a.completionCheckEnabled() {
+			if open := unfinishedTodos(sessionID); len(open) > 0 {
+				completionChecked = true
+				msgHistory = a.appendSystemUpdates(ctx, sessionID, append(msgHistory, agentMessage), runUpdates, false, completionCheckNotice(open))
+				continue
+			}
+		}
+
+		// An end_turn with neither text nor tool calls after tool work is not an
+		// answer. Ask once per run for the final answer instead of finishing
+		// silently.
+		if !emptyReplyNudged && ranTools && isEmptyReply(agentMessage) &&
+			(agentMessage.FinishReason() == message.FinishReasonEndTurn || agentMessage.FinishReason() == message.FinishReasonUnknown) {
+			emptyReplyNudged = true
+			msgHistory = a.appendSystemUpdates(ctx, sessionID, append(msgHistory, agentMessage), runUpdates, false, emptyReplyNotice)
+			continue
+		}
+
 		return AgentEvent{
 			Type:      AgentEventTypeResponse,
 			Message:   agentMessage,
@@ -1697,23 +1827,49 @@ func (a *agent) processGeneration(ctx context.Context, sessionID, content string
 	}
 }
 
-// maxOutputLimitContinuations bounds how many times a single run continues
-// after a response is cut by the output token limit.
-const maxOutputLimitContinuations = 2
+// maxPauseResumes bounds how many times a single run resends the conversation
+// after the server answers with stop_reason pause_turn.
+const maxPauseResumes = 5
+
+// emptyReplyNotice is the one harness notice sent when the model ends its turn
+// without text or tool calls after having used tools.
+const emptyReplyNotice = "Your last reply was empty. Give the final answer to the user now, or continue the work with a tool call if something is still open."
+
+// isEmptyReply reports whether an assistant message has neither visible text
+// nor tool calls.
+func isEmptyReply(m message.Message) bool {
+	return strings.TrimSpace(m.Content().Text) == "" && len(m.ToolCalls()) == 0
+}
+
+// refusalNotice is the user-visible text for a model refusal.
+func refusalNotice(details string) string {
+	msg := "The model declined this request."
+	if d := strings.TrimSpace(details); d != "" {
+		msg += " (" + d + ")"
+	}
+	return msg + " Rephrase it, or switch to another model and retry."
+}
+
+// maxOutputLimitContinuations bounds how many consecutive times a single run
+// continues after a response is cut by the output token limit.
+const maxOutputLimitContinuations = 3
 
 // outputLimitContinuationPrompt is the user turn injected after a response was
 // cut by the output token limit.
 func outputLimitContinuationPrompt(limit int) string {
 	return fmt.Sprintf("Your previous response reached the output limit of %d tokens and was cut off. "+
 		"Any tool call you were writing at that point was discarded and NOT executed: nothing was written or saved. "+
-		"Continue the task from where you were. If you were writing a large file or document, split it: "+
-		"write a shorter first part, then add the rest with further edits or appends, keeping each tool call well under the limit.", limit)
+		"Continue from where you were. For a large file or document, write a shorter first part, "+
+		"then add the rest with further edits or appends, keeping each tool call well under the limit.", limit)
 }
 
 func (a *agent) ensureHistoryFitsBeforeSend(ctx context.Context, sessionID string, msgHistory []message.Message, requestProvider provider.Provider, eventCh chan<- AgentEvent) ([]message.Message, error) {
-	fitted := fitMessagesToProviderBudget(msgHistory, a.agentName, requestProvider.Model())
-	if estimateMessagesTokens(fitted) <= providerInputBudget(a.agentName, requestProvider.Model()) {
-		return fitted, nil
+	// Append-only: leave the history untouched while it fits the provider budget
+	// (also after a switch to a larger window). Over budget, compact first so the
+	// model sees a summary; front-trimming (which drops the oldest messages and
+	// breaks the cached prefix) is only the fallback when compaction fails.
+	if estimateMessagesTokens(msgHistory) <= providerInputBudget(a.agentName, requestProvider.Model()) {
+		return sanitizeToolCallHistory(msgHistory), nil
 	}
 
 	compactMsg := "\n\n⚡ Auto-compacting context before sending request...\n"
@@ -1941,6 +2097,9 @@ func (a *agent) createUserMessage(ctx context.Context, sessionID, content string
 		}
 	}
 
+	// Only the harness may create <system-update> notices: defuse any such tags
+	// in user-typed text so UIs and the evaluator do not mistake it for one.
+	content = message.NeutralizeHarnessTags(content)
 	parts := []message.ContentPart{message.TextContent{Text: content}}
 	parts = append(parts, attachmentParts...)
 	return a.messages.Create(ctx, sessionID, message.CreateMessageParams{
@@ -1966,6 +2125,11 @@ func (a *agent) streamAndHandleEvents(ctx context.Context, sessionID string, msg
 		activeTools = filterToolsByNames(sessionTools, filteredNames)
 		logging.Debug("streamAndHandleEvents: using trimmed tool list", "active", len(activeTools), "total", len(sessionTools))
 	}
+
+	// Advertise the per-model tool profile (e.g. edit vs apply_patch). Only the
+	// advertised list changes: dispatch below still resolves from the full
+	// session tool list, so hidden tools stay callable by name.
+	activeTools = AdvertisedToolsForModel(activeTools, requestProvider.Model())
 
 	providerEventChan := requestProvider.StreamResponse(ctx, msgHistory, activeTools)
 
@@ -2034,16 +2198,7 @@ func (a *agent) streamAndHandleEvents(ctx context.Context, sessionID string, msg
 			// load when no extension subscribes.
 			a.publishToolStarted(sessionID, toolCall)
 			toolStart := time.Now()
-			var tool tools.BaseTool
-			// Resolve cross-model alias first (e.g. "read" → "view" for non-Anthropic models).
-			resolvedName := tools.ResolveToolAlias(toolCall.Name)
-			for _, availableTool := range a.toolsForSession(sessionID) {
-				name := availableTool.Info().Name
-				if name == toolCall.Name || name == resolvedName {
-					tool = availableTool
-					break
-				}
-			}
+			tool := findToolForCall(a.toolsForSession(sessionID), toolCall.Name)
 
 			// Tool not found
 			if tool == nil {
@@ -2062,7 +2217,23 @@ func (a *agent) streamAndHandleEvents(ctx context.Context, sessionID string, msg
 				}
 				continue
 			}
-			toolResult, toolErr := tool.Run(toolCtx, tools.ToolCall{
+			if ctx.Value(lastStepKey{}) != nil {
+				toolResults[i] = message.ToolResult{
+					ToolCallID: toolCall.ID,
+					Name:       toolCall.Name,
+					Content:    toolRefusedAtLastStep,
+					IsError:    true,
+					Input:      toolCall.Input,
+				}
+				a.publishToolCompleted(sessionID, toolCall, toolStart, errors.New("step limit reached"))
+				a.publishEvent(AgentEvent{Type: AgentEventTypeToolResult, SessionID: sessionID, ToolResult: &toolResults[i]})
+				select {
+				case eventCh <- AgentEvent{Type: AgentEventTypeToolResult, SessionID: sessionID, ToolResult: &toolResults[i]}:
+				default:
+				}
+				continue
+			}
+			toolResult, toolErr := tools.RunWithRepair(toolCtx, tool, tools.ToolCall{
 				ID:    toolCall.ID,
 				Name:  toolCall.Name,
 				Input: toolCall.Input,
@@ -2162,6 +2333,8 @@ func (a *agent) streamAndHandleEvents(ctx context.Context, sessionID string, msg
 			// Emit todos_updated event so TUI and WebUI can display the current plan.
 			if toolCall.Name == tools.TodoWriteToolName && !toolResult.IsError {
 				if currentTodos := tools.GetSessionTodos(sessionID); currentTodos != nil {
+					// The model wrote this list itself: it is not news to it.
+					sysUpdates.noteTodoWrite(sessionID, currentTodos)
 					todosEvent := AgentEvent{
 						Type:      AgentEventTypeTodosUpdated,
 						SessionID: sessionID,
@@ -2324,7 +2497,11 @@ func (a *agent) processEvent(
 			event.Response.FinishReason,
 		)
 		assistantMsg.SetToolCalls(resolvedToolCalls)
-		assistantMsg.AddFinish(event.Response.FinishReason)
+		if event.Response.StopDetails != "" {
+			assistantMsg.AddFinishWithDetails(event.Response.FinishReason, event.Response.StopDetails)
+		} else {
+			assistantMsg.AddFinish(event.Response.FinishReason)
+		}
 		if err := a.messages.Update(ctx, *assistantMsg); err != nil {
 			return fmt.Errorf("failed to update message: %w", err)
 		}
@@ -2698,11 +2875,24 @@ func (a *agent) generateAndPersistSummary(ctx context.Context, sessionID string,
 		return nil, fmt.Errorf("empty summary returned")
 	}
 
+	if mode == summaryModeCompaction {
+		// Keep delegated work visible after the history is gone.
+		if section := a.subagentsSection(sessionID); section != "" {
+			summary += "\n\n" + section
+		}
+	}
 	summaryText := summary
 	if mode == summaryModeCompaction {
 		summaryText = a.buildCompactionContinuationSummary(msgs, summary)
 	}
 
+	// Persist phase: summary message, session boundary and post-compaction
+	// update land together or not at all. Check for cancellation first, then
+	// detach so a cancel cannot leave a summary without its boundary.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	ctx = context.WithoutCancel(ctx)
 	summaryMsg, err := a.messages.Create(ctx, sessionID, message.CreateMessageParams{
 		Role: message.Assistant,
 		Parts: []message.ContentPart{
@@ -2747,6 +2937,11 @@ func (a *agent) generateAndPersistSummary(ctx context.Context, sessionID string,
 	// The summary replaces the history the frozen memory block was cached with;
 	// rebuild it on the next turn, as Grok Build re-injects memory after compaction.
 	invalidateSessionMemoryBlock(sessionID)
+	if mode == summaryModeCompaction {
+		// Goal and todo reminder right after the summary, created in the same
+		// operation as the summary boundary (the history stays append-only).
+		a.persistPostCompactionUpdate(ctx, sessionID)
+	}
 
 	return &summaryResult{message: summaryMsg, text: summary, model: model, usage: usage, usedFallback: usedFallback}, nil
 }
@@ -3166,7 +3361,7 @@ func createAgentProvider(ctx context.Context, agentName config.AgentName, agentT
 	if len(personaContent) > 0 {
 		pc = personaContent[0]
 	}
-	systemMessage := buildSystemMessage(ctx, agentName, model.Provider, agentTools, skillManager, activeSkillInstructions, pc)
+	systemMessage := buildSystemMessage(ctx, agentName, model.Provider, model.APIModel, agentTools, skillManager, activeSkillInstructions, pc)
 
 	// For models with special provider options (reasoning effort, thinking mode),
 	// build opts explicitly using resolved account credentials. sessionOverrides
@@ -3188,9 +3383,11 @@ func createAgentProvider(ctx context.Context, agentName config.AgentName, agentT
 			opts = append(opts, provider.WithMaxRetries(retryBudget))
 		}
 		if (model.Provider == models.ProviderOpenAI || model.Provider == models.ProviderLocal) && model.CanReason {
-			opts = append(opts, provider.WithOpenAIOptions(
+			oaiOpts := []provider.OpenAIOption{
 				provider.WithReasoningEffort(effectiveReasoningEffort(model, agentConfig, sessionOverrides)),
-			))
+			}
+			oaiOpts = append(oaiOpts, openAIAccountOptions(acc)...)
+			opts = append(opts, provider.WithOpenAIOptions(oaiOpts...))
 		}
 		if model.Provider == models.ProviderCopilot && model.CanReason {
 			opts = append(opts, provider.WithCopilotOptions(
@@ -3203,8 +3400,13 @@ func createAgentProvider(ctx context.Context, agentName config.AgentName, agentT
 		if model.Provider == models.ProviderAnthropic && model.CanReason {
 			opts = append(opts, provider.WithAnthropicOptions(
 				provider.WithAnthropicThinkingMode(effectiveAnthropicThinkingMode(model, agentConfig, sessionOverrides)),
-				provider.WithAnthropicReasoningEffort(effectiveReasoningEffort(model, agentConfig, sessionOverrides)),
+				provider.WithAnthropicReasoningEffort(effectiveAnthropicEffort(agentName, model, agentConfig, sessionOverrides)),
 			))
+		}
+		if model.Provider == models.ProviderAnthropic {
+			if anthOpts := anthropicAccountOptions(acc); len(anthOpts) > 0 {
+				opts = append(opts, provider.WithAnthropicOptions(anthOpts...))
+			}
 		}
 		if acc.BaseURL != "" && model.Provider == models.ProviderOllama {
 			opts = append(opts, provider.WithOpenAIOptions(
@@ -3236,11 +3438,56 @@ func createAgentProvider(ctx context.Context, agentName config.AgentName, agentT
 	if model.Provider == models.ProviderCopilot {
 		extraOpts = append(extraOpts, provider.WithCopilotOptions(copilotAgentOptions(agentName)...))
 	}
+	if oaiOpts := openAIAccountOptions(acc); len(oaiOpts) > 0 && model.Provider == models.ProviderOpenAI {
+		extraOpts = append(extraOpts, provider.WithOpenAIOptions(oaiOpts...))
+	}
+	if anthOpts := anthropicAccountOptions(acc); len(anthOpts) > 0 && model.Provider == models.ProviderAnthropic {
+		extraOpts = append(extraOpts, provider.WithAnthropicOptions(anthOpts...))
+	}
 	agentProvider, err := provider.NewProviderFromAccount(*acc, model, maxTokens, systemMessage, extraOpts...)
 	if err != nil {
 		return nil, fmt.Errorf("could not create provider: %w", err)
 	}
 	return agentProvider, nil
+}
+
+// openAIAccountOptions maps the optional per-account OpenAI settings
+// (Responses API switch, verbosity) to provider options. Unset = provider defaults.
+func openAIAccountOptions(acc *config.ProviderAccount) []provider.OpenAIOption {
+	if acc == nil {
+		return nil
+	}
+	var opts []provider.OpenAIOption
+	if acc.OpenAIResponsesAPI != nil {
+		opts = append(opts, provider.WithOpenAIResponsesAPI(*acc.OpenAIResponsesAPI))
+	}
+	if v := strings.TrimSpace(acc.OpenAIVerbosity); v != "" {
+		opts = append(opts, provider.WithOpenAIVerbosity(v))
+	}
+	return opts
+}
+
+// anthropicAccountOptions maps the optional per-account Anthropic settings
+// (context management, 1h cache TTL) to provider options. Both are off by
+// default. Bedrock never gets context management (the provider also ignores it).
+func anthropicAccountOptions(acc *config.ProviderAccount) []provider.AnthropicOption {
+	if acc == nil || acc.Type != models.ProviderAnthropic {
+		return nil
+	}
+	var opts []provider.AnthropicOption
+	if cm := acc.AnthropicContextManagement; cm != nil && cm.Enabled {
+		opts = append(opts, provider.WithAnthropicContextManagement(provider.AnthropicContextManagement{
+			Enabled:            true,
+			TriggerFraction:    cm.TriggerFraction,
+			KeepToolUses:       cm.KeepToolUses,
+			ClearAtLeastTokens: int64(cm.ClearAtLeastTokens),
+			ExcludeTools:       cm.ExcludeTools,
+		}))
+	}
+	if acc.AnthropicCacheTTL1h {
+		opts = append(opts, provider.WithAnthropicCacheTTL1h(true))
+	}
+	return opts
 }
 
 // copilotAgentOptions tells Copilot what kind of request an agent makes. The
@@ -3275,6 +3522,7 @@ func buildSystemMessage(
 	ctx context.Context,
 	agentName config.AgentName,
 	modelProvider models.ModelProvider,
+	modelAPIID string,
 	agentTools []tools.BaseTool,
 	skillManager *skills.SkillManager,
 	activeSkillInstructions []string,
@@ -3313,6 +3561,9 @@ func buildSystemMessage(
 			prompt.WithGitInfo(getGitBranch(cfg.WorkingDir), "", ""),
 			prompt.WithMCPServers(promptMCPServerNames(cfg)),
 			prompt.WithTools(promptToolNames(agentTools)),
+			// The model API id drives the model-family templates; without it
+			// every model would get the provider-level fallback.
+			prompt.WithModel(modelAPIID),
 			prompt.WithContextFiles(prompt.LoadContextFilesFromConfig()),
 			prompt.WithSkills(skillsMetadata, activeSkillInstructions),
 		)
@@ -3468,40 +3719,6 @@ func estimateMessageTokens(msg message.Message) int64 {
 	return chars / 4
 }
 
-// trimMessagesToContextBudget trims the message slice from the oldest end so that
-// the estimated token count fits within contextWindow * fraction.
-// A minimum of 2 messages is always preserved.
-// If contextWindow <= 0, msgs is returned unchanged.
-func trimMessagesToContextBudget(msgs []message.Message, contextWindow int64, fraction float64) []message.Message {
-	if contextWindow <= 0 || len(msgs) == 0 || fraction <= 0 {
-		return msgs
-	}
-	maxTokens := int64(float64(contextWindow) * fraction)
-
-	var estimatedTokens int64
-	for _, msg := range msgs {
-		estimatedTokens += estimateMessageTokens(msg)
-	}
-
-	if estimatedTokens <= maxTokens {
-		return msgs
-	}
-
-	original := len(msgs)
-	for len(msgs) > 2 && estimatedTokens > maxTokens {
-		estimatedTokens -= estimateMessageTokens(msgs[0])
-		msgs = msgs[1:]
-	}
-
-	if len(msgs) < original {
-		logging.InfoPersist(fmt.Sprintf(
-			"Message history trimmed for context budget: %d→%d messages (~%d tokens, budget=%.0f%% of %d)",
-			original, len(msgs), estimatedTokens, fraction*100, contextWindow,
-		))
-	}
-	return msgs
-}
-
 // trimTextToContextWindow trims text from the beginning so that its estimated
 // token count fits within contextWindow - reservation tokens.
 // Returns the original text if contextWindow <= 0.
@@ -3535,4 +3752,24 @@ func trimTextToContextWindow(text string, contextWindow int64, reservation int64
 // (e.g. the context-enricher LLM planner adapter).
 func CreateAgentProvider(ctx context.Context, agentName config.AgentName) (provider.Provider, error) {
 	return createAgentProvider(ctx, agentName, nil, nil, nil)
+}
+
+// findToolForCall returns the tool a model call names. An exact name match
+// across the whole list wins; only when nothing matches is the cross-model
+// alias (e.g. "read" -> "view") tried, so a tool literally named like an alias
+// (an MCP tool called "cat") is never shadowed by a built-in.
+func findToolForCall(list []tools.BaseTool, name string) tools.BaseTool {
+	for _, t := range list {
+		if t.Info().Name == name {
+			return t
+		}
+	}
+	if resolved := tools.ResolveToolAlias(name); resolved != name {
+		for _, t := range list {
+			if t.Info().Name == resolved {
+				return t
+			}
+		}
+	}
+	return nil
 }

@@ -30,13 +30,13 @@ var (
 )
 
 var (
-	gpt5VersionRE       = regexp.MustCompile(`(?:^|/)gpt-5[.-](\d+)(?:[.-]|$)`)
-	gpt5ProRE           = regexp.MustCompile(`(?:^|/)gpt-5[.-]?pro(?:[.-]|$)`)
-	gpt5VersionedProRE  = regexp.MustCompile(`(?:^|/)gpt-5[.-]\d+[.-]pro(?:[.-]|$)`)
-	gpt5FamilyRE        = regexp.MustCompile(`(?:^|/)gpt-5(?:[.-]|$)`)
-	anthropicOpus47RE   = regexp.MustCompile(`opus-(\d+)[.-](\d+)(?:[.@-]|$)|claude-(\d+)[.-](\d+)-opus(?:[.@-]|$)`)
-	anthropicSonnet5RE  = regexp.MustCompile(`sonnet-(\d+)(?:[.@-]|$)|claude-(\d+)-sonnet(?:[.@-]|$)`)
-	anthropic46IDRE     = regexp.MustCompile(`(?:opus|sonnet)-4[.-]6|4[.-]6-(?:opus|sonnet)`)
+	gpt5VersionRE      = regexp.MustCompile(`(?:^|/)gpt-5[.-](\d+)(?:[.-]|$)`)
+	gpt5ProRE          = regexp.MustCompile(`(?:^|/)gpt-5[.-]?pro(?:[.-]|$)`)
+	gpt5VersionedProRE = regexp.MustCompile(`(?:^|/)gpt-5[.-]\d+[.-]pro(?:[.-]|$)`)
+	gpt5FamilyRE       = regexp.MustCompile(`(?:^|/)gpt-5(?:[.-]|$)`)
+	anthropicOpus47RE  = regexp.MustCompile(`opus-(\d+)[.-](\d+)(?:[.@-]|$)|claude-(\d+)[.-](\d+)-opus(?:[.@-]|$)`)
+	anthropicSonnet5RE = regexp.MustCompile(`sonnet-(\d+)(?:[.@-]|$)|claude-(\d+)-sonnet(?:[.@-]|$)`)
+	anthropic46IDRE    = regexp.MustCompile(`(?:opus|sonnet)-4[.-]6|4[.-]6-(?:opus|sonnet)`)
 )
 
 // ReasoningEffortsFor returns the ordered reasoning-effort values a model
@@ -102,6 +102,11 @@ func reasoningEffortID(model Model) string {
 }
 
 func anthropicReasoningEfforts(id string) []string {
+	if caps := AnthropicCapabilitiesFor(id); caps.Known && len(caps.EffortLevels) > 0 && caps.EffortParam {
+		if caps.AdaptiveThinking && len(caps.EffortLevels) == len(anthropicAdaptiveEfforts) {
+			return anthropicAdaptiveEfforts
+		}
+	}
 	if anthropicOpus47OrLater(id) || anthropicSonnet5OrLater(id) || strings.Contains(id, "fable-5") {
 		return anthropicAdaptiveEfforts
 	}

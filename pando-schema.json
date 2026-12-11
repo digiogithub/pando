@@ -4,6 +4,26 @@
     "agent": {
       "description": "Agent configuration",
       "properties": {
+        "completionCheck": {
+          "default": "off",
+          "description": "Single end-of-run check: off, or light (one reminder when the run ends with unfinished todo items)",
+          "enum": [
+            "off",
+            "light"
+          ],
+          "type": "string"
+        },
+        "elapsedNoticeMinutes": {
+          "default": 0,
+          "description": "Add a wall-time \u003csystem-update\u003e to long runs every N minutes (0 = off)",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "maxSteps": {
+          "default": 0,
+          "description": "Cap on model requests per run (0 = unlimited for the interactive coder, 200 for non-interactive runs and other agents; negative = unlimited everywhere)",
+          "type": "integer"
+        },
         "maxTokens": {
           "description": "Maximum tokens for the agent",
           "minimum": 1,
@@ -12,46 +32,46 @@
         "model": {
           "description": "Model ID for the agent",
           "enum": [
-            "gemini.gemini-3-flash",
-            "gemini.gemini-2.5-flash-lite",
-            "bedrock.claude-3.7-sonnet",
-            "azure.o4-mini",
-            "vertexai.gemini-2.5",
-            "gemini.gemini-3-pro-preview",
-            "anthropic.claude-sonnet-4-6",
-            "anthropic.claude-opus-4-6",
-            "azure.gpt-4o",
-            "azure.o1",
-            "azure.o1-mini",
-            "vertexai.gemini-2.5-flash",
-            "gemini.gemini-2.5-pro",
-            "anthropic.claude-opus-4-1-20250805",
-            "anthropic.claude-opus-4-20250514",
-            "anthropic.claude-3-5-haiku-20241022",
-            "azure.o3-mini",
-            "gemini.gemini-2.5-flash-preview-04-17",
-            "gemini.gemini-3.1-pro-preview",
-            "anthropic.claude-haiku-4-5-20251001",
-            "anthropic.claude-3-opus-20240229",
             "anthropic.claude-sonnet-4-20250514",
-            "azure.o3",
-            "azure.gpt-4.5-preview",
-            "gemini.gemini-2.5-flash",
-            "gemini.gemini-2.0-flash",
-            "anthropic.claude-sonnet-4-5-20250929",
-            "anthropic.claude-3-haiku-20240307",
-            "azure.gpt-4.1-nano",
-            "gemini.gemini-3.1-flash-lite-preview",
-            "gemini.gemini-3-flash-preview",
-            "gemini.gemini-2.5-pro-preview-05-06",
-            "gemini.gemini-3.1-pro-preview-customtools",
             "anthropic.claude-3-5-sonnet-20241022",
-            "anthropic.claude-opus-4-5-20251101",
-            "azure.gpt-4o-mini",
-            "azure.gpt-4.1",
+            "azure.gpt-4o",
+            "anthropic.claude-3-5-haiku-20241022",
+            "anthropic.claude-sonnet-4-5-20250929",
+            "anthropic.claude-sonnet-4-6",
+            "azure.o3-mini",
+            "azure.gpt-4.1-nano",
+            "vertexai.gemini-2.5",
+            "gemini.gemini-3.1-pro-preview",
+            "gemini.gemini-3.1-flash-lite-preview",
+            "gemini.gemini-2.5-flash",
+            "anthropic.claude-3-opus-20240229",
+            "anthropic.claude-opus-4-20250514",
+            "gemini.gemini-3.1-pro-preview-customtools",
+            "gemini.gemini-2.5-pro",
+            "bedrock.claude-3.7-sonnet",
+            "azure.o3",
+            "azure.o1",
+            "anthropic.claude-opus-4-1-20250805",
+            "anthropic.claude-3-7-sonnet-20250219",
             "azure.gpt-4.1-mini",
-            "gemini.gemini-2.0-flash-lite",
-            "anthropic.claude-3-7-sonnet-20250219"
+            "azure.gpt-4.5-preview",
+            "vertexai.gemini-2.5-flash",
+            "gemini.gemini-3-flash",
+            "azure.o1-mini",
+            "azure.o4-mini",
+            "azure.gpt-4.1",
+            "anthropic.claude-haiku-4-5-20251001",
+            "anthropic.claude-opus-4-5-20251101",
+            "anthropic.claude-3-haiku-20240307",
+            "anthropic.claude-opus-4-6",
+            "azure.gpt-4o-mini",
+            "gemini.gemini-2.5-flash-lite",
+            "gemini.gemini-2.5-pro-preview-05-06",
+            "gemini.gemini-3-flash-preview",
+            "gemini.gemini-2.5-flash-preview-04-17",
+            "gemini.gemini-2.0-flash",
+            "gemini.gemini-3-pro-preview",
+            "gemini.gemini-2.0-flash-lite"
           ],
           "type": "string"
         },
@@ -63,6 +83,11 @@
             "high"
           ],
           "type": "string"
+        },
+        "runEndCompactThreshold": {
+          "default": 0,
+          "description": "Context usage fraction (0.0-1.0) above which a finished run compacts in the background (0 = 0.70; negative disables)",
+          "type": "number"
         },
         "useDecisionModel": {
           "default": false,
@@ -120,6 +145,26 @@
       "additionalProperties": {
         "description": "Agent configuration",
         "properties": {
+          "completionCheck": {
+            "default": "off",
+            "description": "Single end-of-run check: off, or light (one reminder when the run ends with unfinished todo items)",
+            "enum": [
+              "off",
+              "light"
+            ],
+            "type": "string"
+          },
+          "elapsedNoticeMinutes": {
+            "default": 0,
+            "description": "Add a wall-time \u003csystem-update\u003e to long runs every N minutes (0 = off)",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxSteps": {
+            "default": 0,
+            "description": "Cap on model requests per run (0 = unlimited for the interactive coder, 200 for non-interactive runs and other agents; negative = unlimited everywhere)",
+            "type": "integer"
+          },
           "maxTokens": {
             "description": "Maximum tokens for the agent",
             "minimum": 1,
@@ -128,46 +173,46 @@
           "model": {
             "description": "Model ID for the agent",
             "enum": [
-              "gemini.gemini-3-flash",
-              "gemini.gemini-2.5-flash-lite",
-              "bedrock.claude-3.7-sonnet",
-              "azure.o4-mini",
-              "vertexai.gemini-2.5",
-              "gemini.gemini-3-pro-preview",
-              "anthropic.claude-sonnet-4-6",
-              "anthropic.claude-opus-4-6",
-              "azure.gpt-4o",
-              "azure.o1",
-              "azure.o1-mini",
-              "vertexai.gemini-2.5-flash",
-              "gemini.gemini-2.5-pro",
-              "anthropic.claude-opus-4-1-20250805",
-              "anthropic.claude-opus-4-20250514",
-              "anthropic.claude-3-5-haiku-20241022",
-              "azure.o3-mini",
-              "gemini.gemini-2.5-flash-preview-04-17",
-              "gemini.gemini-3.1-pro-preview",
-              "anthropic.claude-haiku-4-5-20251001",
-              "anthropic.claude-3-opus-20240229",
               "anthropic.claude-sonnet-4-20250514",
-              "azure.o3",
-              "azure.gpt-4.5-preview",
-              "gemini.gemini-2.5-flash",
-              "gemini.gemini-2.0-flash",
-              "anthropic.claude-sonnet-4-5-20250929",
-              "anthropic.claude-3-haiku-20240307",
-              "azure.gpt-4.1-nano",
-              "gemini.gemini-3.1-flash-lite-preview",
-              "gemini.gemini-3-flash-preview",
-              "gemini.gemini-2.5-pro-preview-05-06",
-              "gemini.gemini-3.1-pro-preview-customtools",
               "anthropic.claude-3-5-sonnet-20241022",
-              "anthropic.claude-opus-4-5-20251101",
-              "azure.gpt-4o-mini",
-              "azure.gpt-4.1",
+              "azure.gpt-4o",
+              "anthropic.claude-3-5-haiku-20241022",
+              "anthropic.claude-sonnet-4-5-20250929",
+              "anthropic.claude-sonnet-4-6",
+              "azure.o3-mini",
+              "azure.gpt-4.1-nano",
+              "vertexai.gemini-2.5",
+              "gemini.gemini-3.1-pro-preview",
+              "gemini.gemini-3.1-flash-lite-preview",
+              "gemini.gemini-2.5-flash",
+              "anthropic.claude-3-opus-20240229",
+              "anthropic.claude-opus-4-20250514",
+              "gemini.gemini-3.1-pro-preview-customtools",
+              "gemini.gemini-2.5-pro",
+              "bedrock.claude-3.7-sonnet",
+              "azure.o3",
+              "azure.o1",
+              "anthropic.claude-opus-4-1-20250805",
+              "anthropic.claude-3-7-sonnet-20250219",
               "azure.gpt-4.1-mini",
-              "gemini.gemini-2.0-flash-lite",
-              "anthropic.claude-3-7-sonnet-20250219"
+              "azure.gpt-4.5-preview",
+              "vertexai.gemini-2.5-flash",
+              "gemini.gemini-3-flash",
+              "azure.o1-mini",
+              "azure.o4-mini",
+              "azure.gpt-4.1",
+              "anthropic.claude-haiku-4-5-20251001",
+              "anthropic.claude-opus-4-5-20251101",
+              "anthropic.claude-3-haiku-20240307",
+              "anthropic.claude-opus-4-6",
+              "azure.gpt-4o-mini",
+              "gemini.gemini-2.5-flash-lite",
+              "gemini.gemini-2.5-pro-preview-05-06",
+              "gemini.gemini-3-flash-preview",
+              "gemini.gemini-2.5-flash-preview-04-17",
+              "gemini.gemini-2.0-flash",
+              "gemini.gemini-3-pro-preview",
+              "gemini.gemini-2.0-flash-lite"
             ],
             "type": "string"
           },
@@ -179,6 +224,11 @@
               "high"
             ],
             "type": "string"
+          },
+          "runEndCompactThreshold": {
+            "default": 0,
+            "description": "Context usage fraction (0.0-1.0) above which a finished run compacts in the background (0 = 0.70; negative disables)",
+            "type": "number"
           },
           "useDecisionModel": {
             "default": false,
@@ -249,6 +299,17 @@
       "default": false,
       "description": "Enable LSP debug mode",
       "type": "boolean"
+    },
+    "editTools": {
+      "default": "auto",
+      "description": "Which file-editing tools are advertised to the model: auto (per model family), both, edit or patch",
+      "enum": [
+        "auto",
+        "both",
+        "edit",
+        "patch"
+      ],
+      "type": "string"
     },
     "lsp": {
       "additionalProperties": {
@@ -359,7 +420,7 @@
                     "type": "string"
                   },
                   "redirectURI": {
-                    "description": "Custom redirect URI for the interactive flow (type=oauth only). Must point at a loopback host (127.0.0.1/localhost). Defaults to http://127.0.0.1:<callbackPort>/mcp/oauth/callback.",
+                    "description": "Custom redirect URI for the interactive flow (type=oauth only). Must point at a loopback host (127.0.0.1/localhost). Defaults to http://127.0.0.1:\u003ccallbackPort\u003e/mcp/oauth/callback.",
                     "type": "string"
                   },
                   "scopes": {
@@ -391,7 +452,7 @@
               },
               "type": {
                 "default": "none",
-                "description": "Authentication mechanism. \"none\" (default) sends no credentials. \"bearer\" sends 'Authorization: Bearer <Token>'. \"basic\" sends HTTP Basic auth using Username/Password. \"header\" sends Token as the raw value of a custom header named HeaderName. \"oauth\" drives the interactive OAuth 2.1 authorization-code + PKCE flow (pando mcp login). \"oauth_client_credentials\" mints a token non-interactively via the OAuth 2.1 client_credentials grant, for headless/CI use.",
+                "description": "Authentication mechanism. \"none\" (default) sends no credentials. \"bearer\" sends 'Authorization: Bearer \u003cToken\u003e'. \"basic\" sends HTTP Basic auth using Username/Password. \"header\" sends Token as the raw value of a custom header named HeaderName. \"oauth\" drives the interactive OAuth 2.1 authorization-code + PKCE flow (pando mcp login). \"oauth_client_credentials\" mints a token non-interactively via the OAuth 2.1 client_credentials grant, for headless/CI use.",
                 "enum": [
                   "none",
                   "bearer",
@@ -554,6 +615,136 @@
         }
       },
       "type": "object"
+    },
+    "projects": {
+      "description": "Project workspaces and multi-project management configuration.",
+      "properties": {
+        "autoRestore": {
+          "default": false,
+          "description": "Re-activate the last active project on startup",
+          "type": "boolean"
+        },
+        "enabled": {
+          "default": true,
+          "description": "Enable the Projects feature",
+          "type": "boolean"
+        },
+        "maxProjects": {
+          "default": 20,
+          "description": "Maximum number of registered projects (0 = unlimited)",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "maxWebInstances": {
+          "default": 6,
+          "description": "Maximum number of simultaneous background project WebUI children (0 = unlimited)",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "webStartupTimeout": {
+          "default": "20s",
+          "description": "How long to wait for a background project WebUI child to become healthy (e.g. '20s', '1m')",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "providerAccounts": {
+      "description": "Named provider accounts",
+      "items": {
+        "properties": {
+          "anthropicCacheTtl1h": {
+            "default": false,
+            "description": "Use the 1 hour prompt-cache TTL for Anthropic requests (default 5 minutes)",
+            "type": "boolean"
+          },
+          "anthropicContextManagement": {
+            "description": "Anthropic server-side context editing (clear_tool_uses). Off by default; ignored on Bedrock",
+            "properties": {
+              "clearAtLeastTokens": {
+                "description": "Minimum tokens a clearing pass must free",
+                "type": "integer"
+              },
+              "enabled": {
+                "default": false,
+                "type": "boolean"
+              },
+              "excludeTools": {
+                "description": "Tools whose results are never cleared (overrides the default list)",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "keepToolUses": {
+                "description": "Most recent tool uses kept intact (default 5)",
+                "type": "integer"
+              },
+              "triggerFraction": {
+                "description": "Context window fraction that starts clearing (default 0.70)",
+                "type": "number"
+              }
+            },
+            "type": "object"
+          },
+          "apiKey": {
+            "description": "API key or an env:NAME reference",
+            "type": "string"
+          },
+          "baseUrl": {
+            "type": "string"
+          },
+          "disabled": {
+            "default": false,
+            "type": "boolean"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "extraHeaders": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "id": {
+            "description": "Account identifier",
+            "type": "string"
+          },
+          "openaiResponsesApi": {
+            "description": "Force the OpenAI Responses API on or off for this account (unset = automatic per model)",
+            "type": "boolean"
+          },
+          "openaiVerbosity": {
+            "description": "Responses API text verbosity (empty = provider default; off omits it)",
+            "enum": [
+              "",
+              "low",
+              "medium",
+              "high",
+              "off"
+            ],
+            "type": "string"
+          },
+          "passthroughModels": {
+            "description": "Model ids or path.Match patterns served without catalogue validation",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": {
+            "description": "Provider type (anthropic, openai, openai-compatible, ollama, ...)",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type"
+        ],
+        "type": "object"
+      },
+      "type": "array"
     },
     "providers": {
       "additionalProperties": {
@@ -760,139 +951,6 @@
     "wd": {
       "description": "Working directory for the application",
       "type": "string"
-    },
-    "modes": {
-      "description": "Operating mode preference, used when an extension offers named modes instead of a model choice",
-      "type": "object",
-      "properties": {
-        "default": {
-          "type": "string",
-          "description": "Id of the mode new sessions start in; empty means the provider default"
-        }
-      }
-    },
-    "modelAutoMode": {
-      "description": "Model auto mode: route each prompt to a configured model chosen by a small decision model (System One)",
-      "type": "object",
-      "properties": {
-        "enabled": {
-          "type": "boolean",
-          "default": false,
-          "description": "Enable model auto mode"
-        },
-        "defaultAuto": {
-          "type": "boolean",
-          "default": true,
-          "description": "New sessions start in Auto"
-        },
-        "selected": {
-          "type": "boolean",
-          "description": "Global Auto selection used by WebUI/TUI (unset follows defaultAuto)"
-        },
-        "router": {
-          "type": "object",
-          "description": "Decision provider",
-          "properties": {
-            "provider": {
-              "type": "string",
-              "enum": [
-                "ollama",
-                "typesafe",
-                "custom"
-              ],
-              "default": "ollama"
-            },
-            "baseURL": {
-              "type": "string",
-              "description": "API root; /v1/systemone and /v1/models are appended. Empty: Ollama provider URL or http://localhost:11434 (ollama), https://api.typesafe.ai (typesafe); required for custom"
-            },
-            "apiKey": {
-              "type": "string",
-              "description": "Encrypted at rest; $ENV_VAR allowed; typesafe falls back to $TYPESAFE_API_KEY"
-            },
-            "model": {
-              "type": "string",
-              "description": "Decision model, e.g. tev1:0.8b, jev-latest, typesafe/jev-1.13 (local model for ollama)"
-            },
-            "keepAlive": {
-              "type": "string",
-              "default": "30m",
-              "description": "Ollama keep_alive"
-            },
-            "headers": {
-              "type": "object",
-              "additionalProperties": {
-                "type": "string"
-              },
-              "description": "Extra HTTP headers for gateways"
-            }
-          }
-        },
-        "threshold": {
-          "type": "number",
-          "exclusiveMinimum": 0,
-          "maximum": 1,
-          "default": 0.6,
-          "description": "Minimum probability of the chosen route"
-        },
-        "minConfidence": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 1,
-          "default": 0,
-          "description": "Optional entropy-concentration guard (0 = off)"
-        },
-        "timeoutMs": {
-          "type": "integer",
-          "minimum": 0,
-          "default": 0,
-          "description": "Routing call timeout; 0 = 1500 (ollama) / 3000 (remote)"
-        },
-        "historyPrompts": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 20,
-          "default": 0,
-          "description": "Previous user prompts added to the state"
-        },
-        "routes": {
-          "type": "array",
-          "description": "Task routes (max 25 enabled)",
-          "items": {
-            "type": "object",
-            "required": [
-              "id",
-              "description",
-              "model"
-            ],
-            "properties": {
-              "id": {
-                "type": "string",
-                "description": "Stable slug; 'none' is reserved"
-              },
-              "description": {
-                "type": "string",
-                "maxLength": 500
-              },
-              "model": {
-                "type": "string",
-                "description": "Primary model id"
-              },
-              "fallbacks": {
-                "type": "array",
-                "maxItems": 2,
-                "uniqueItems": true,
-                "items": {
-                  "type": "string"
-                }
-              },
-              "disabled": {
-                "type": "boolean"
-              }
-            }
-          }
-        }
-      }
     }
   },
   "title": "Pando Configuration",

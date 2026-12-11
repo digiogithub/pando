@@ -46,41 +46,14 @@ const (
 	LargeFileProbeSize = 4096
 	DefaultReadLimit   = 2000
 	MaxLineLength      = 2000
-	viewDescription    = `File viewing tool that reads and displays the contents of files with line numbers, allowing you to examine code, logs, or text data.
+	viewDescription    = `Reads a file and returns its contents with line numbers. Use it for source code, configuration files and logs; raster images are returned as images you can see.
 
-WHEN TO USE THIS TOOL:
-- Use when you need to read the contents of a specific file
-- Helpful for examining source code, configuration files, or log files
-- Perfect for looking at text-based file formats
+Parameters:
+- file_path: path of the file to read.
+- offset (0-based line) and limit: read a window of the file. limit defaults to 2000 lines; lines longer than 2000 characters are truncated. end_line (exclusive) overrides limit.
+- mode: 'full' (default) returns exact source text; 'signatures', 'map' and 'auto' return compressed views that keep line numbers, so you can re-read a body with offset and limit.
 
-HOW TO USE:
-- Provide the path to the file you want to view
-- Optionally specify an offset to start reading from a specific line
-- Optionally specify a limit to control how many lines are read
-
-FEATURES:
-- Displays file contents with line numbers for easy reference
-- Can read from any position in a file using the offset parameter
-- Handles large files by limiting the number of lines read
-- Automatically truncates very long lines for better display
-- Suggests similar file names when the requested file isn't found
-
-LIMITATIONS:
-- Default reading limit is 2000 lines
-- Lines longer than 2000 characters are truncated
-- Cannot display binary files or images
-- Images can be identified but not displayed
-
-LARGE FILES:
-- Files with more than 300 lines trigger automatic session caching
-- First 200 lines are shown inline with a cache_id reference in the header
-- Use cache_read tool to access subsequent pages of the cached content
-- Alternatively, use the offset parameter directly to jump to specific line ranges
-
-TIPS:
-- Use with Glob tool to first find files you want to view
-- For code exploration, first use Grep to find relevant files, then View to examine them
-- When viewing large files, use the offset parameter to read specific sections`
+Files over 300 lines are cached in the session: the first 200 lines are shown inline with a cache_id in the header, and the rest is read with the cache_read tool or by calling view again with a different offset. Binary files cannot be displayed. When the file is not found, similar file names are suggested.`
 )
 
 func NewViewTool(lspProvider LSPProvider) BaseTool {

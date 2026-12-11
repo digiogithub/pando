@@ -26,6 +26,25 @@ func TestClassifyModelFamily(t *testing.T) {
 		{"claude-3-haiku", "anthropic", "claude-3-haiku-20240307", FamilyClaude3},
 		{"claude-3-opus", "anthropic", "claude-3-opus-20240229", FamilyClaude3},
 		{"claude-3-5-sonnet", "anthropic", "claude-3-5-sonnet-20241022", FamilyClaude3},
+		// Anthropic — Claude 5 generation
+		{"claude-opus-5-5", "anthropic", "claude-opus-5-5", FamilyClaude5},
+		{"claude-sonnet-5-5", "anthropic", "claude-sonnet-5-5", FamilyClaude5},
+		{"claude-haiku-5", "anthropic", "claude-haiku-5-20260601", FamilyClaude5},
+		{"claude-fable-5", "anthropic", "claude-fable-5-1", FamilyClaude5},
+		{"claude-mythos", "anthropic", "claude-mythos-5-2", FamilyClaude5},
+		{"claude-mythos-preview", "anthropic", "claude-mythos-preview", FamilyClaude5},
+		{"claude-opus-5.5-dotted", "anthropic", "claude-opus-5.5", FamilyClaude5},
+		{"claude-opus-4.5-dotted", "anthropic", "claude-opus-4.5", FamilyClaude4},
+		{"claude-sonnet-4.6-dotted", "anthropic", "claude-sonnet-4.6", FamilyClaude4},
+		{"claude-opus-4.8-dotted", "anthropic", "claude-opus-4.8", FamilyClaude4},
+		{"vertex-claude-5", "vertexai", "claude-opus-5-5@20260101", FamilyClaude5},
+		{"copilot-claude-5", "copilot", "claude-sonnet-5.5", FamilyClaude5},
+		// OpenAI — GPT-6
+		{"gpt-6", "openai", "gpt-6", FamilyGPT6},
+		{"gpt-6.2", "openai", "gpt-6.2", FamilyGPT6},
+		{"gpt-latest", "openai", "gpt-latest", FamilyGPT6},
+		{"azure-gpt-6", "azure", "gpt-6.1-mini", FamilyGPT6},
+		{"copilot-gpt-6", "copilot", "gpt-6.2", FamilyGPT6},
 		// Bedrock maps to Anthropic family
 		{"bedrock-claude-4", "bedrock", "claude-sonnet-4-20250514", FamilyClaude4},
 		{"bedrock-claude-3", "bedrock", "claude-3-haiku-20240307", FamilyClaude3},
@@ -87,4 +106,16 @@ func TestIsOSeriesModel(t *testing.T) {
 	assert.False(t, isOSeriesModel(""))
 	assert.False(t, isOSeriesModel("o"))
 	assert.False(t, isOSeriesModel("gpt-4o"))
+}
+
+func TestTemplateVendor(t *testing.T) {
+	assert.Equal(t, "anthropic", templateVendor("bedrock", "claude-3-haiku"))
+	assert.Equal(t, "anthropic", templateVendor("vertexai", "claude-opus-5-5"))
+	assert.Equal(t, "gemini", templateVendor("vertexai", "gemini-3-pro"))
+	assert.Equal(t, "openai", templateVendor("azure", "gpt-5.4"))
+	assert.Equal(t, "anthropic", templateVendor("copilot", "claude-sonnet-5-5"))
+	assert.Equal(t, "openai", templateVendor("copilot", "o3-mini"))
+	assert.Equal(t, "gemini", templateVendor("copilot", "gemini-3-pro"))
+	assert.Equal(t, "", templateVendor("copilot", "grok-4"))
+	assert.Equal(t, "", templateVendor("ollama", "qwen"))
 }

@@ -94,6 +94,9 @@ func (gr *GoalRunner) Run(ctx context.Context, sessionID string, objective strin
 
 func (gr *GoalRunner) runGoalLoop(ctx context.Context, dst chan<- AgentEvent, goal db.SessionGoal, opts GoalOptions, evaluator GoalEvaluator) {
 	defer close(dst)
+	// Lets a compaction place the goal reminder right after its summary.
+	SetSessionGoal(goal.SessionID, goal.Objective)
+	defer SetSessionGoal(goal.SessionID, "")
 
 	state := NewGoalState(goal.ID, goal.SessionID, goal.Objective, int(goal.MaxIterations), int(goal.MaxDurationSeconds))
 	state.Iteration = int(goal.Iteration)

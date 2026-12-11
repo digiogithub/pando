@@ -160,3 +160,14 @@ func TestBuildMessagesSnapshot_UnderCapIsNotTruncated(t *testing.T) {
 		t.Fatalf("expected 1 message, got %+v", snap.Messages)
 	}
 }
+
+func TestToAGUIMessagesSkipsSystemUpdates(t *testing.T) {
+	msgs := []message.Message{
+		{ID: "u1", Role: message.User, Parts: []message.ContentPart{message.TextContent{Text: "hi"}}},
+		{ID: "n1", Role: message.User, Parts: []message.ContentPart{message.TextContent{Text: "<system-update>\nx\n</system-update>"}}},
+	}
+	got := toAGUIMessages(msgs)
+	if len(got) != 1 || got[0].ID != "u1" {
+		t.Fatalf("got %+v, want only u1", got)
+	}
+}

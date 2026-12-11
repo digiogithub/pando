@@ -14,7 +14,7 @@ import ContextFilterNotice from './ContextFilterNotice'
 import { IconButton, Spinner } from '@/components/ui'
 import {
   Brain, Check, ChevronRight, Copy, Eye, FilePen, FilePlus, FileText, Folder, Globe,
-  Pencil, Search, SquareTerminal, Trash2, VenetianMask, Wrench, Sparkles, TriangleAlert, Info, type LucideIcon,
+  Pencil, Search, SquareTerminal, ChevronDown, Trash2, VenetianMask, Wrench, Sparkles, TriangleAlert, Info, type LucideIcon,
 } from '@/components/ui/icons'
 import { copyToClipboard } from '@/utils/clipboard'
 
@@ -584,6 +584,36 @@ export function NoticeRow({ text }: { text: string }) {
   )
 }
 
+/** Harness notice (`<system-update>`): muted, collapsed by default. */
+export function SystemUpdateRow({ text }: { text: string }) {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
+  const body = text.trim().replace(/^<system-update>\s*/, '').replace(/\s*<\/system-update>$/, '')
+  const Chevron = open ? ChevronDown : ChevronRight
+  return (
+    <div className="flex flex-col gap-1" data-testid="system-update-row">
+      <div className="chat-routing">
+        <Info size={12} className="chat-routing-icon" />
+        <span className="chat-routing-text">{t('chat.systemUpdate', 'Harness notice')}</span>
+        <button
+          type="button"
+          className="chat-routing-toggle"
+          aria-expanded={open}
+          aria-label={open ? t('chat.systemUpdateHide', 'Hide notice') : t('chat.systemUpdateShow', 'Show notice')}
+          onClick={() => setOpen((v) => !v)}
+        >
+          <Chevron size={12} />
+        </button>
+      </div>
+      {open && (
+        <pre className="chat-routing chat-routing-details" data-testid="system-update-body" style={{ whiteSpace: 'pre-wrap' }}>
+          {body}
+        </pre>
+      )}
+    </div>
+  )
+}
+
 // ─── Main component ───────────────────────────────────────────────────────────
 
 type Entry =
@@ -735,6 +765,10 @@ export default function MessageBubble({ message, streaming, streamingState }: Me
   }
   if (message.role === 'system') {
     return <PersonaRow text={textContent} timestamp={timestamp} />
+  }
+
+  if (message.role === 'user' && message.systemUpdate) {
+    return <SystemUpdateRow text={textContent} />
   }
 
   if (message.role !== 'user') {

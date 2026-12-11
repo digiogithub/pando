@@ -19,7 +19,7 @@ func (s *Server) firstUserPrompt(ctx context.Context, sessionID string) string {
 		return ""
 	}
 	for _, msg := range msgs {
-		if msg.Role == message.User {
+		if msg.Role == message.User && !msg.IsSystemUpdate() {
 			if tc, ok := firstTextPart(msg.Parts); ok {
 				return tc
 			}

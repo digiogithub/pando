@@ -392,6 +392,11 @@ func BuildPrompt(ctx context.Context, agentName config.AgentName, provider model
 	caps := detector.Detect()
 	google, brave, perplexity := detector.DetectWebSearchDetails()
 
+	toolSet := make(map[string]bool, len(o.tools))
+	for _, t := range o.tools {
+		toolSet[strings.ToLower(strings.TrimSpace(t))] = true
+	}
+
 	hasSkills := o.skillsMetadata != "" || len(o.activeSkills) > 0
 
 	data := &PromptData{
@@ -408,6 +413,12 @@ func BuildPrompt(ctx context.Context, agentName config.AgentName, provider model
 		Provider:         string(provider),
 		Model:            o.model,
 		ModelFamily:      ClassifyModelFamily(string(provider), o.model),
+		Tools:            o.tools,
+		HasBash:          toolSet["bash"],
+		HasEdit:          toolSet["edit"],
+		HasPatch:         toolSet["patch"] || toolSet["apply_patch"],
+		HasToolSearch:    toolSet["tool_search"],
+		HasCacheRead:     toolSet["cache_read"],
 		HasRemembrances:  caps["remembrances"],
 		HasOrchestration: caps["orchestration"],
 		HasWebSearch:     caps["web_search"],

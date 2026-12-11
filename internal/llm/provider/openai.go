@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/digiogithub/pando/internal/config"
@@ -34,6 +35,14 @@ type openaiOptions struct {
 	// Used for Ollama and similar OpenAI-compat providers that embed reasoning in
 	// the content field rather than a dedicated reasoning_content extra field.
 	parseThinkTags bool
+	// responsesAPI forces the Responses API on (true) or off (false) for this
+	// client. nil selects automatically: on for official OpenAI models served
+	// from api.openai.com, off for every other endpoint.
+	responsesAPI *bool
+	// verbosity is the `text.verbosity` request value for gpt-5/gpt-6 models on
+	// the Responses API: "low" (default when empty), "medium", "high", or "off"
+	// to omit the parameter.
+	verbosity string
 }
 
 type OpenAIOption func(*openaiOptions)
@@ -42,6 +51,10 @@ type openaiClient struct {
 	providerOptions providerClientOptions
 	options         openaiOptions
 	client          openai.Client
+	// responsesEligible is set by newOpenAIClient when this client may talk to
+	// the Responses API (see openaiResponsesEligible). Clients built without
+	// it, such as Azure's, always use Chat Completions.
+	responsesEligible bool
 }
 
 type OpenAIClient ProviderClient
@@ -96,9 +109,10 @@ func newOpenAIClient(opts providerClientOptions) OpenAIClient {
 		logging.Debug("Creating OpenAI client", "model", opts.model.APIModel, "baseURL", openaiOpts.baseURL)
 	}
 	return &openaiClient{
-		providerOptions: opts,
-		options:         openaiOpts,
-		client:          client,
+		providerOptions:   opts,
+		options:           openaiOpts,
+		client:            client,
+		responsesEligible: openaiResponsesEligible(opts, openaiOpts),
 	}
 }
 
@@ -234,6 +248,8 @@ func (o *openaiClient) finishReason(reason string) message.FinishReason {
 		return message.FinishReasonMaxTokens
 	case "tool_calls":
 		return message.FinishReasonToolUse
+	case "content_filter":
+		return message.FinishReasonRefusal
 	default:
 		return message.FinishReasonUnknown
 	}
@@ -265,7 +281,7 @@ func (o *openaiClient) preparedParams(messages []openai.ChatCompletionMessagePar
 	return params
 }
 
-func (o *openaiClient) send(ctx context.Context, messages []message.Message, tools []tools.BaseTool) (response *ProviderResponse, err error) {
+func (o *openaiClient) sendChat(ctx context.Context, messages []message.Message, tools []tools.BaseTool) (response *ProviderResponse, err error) {
 	params := o.preparedParams(o.convertMessages(messages), o.convertTools(tools))
 	cfg := config.Get()
 	if cfg.Debug {
@@ -340,7 +356,7 @@ func (o *openaiClient) send(ctx context.Context, messages []message.Message, too
 	}
 }
 
-func (o *openaiClient) stream(ctx context.Context, messages []message.Message, tools []tools.BaseTool) <-chan ProviderEvent {
+func (o *openaiClient) streamChat(ctx context.Context, messages []message.Message, tools []tools.BaseTool) <-chan ProviderEvent {
 	params := o.preparedParams(o.convertMessages(messages), o.convertTools(tools))
 	params.StreamOptions = openai.ChatCompletionStreamOptionsParam{
 		IncludeUsage: openai.Bool(true),
@@ -598,6 +614,23 @@ func (o *openaiClient) usage(completion openai.ChatCompletion) TokenUsage {
 func WithOpenAIBaseURL(baseURL string) OpenAIOption {
 	return func(options *openaiOptions) {
 		options.baseURL = baseURL
+	}
+}
+
+// WithOpenAIResponsesAPI forces the Responses API on or off for the client,
+// overriding the automatic choice (on only for official OpenAI reasoning/GPT-5+
+// models on api.openai.com).
+func WithOpenAIResponsesAPI(enabled bool) OpenAIOption {
+	return func(options *openaiOptions) {
+		options.responsesAPI = &enabled
+	}
+}
+
+// WithOpenAIVerbosity sets the Responses API `text.verbosity` for gpt-5/gpt-6
+// models: "low" (default), "medium", "high", or "off" to omit it.
+func WithOpenAIVerbosity(verbosity string) OpenAIOption {
+	return func(options *openaiOptions) {
+		options.verbosity = strings.ToLower(strings.TrimSpace(verbosity))
 	}
 }
 

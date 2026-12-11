@@ -153,7 +153,7 @@ type copilotAutoSelection struct {
 func (c *copilotClient) requestAutoRoute(ctx context.Context, messages []message.Message) (copilotAutoRoute, error) {
 	prompt, hasImage := "", false
 	for idx := len(messages) - 1; idx >= 0; idx-- {
-		if messages[idx].Role == message.User {
+		if messages[idx].Role == message.User && !messages[idx].IsSystemUpdate() {
 			prompt = messages[idx].Content().String()
 			hasImage = len(messages[idx].BinaryContent()) > 0
 			break

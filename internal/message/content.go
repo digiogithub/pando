@@ -26,6 +26,15 @@ const (
 	FinishReasonCanceled         FinishReason = "canceled"
 	FinishReasonError            FinishReason = "error"
 	FinishReasonPermissionDenied FinishReason = "permission_denied"
+	// FinishReasonRefusal: the model declined the request (Anthropic stop_reason
+	// "refusal", OpenAI content_filter).
+	FinishReasonRefusal FinishReason = "refusal"
+	// FinishReasonPauseTurn: the server paused a long-running turn (Anthropic
+	// "pause_turn"); resending the conversation lets it continue.
+	FinishReasonPauseTurn FinishReason = "pause_turn"
+	// FinishReasonContextExceeded: generation stopped because the context window
+	// was exhausted (Anthropic "model_context_window_exceeded").
+	FinishReasonContextExceeded FinishReason = "context_window_exceeded"
 
 	// Should never happen
 	FinishReasonUnknown FinishReason = "unknown"
@@ -138,6 +147,9 @@ func (tr ToolResult) SanitizedForPrompt() ToolResult {
 type Finish struct {
 	Reason FinishReason `json:"reason"`
 	Time   int64        `json:"time"`
+	// Details is optional provider text explaining the finish (for a refusal:
+	// its category and explanation). Shown to the user, never to the model.
+	Details string `json:"details,omitempty"`
 }
 
 func (Finish) isPart() {}
@@ -237,6 +249,17 @@ func (m *Message) FinishReason() FinishReason {
 	return ""
 }
 
+// FinishDetails returns the provider-supplied explanation stored with the finish
+// part ("" when there is none).
+func (m *Message) FinishDetails() string {
+	for _, part := range m.Parts {
+		if c, ok := part.(Finish); ok {
+			return c.Details
+		}
+	}
+	return ""
+}
+
 func (m *Message) IsThinking() bool {
 	if m.ReasoningContent().Thinking != "" && m.Content().Text == "" && !m.IsFinished() {
 		return true
@@ -280,6 +303,8 @@ func (m *Message) FinishToolCall(toolCallID string) {
 					Input:    c.Input,
 					Type:     c.Type,
 					Finished: true,
+					// Keep provider replay data (e.g. Anthropic thinking blocks).
+					ThoughtSignature: c.ThoughtSignature,
 				}
 				return
 			}
@@ -297,6 +322,8 @@ func (m *Message) AppendToolCallInput(toolCallID string, inputDelta string) {
 					Input:    c.Input + inputDelta,
 					Type:     c.Type,
 					Finished: c.Finished,
+					// Keep provider replay data (e.g. Anthropic thinking blocks).
+					ThoughtSignature: c.ThoughtSignature,
 				}
 				return
 			}
@@ -338,6 +365,18 @@ func (m *Message) AddToolResult(tr ToolResult) {
 func (m *Message) SetToolResults(tr []ToolResult) {
 	for _, toolResult := range tr {
 		m.Parts = append(m.Parts, toolResult)
+	}
+}
+
+// AddFinishWithDetails is AddFinish plus provider text explaining the finish.
+func (m *Message) AddFinishWithDetails(reason FinishReason, details string) {
+	m.AddFinish(reason)
+	for i, part := range m.Parts {
+		if c, ok := part.(Finish); ok {
+			c.Details = details
+			m.Parts[i] = c
+			return
+		}
 	}
 }
 

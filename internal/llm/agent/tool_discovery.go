@@ -53,6 +53,16 @@ func ResetSharedDiscoveryRegistry() {
 //
 // When discovery is disabled the tool set is returned as-is after step 0.
 func ApplyToolDiscovery(allTools []tools.BaseTool, gateway *mcpgateway.Gateway) []tools.BaseTool {
+	return ApplyToolDiscoveryForSession(allTools, gateway, "")
+}
+
+// ApplyToolDiscoveryForSession is ApplyToolDiscovery with the discovered set
+// scoped to one session: only tools that session surfaced through tool_search
+// join the visible list, so one session's discoveries never change another
+// session's tool list or prompt cache prefix. An empty sessionID yields the
+// session-less base set; per-session discoveries are appended at request time
+// by agent.toolsForSession.
+func ApplyToolDiscoveryForSession(allTools []tools.BaseTool, gateway *mcpgateway.Gateway, sessionID string) []tools.BaseTool {
 	// Extension tools join the set before any discovery decision is taken, so
 	// they are classified and possibly deferred like every other tool.
 	allTools = applyExtensionTools(allTools)
@@ -109,7 +119,22 @@ func ApplyToolDiscovery(allTools []tools.BaseTool, gateway *mcpgateway.Gateway) 
 	searchTool := tools.NewToolSearchToolWithExecutor(adapter, reg, dc.SearchLimit)
 
 	policy := tooldiscovery.NewSelectionPolicy(policyCfg)
-	return policy.Apply(reg, searchTool)
+	return policy.ApplyForSession(reg, searchTool, sessionID)
+}
+
+// sessionDiscoveredTools returns the live tools one session surfaced through
+// tool_search, in discovery order. It never creates the shared registry.
+func sessionDiscoveredTools(sessionID string) []tools.BaseTool {
+	if sessionID == "" {
+		return nil
+	}
+	discoveryMu.Lock()
+	reg := discoveryReg
+	discoveryMu.Unlock()
+	if reg == nil {
+		return nil
+	}
+	return reg.DiscoveredToolsFor(sessionID)
 }
 
 // makeGatewayExecutor adapts the MCP gateway to the registry's remote

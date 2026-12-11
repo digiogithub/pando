@@ -74,6 +74,8 @@ func openAIFinishReason(reason message.FinishReason, hasToolCalls bool) string {
 		return "length"
 	case message.FinishReasonEndTurn:
 		return "stop"
+	case message.FinishReasonRefusal:
+		return "content_filter"
 	}
 	if hasToolCalls {
 		return "tool_calls"

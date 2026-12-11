@@ -12,14 +12,14 @@ var crossModelAliases = map[string]string{
 	"read": "view",
 
 	// File editing: Copilot / GitHub Copilot variants
-	"str_replace_editor":      "edit",
-	"str_replace_based_edit":  "edit",
-	"insert_edit_into_file":   "edit",
-	"apply_edit":              "edit",
+	"str_replace_editor":     "edit",
+	"str_replace_based_edit": "edit",
+	"insert_edit_into_file":  "edit",
+	"apply_edit":             "edit",
 
 	// File writing / creation
-	"create_file":   "write",
-	"write_file":    "write",
+	"create_file":    "write",
+	"write_file":     "write",
 	"overwrite_file": "write",
 
 	// Shell execution
@@ -30,14 +30,32 @@ var crossModelAliases = map[string]string{
 	"shell":            "bash",
 
 	// File search / glob
-	"find_files":       "glob",
-	"list_files":       "glob",
-	"find":             "glob",
+	"find_files": "glob",
+	"list_files": "glob",
+	"find":       "glob",
 
 	// Content search / grep
-	"search_files":     "grep",
-	"search_in_files":  "grep",
-	"search_code":      "grep",
+	"search_files":    "grep",
+	"search_in_files": "grep",
+	"search_code":     "grep",
+
+	// Names carried over from other harnesses (Claude Code, OpenCode, Cursor,
+	// Codex, Cline). Lookup is case-insensitive, so "Bash"/"Read"/"Edit"... resolve too.
+	"apply_patch":                 "patch",
+	"str_replace_based_edit_tool": "edit",
+	"str_replace":                 "edit",
+	"multiedit":                   "edit",
+	"view_file":                   "view",
+	"read_file":                   "view",
+	"open_file":                   "view",
+	"cat":                         "view",
+	"grep_search":                 "grep",
+	"codebase_search":             "code_hybrid_search",
+	"file_search":                 "glob",
+	"bash_command":                "bash",
+	"exec_command":                "bash",
+	"todo_write":                  "TodoWrite",
+	"todowrite":                   "TodoWrite",
 
 	// Directory listing
 	"list_directory": "ls",
@@ -48,10 +66,28 @@ var crossModelAliases = map[string]string{
 // ResolveToolAlias returns the canonical tool name for the given name.
 // If name is already canonical or unknown, it is returned unchanged.
 func ResolveToolAlias(name string) string {
-	if canonical, ok := crossModelAliases[strings.ToLower(name)]; ok {
+	lower := strings.ToLower(name)
+	if canonical, ok := crossModelAliases[lower]; ok {
+		return canonical
+	}
+	// Case variants of canonical names ("Bash", "Edit", "Grep"...).
+	if canonical, ok := canonicalByLower[lower]; ok {
 		return canonical
 	}
 	return name
+}
+
+// canonicalByLower resolves case variants of Pando's own core tool names.
+var canonicalByLower = map[string]string{
+	"bash":      "bash",
+	"edit":      "edit",
+	"view":      "view",
+	"write":     "write",
+	"patch":     "patch",
+	"glob":      "glob",
+	"grep":      "grep",
+	"ls":        "ls",
+	"todowrite": "TodoWrite",
 }
 
 // CrossModelAliasNames returns the list of all known alias names (non-canonical).

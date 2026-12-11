@@ -252,7 +252,7 @@ func TestFirstSourceLine(t *testing.T) {
 
 func TestMatchSnippet(t *testing.T) {
 	sym := &code.CodeSymbol{
-		Signature: "func Handler()",
+		Signature:  "func Handler()",
 		SourceCode: "func Handler() {\n\tauthenticate(user)\n\treturn nil\n}",
 	}
 

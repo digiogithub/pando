@@ -225,6 +225,23 @@ func (a *agent) toolsForSession(sessionID string) []tools.BaseTool {
 	if !tools.SessionCanDelegate(sessionID) {
 		base = tools.WithoutDelegationSpawnTools(base)
 	}
+	// Tools this session surfaced through tool_search join at the end (stable
+	// prompt prefix); other sessions' discoveries stay out of this list.
+	if discovered := sessionDiscoveredTools(sessionID); len(discovered) > 0 {
+		have := make(map[string]bool, len(base))
+		for _, t := range base {
+			have[t.Info().Name] = true
+		}
+		extra := make([]tools.BaseTool, 0, len(discovered))
+		for _, t := range discovered {
+			if !have[t.Info().Name] {
+				extra = append(extra, t)
+			}
+		}
+		if len(extra) > 0 {
+			base = append(append(make([]tools.BaseTool, 0, len(base)+len(extra)), base...), extra...)
+		}
+	}
 	return mergeSessionTools(base, SessionTools(sessionID))
 }
 

@@ -46,18 +46,7 @@ The patch text must follow this format:
 *** Delete File: /path/to/file/to/delete
 *** End Patch
 
-Before using this tool:
-1. Use the View tool to understand the files' contents and context
-2. Verify all file paths are correct (use the LS tool)
-
-CRITICAL REQUIREMENTS FOR USING THIS TOOL:
-
-1. UNIQUENESS: Context lines MUST uniquely identify the specific sections you want to change
-2. PRECISION: All whitespace, indentation, and surrounding code must match exactly
-3. VALIDATION: Ensure edits result in idiomatic, correct code
-4. PATHS: Always use absolute file paths (starting with /)
-
-The tool will apply all changes in a single atomic operation.`
+Requirements: read each file to be changed with the view tool first. Context lines must match the file exactly (whitespace and indentation included) and identify one location. Use absolute file paths. All changes are applied in a single atomic operation.`
 )
 
 func NewPatchTool(lspProvider LSPProvider, permissions permission.Service, files history.Service) BaseTool {

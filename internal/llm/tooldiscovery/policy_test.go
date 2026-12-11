@@ -130,3 +130,44 @@ func TestPolicy_DiscoveredToolsBecomVisible(t *testing.T) {
 		t.Error("discovered tool mcp_server_tool_000 should be visible")
 	}
 }
+
+func visibleNames(list []tools.BaseTool) []string {
+	out := make([]string, len(list))
+	for i, v := range list {
+		out[i] = v.Info().Name
+	}
+	return out
+}
+
+func TestPolicy_DiscoveryIsPerSessionAndAppendsAtEnd(t *testing.T) {
+	reg, _ := buildLargeRegistry(60)
+	policy := tooldiscovery.NewSelectionPolicy(tooldiscovery.DefaultPolicyConfig())
+	search := &stubTool{name: "tool_search"}
+
+	base := visibleNames(policy.ApplyForSession(reg, search, "s1"))
+
+	reg.MarkDiscoveredFor("s1", "mcp_server_tool_007")
+	reg.MarkDiscoveredFor("s1", "mcp_server_tool_003")
+
+	s1 := visibleNames(policy.ApplyForSession(reg, search, "s1"))
+	s2 := visibleNames(policy.ApplyForSession(reg, search, "s2"))
+
+	if fmt.Sprint(s2) != fmt.Sprint(base) {
+		t.Fatalf("session s2 list changed by s1 discoveries:\n%v\n%v", s2, base)
+	}
+	if len(s1) != len(base)+2 {
+		t.Fatalf("s1 len = %d, want %d", len(s1), len(base)+2)
+	}
+	if fmt.Sprint(s1[:len(base)]) != fmt.Sprint(base) {
+		t.Fatalf("earlier order must stay stable: %v vs %v", s1[:len(base)], base)
+	}
+	if s1[len(base)] != "mcp_server_tool_007" || s1[len(base)+1] != "mcp_server_tool_003" {
+		t.Fatalf("discovered tools must trail in discovery order: %v", s1[len(base):])
+	}
+	if s1[0] != "tool_search" {
+		t.Fatalf("tool_search must stay first: %v", s1[:3])
+	}
+	if reg.IsDiscoveredFor("s2", "mcp_server_tool_007") {
+		t.Fatal("discovery leaked into another session")
+	}
+}

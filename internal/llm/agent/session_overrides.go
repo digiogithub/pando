@@ -220,6 +220,21 @@ func effectiveReasoningEffort(model models.Model, agentConfig config.Agent, over
 	return models.DefaultReasoningEffort(model)
 }
 
+// effectiveAnthropicEffort is effectiveReasoningEffort with one adjustment:
+// utility roles (title, persona selector, cli-assist, context enricher,
+// summarizer, task) on a Claude model that always reasons run at effort "low",
+// unless the agent's effort was set explicitly in the configuration. Their
+// output budgets are small and the model cannot switch thinking off.
+func effectiveAnthropicEffort(agentName config.AgentName, model models.Model, agentConfig config.Agent, overrides SessionLLMOverrides) string {
+	if agentConfig.ReasoningEffort == "" && config.IsUtilityRole(agentName) && models.AnthropicThinkingAlwaysOn(model.APIModel) {
+		if effort := models.NormalizeReasoningEffort(model, "low"); effort != "" {
+			return effort
+		}
+		return "low"
+	}
+	return effectiveReasoningEffort(model, agentConfig, overrides)
+}
+
 func effectiveAnthropicThinkingMode(model models.Model, agentConfig config.Agent, overrides SessionLLMOverrides) config.ThinkingMode {
 	if overrides.ThinkingMode != "" {
 		return overrides.ThinkingMode

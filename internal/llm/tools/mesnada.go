@@ -148,8 +148,11 @@ func (t *MesnadaSpawnTool) Info() ToolInfo {
 	}
 
 	return ToolInfo{
-		Name:        mesnadaSpawnToolName,
-		Description: "Creates and executes a new Mesnada orchestrator task, or relaunches an existing task in-place. When task_id is provided the task is reset and re-executed preserving its ID so dependent tasks are automatically unblocked.\n\nSimplest usage — provide only 'prompt': the task runs with engine=pando using the currently active coder model, in background (fire-and-forget). No need to specify engine, model, or background unless you want to override the defaults.\n\nAfter spawning background work, PREFER calling mesnada_await and ending your turn over polling with mesnada_get_task/mesnada_list_tasks: mesnada_await registers a non-blocking wait and you are automatically resumed with the results when they finish.",
+		Name: mesnadaSpawnToolName,
+		Description: "Delegates a task to a subagent that runs with its own context and returns a result. Delegation has a cost: every subagent re-reads the context it needs and re-runs its own lookups, which is roughly 1.5x the cost of the lead doing a fact-finding task itself. It pays off for genuinely independent work that can run in parallel, or for keeping large reading and searching out of your own context. It does not pay off for work you can finish directly in a few steps, or for tasks whose next step depends on the answer.\n\n" +
+			"Brief the subagent as you would a colleague who has not seen this conversation: a self-contained goal, the context it needs (paths, decisions already taken, what is out of scope), constraints, and the output you expect (format, level of detail, what to report back). It cannot ask you follow-up questions while it runs.\n\n" +
+			"Simplest usage: provide only 'prompt'. The task runs with engine=pando using the currently active coder model, in the background. Engine, model and background only need to be set to override those defaults. When task_id is provided the task is reset and re-executed in place, keeping its ID so dependent tasks are unblocked.\n\n" +
+			"After spawning background work, mesnada_await registers a non-blocking wait and resumes you with the results when they finish, so you can end your turn instead of polling with mesnada_get_task or mesnada_list_tasks.",
 		Parameters: map[string]any{
 			"task_id": map[string]any{
 				"type":        "string",
@@ -816,9 +819,10 @@ func (t *MesnadaNoteTool) Run(ctx context.Context, params ToolCall) (ToolRespons
 func (t *MesnadaSwarmTool) Info() ToolInfo {
 	return ToolInfo{
 		Name: mesnadaSwarmToolName,
-		Description: "Create a coordinated multi-agent swarm for one goal: parallel worker agents, then a VERIFIER that gates the result, then a SYNTHESIZER that merges the verified outputs.\n\n" +
-			"The workers run in parallel and share a blackboard (see mesnada_note). The verifier reviews their handoffs and passes the gate only when the evidence satisfies the goal (else it reports the missing work). The synthesizer starts only after the verifier passes, and combines the results into the final deliverable.\n\n" +
-			"Use this instead of hand-wiring several mesnada_spawn_agent calls when a task benefits from fan-out + verification + merge. After creating the swarm, PREFER mesnada_await on the synthesizer id and end your turn.",
+		Description: "Create a coordinated multi-agent swarm for one goal: parallel worker agents, then a verifier that gates the result, then a synthesizer that merges the verified outputs.\n\n" +
+			"A swarm costs several subagent runs, each re-reading context and re-running its own lookups, so use it when the goal splits into independent parts that can run in parallel and the result needs checking before it is merged. For work you can finish directly, or a single delegated task, mesnada_spawn_agent or doing it yourself is cheaper.\n\n" +
+			"The workers run in parallel and share a blackboard (see mesnada_note). The verifier reviews their handoffs and passes the gate only when the evidence satisfies the goal (otherwise it reports the missing work). The synthesizer starts only after the verifier passes and combines the results into the final deliverable. Give the goal and each worker prompt as self-contained briefs: context, constraints and the output expected, since the agents do not see this conversation.\n\n" +
+			"After creating the swarm, mesnada_await on the synthesizer id lets you end your turn and resume when it finishes.",
 		Parameters: map[string]any{
 			"goal": map[string]any{
 				"type":        "string",

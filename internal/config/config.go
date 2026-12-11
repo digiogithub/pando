@@ -137,6 +137,72 @@ type Agent struct {
 	// as the fallback. Only honoured for the persona-selector agent (cleared
 	// with a warning on any other agent); default false.
 	UseDecisionModel bool `json:"useDecisionModel,omitempty"`
+	// MaxSteps caps the model requests of one run (a step is one request, with
+	// its tool calls). 0 = default: unlimited for the interactive coder,
+	// DefaultUnattendedMaxSteps for non-interactive runs and non-coder agents.
+	// Negative = unlimited everywhere. On the final step the model is told to
+	// wrap up and tool calls are refused.
+	MaxSteps int `json:"maxSteps,omitempty"`
+	// CompletionCheck is the single end-of-run check: "off" (default) or
+	// "light" (one reminder when the run ends with unfinished todo items).
+	CompletionCheck string `json:"completionCheck,omitempty"`
+	// RunEndCompactThreshold is the context usage fraction (0.0-1.0) above
+	// which a finished run compacts in the background while the prompt cache is
+	// warm. 0 = default (0.70); negative disables.
+	RunEndCompactThreshold float64 `json:"runEndCompactThreshold,omitempty"`
+	// ElapsedNoticeMinutes adds a wall-time <system-update> to long runs every N
+	// minutes. 0 = off.
+	ElapsedNoticeMinutes int `json:"elapsedNoticeMinutes,omitempty"`
+}
+
+// DefaultUnattendedMaxSteps is the step cap applied to non-interactive runs and
+// to non-coder agents when MaxSteps is 0. Unattended runs have no user to
+// interrupt a runaway loop, so they get a generous but finite bound.
+const DefaultUnattendedMaxSteps = 200
+
+// CompletionCheck values.
+const (
+	CompletionCheckOff   = "off"
+	CompletionCheckLight = "light"
+)
+
+// DefaultRunEndCompactThreshold is the usage fraction that triggers background
+// compaction when a run ends.
+const DefaultRunEndCompactThreshold = 0.70
+
+// ResolveMaxSteps returns the effective step cap of a run; 0 means unlimited.
+func ResolveMaxSteps(name AgentName, a Agent, nonInteractive bool) int {
+	switch {
+	case a.MaxSteps > 0:
+		return a.MaxSteps
+	case a.MaxSteps < 0:
+		return 0
+	case nonInteractive || name != AgentCoder:
+		return DefaultUnattendedMaxSteps
+	}
+	return 0
+}
+
+// ResolveCompletionCheck returns the normalized completion check mode.
+func ResolveCompletionCheck(a Agent) string {
+	if strings.EqualFold(strings.TrimSpace(a.CompletionCheck), CompletionCheckLight) {
+		return CompletionCheckLight
+	}
+	return CompletionCheckOff
+}
+
+// ResolveRunEndCompactThreshold returns the background-compaction threshold, or
+// 0 when disabled.
+func ResolveRunEndCompactThreshold(a Agent) float64 {
+	switch {
+	case a.RunEndCompactThreshold < 0:
+		return 0
+	case a.RunEndCompactThreshold == 0:
+		return DefaultRunEndCompactThreshold
+	case a.RunEndCompactThreshold > 1:
+		return 1
+	}
+	return a.RunEndCompactThreshold
 }
 
 // Provider defines configuration for an LLM provider.
@@ -1325,6 +1391,30 @@ type ProviderAccount struct {
 	// gateway resolves such ids itself, so Pando must neither reject them as
 	// unsupported nor guess their reasoning controls. See passthrough.go.
 	PassthroughModels []string `json:"passthroughModels,omitempty" toml:"passthroughModels,omitempty"`
+	// OpenAIResponsesAPI forces the OpenAI Responses API on (true) or off
+	// (false) for this account; nil keeps the automatic choice per model.
+	OpenAIResponsesAPI *bool `json:"openaiResponsesApi,omitempty" toml:"openaiResponsesApi,omitempty"`
+	// OpenAIVerbosity sets the Responses API text verbosity ("low", "medium",
+	// "high", or "off" to omit it); empty keeps the provider default.
+	OpenAIVerbosity string `json:"openaiVerbosity,omitempty" toml:"openaiVerbosity,omitempty"`
+	// AnthropicContextManagement enables Anthropic server-side context editing
+	// (clear_tool_uses) for this account. Off by default; ignored on Bedrock and
+	// on models that do not support it.
+	AnthropicContextManagement *AnthropicContextManagementConfig `json:"anthropicContextManagement,omitempty" toml:"anthropicContextManagement,omitempty"`
+	// AnthropicCacheTTL1h makes prompt-cache breakpoints use the 1 hour TTL.
+	// Off by default (5 minute TTL).
+	AnthropicCacheTTL1h bool `json:"anthropicCacheTtl1h,omitempty" toml:"anthropicCacheTtl1h,omitempty"`
+}
+
+// AnthropicContextManagementConfig tunes Anthropic context editing. Zero
+// values select the provider defaults (trigger at 70% of the context window,
+// keep the 5 most recent tool uses, default exclusion list).
+type AnthropicContextManagementConfig struct {
+	Enabled            bool     `json:"enabled" toml:"enabled"`
+	TriggerFraction    float64  `json:"triggerFraction,omitempty" toml:"triggerFraction,omitempty"`
+	KeepToolUses       int      `json:"keepToolUses,omitempty" toml:"keepToolUses,omitempty"`
+	ClearAtLeastTokens int      `json:"clearAtLeastTokens,omitempty" toml:"clearAtLeastTokens,omitempty"`
+	ExcludeTools       []string `json:"excludeTools,omitempty" toml:"excludeTools,omitempty"`
 }
 
 // Config is the main configuration structure for the application.
@@ -1380,12 +1470,15 @@ type Config struct {
 	// must not walk: plain directory names or doublestar globs relative to the
 	// workspace root, e.g. "mobile-app/www/svg" or "**/generated". Added on top
 	// of the built-in defaults and .gitignore.
-	WatchExclude      []string                `json:"watchExclude,omitempty" toml:"WatchExclude"`
-	Agents            map[AgentName]Agent     `json:"agents,omitempty"`
-	Debug             bool                    `json:"debug,omitempty"`
-	LogFile           string                  `json:"logFile,omitempty"`
-	DebugLSP          bool                    `json:"debugLSP,omitempty"`
-	ContextPaths      []string                `json:"contextPaths,omitempty"`
+	WatchExclude []string            `json:"watchExclude,omitempty" toml:"WatchExclude"`
+	Agents       map[AgentName]Agent `json:"agents,omitempty"`
+	Debug        bool                `json:"debug,omitempty"`
+	LogFile      string              `json:"logFile,omitempty"`
+	DebugLSP     bool                `json:"debugLSP,omitempty"`
+	ContextPaths []string            `json:"contextPaths,omitempty"`
+	// EditTools selects which file-editing tools are advertised to the model:
+	// "auto" (default, per model family), "both", "edit" or "patch".
+	EditTools         string                  `json:"editTools,omitempty" toml:"EditTools,omitempty"`
 	Skills            SkillsConfig            `json:"skills,omitempty"`
 	SkillsCatalog     SkillsCatalogConfig     `json:"skillsCatalog,omitempty"`
 	TUI               TUIConfig               `json:"tui"`
@@ -2084,6 +2177,28 @@ func AgentExposesContextControls(name AgentName) bool {
 	return name == AgentCoder
 }
 
+// IsUtilityRole reports whether the agent is a small single-purpose helper
+// call (title, persona selector, cli-assist, context enricher, summarizer, task).
+func IsUtilityRole(name AgentName) bool {
+	switch name {
+	case AgentTitle, AgentPersonaSelector, AgentCLIAssist, AgentContextEnricher, AgentSummarizer, AgentTask:
+		return true
+	}
+	return false
+}
+
+// alwaysThinkingUtilityFloor is the minimum automatic output budget of a
+// utility role on a model that reasons on every request: the reasoning shares
+// max_tokens with the reply, and the budgets of AutoBudgetByRole assume
+// thinking is off. Summarizer and task write long outputs and get more room.
+func alwaysThinkingUtilityFloor(name AgentName) int64 {
+	switch name {
+	case AgentSummarizer, AgentTask:
+		return 16_000
+	}
+	return 4096
+}
+
 // roleCeilingTokens returns the hard upper guardrail for output tokens per agent role.
 func roleCeilingTokens(name AgentName) int64 {
 	switch name {
@@ -2141,12 +2256,25 @@ func ResolveAgentMaxTokens(name AgentName, agentCfg Agent, model models.Model) i
 		if name == AgentCoder {
 			budget = coderAutoBudget(model)
 		}
+		// Utility roles on always-thinking models: the reply shares max_tokens
+		// with the reasoning, so lift the thinking-off budget (and its ceiling).
+		if IsUtilityRole(name) && models.AnthropicThinkingAlwaysOn(model.APIModel) {
+			// The floor deliberately exceeds the thinking-off role ceilings.
+			return clampToModelOutput(max(budget, alwaysThinkingUtilityFloor(name)), model)
+		}
 	}
 	if model.DefaultMaxTokens > 0 && budget > model.DefaultMaxTokens {
 		budget = model.DefaultMaxTokens
 	}
 	if ceiling := roleCeilingTokens(name); ceiling > 0 && budget > ceiling {
 		budget = ceiling
+	}
+	return budget
+}
+
+func clampToModelOutput(budget int64, model models.Model) int64 {
+	if model.DefaultMaxTokens > 0 && budget > model.DefaultMaxTokens {
+		return model.DefaultMaxTokens
 	}
 	return budget
 }
@@ -6012,6 +6140,14 @@ func UpdateAgent(agentName AgentName, agent Agent) error {
 	}
 
 	oldAgent, hadAgent := cfg.Agents[agentName]
+	// Harness knobs are not carried by the settings payloads (TUI/WebUI): keep
+	// the configured values instead of resetting them on every save.
+	if hadAgent {
+		agent.MaxSteps = oldAgent.MaxSteps
+		agent.CompletionCheck = oldAgent.CompletionCheck
+		agent.RunEndCompactThreshold = oldAgent.RunEndCompactThreshold
+		agent.ElapsedNoticeMinutes = oldAgent.ElapsedNoticeMinutes
+	}
 	cfg.Agents[agentName] = agent
 
 	if err := updateCfgFile(func(config *Config) {

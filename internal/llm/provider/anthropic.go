@@ -36,6 +36,10 @@ type anthropicOptions struct {
 	disableCache    bool
 	thinkingMode    config.ThinkingMode
 	reasoningEffort string
+	// cacheTTL1h switches every cache breakpoint to the 1 hour TTL.
+	cacheTTL1h bool
+	// contextManagement configures optional server-side context editing.
+	contextManagement AnthropicContextManagement
 }
 
 type AnthropicOption func(*anthropicOptions)
@@ -49,6 +53,14 @@ type anthropicClient struct {
 	// image is uploaded once and referenced by file_id across turns (beta path).
 	fileIDMu    sync.Mutex
 	fileIDCache map[string]string
+
+	// betaHeader is the client-level anthropic-beta value ("" when none was set).
+	betaHeader string
+
+	// lastHistory remembers per-session message fingerprints of the previous
+	// request so thinking replay can require an append-only history.
+	historyMu   sync.Mutex
+	lastHistory map[string][]string
 }
 
 type AnthropicClient ProviderClient
@@ -152,6 +164,21 @@ func claudeCodeHeaders(betaHeader string) []option.RequestOption {
 	return headers
 }
 
+// anthropicBaseBetaHeader returns the client-level anthropic-beta list for a
+// model.
+func anthropicBaseBetaHeader(apiModel string) string {
+	var flags []string
+	if !models.AnthropicCapabilitiesFor(apiModel).AdaptiveThinking {
+		flags = append(flags, "interleaved-thinking-2025-05-14")
+	}
+	flags = append(flags,
+		"context-1m-2025-08-07",
+		"prompt-caching-scope-2026-01-05",
+		"redact-thinking-2026-02-12",
+	)
+	return strings.Join(flags, ",")
+}
+
 func newAnthropicClient(opts providerClientOptions) AnthropicClient {
 	anthropicOpts := anthropicOptions{
 		reasoningEffort: "medium",
@@ -165,11 +192,16 @@ func newAnthropicClient(opts providerClientOptions) AnthropicClient {
 	// Claude Code's getAllModelBetas() for Claude 4+ interactive sessions.
 	// Removed: fine-grained-tool-streaming-2025-05-14 (no longer in Claude Code).
 	// Added:   context-1m-2025-08-07           (1M-context models)
-	//          context-management-2025-06-27    (thinking preservation, Claude 4+)
+	//          context-management-2025-06-27    (only when context management is enabled)
 	//          prompt-caching-scope-2026-01-05  (always sent for firstParty; no-op without scope)
 	//          redact-thinking-2026-02-12       (return redacted_thinking stubs, reduces bandwidth)
-	anthropicBetaHeader := "claude-code-20250219,interleaved-thinking-2025-05-14,context-1m-2025-08-07,context-management-2025-06-27,prompt-caching-scope-2026-01-05,redact-thinking-2026-02-12"
+	// Per-model: interleaved-thinking is implied on adaptive-thinking models
+	// (the docs say to drop it), and context-management is added per request
+	// only when context management is enabled (see requestBetaHeader).
+	anthropicBetaHeader := anthropicBaseBetaHeader(opts.model.APIModel)
+	betaHeaderInUse := ""
 	if opts.apiKey != "" {
+		betaHeaderInUse = anthropicBetaHeader
 		anthropicClientOptions = append(anthropicClientOptions, option.WithAPIKey(opts.apiKey))
 		anthropicClientOptions = append(anthropicClientOptions, claudeCodeHeaders(anthropicBetaHeader)...)
 	}
@@ -207,23 +239,29 @@ func newAnthropicClient(opts providerClientOptions) AnthropicClient {
 		providerOptions: opts,
 		options:         anthropicOpts,
 		client:          client,
+		betaHeader:      betaHeaderInUse,
 	}
 }
 
-func (a *anthropicClient) convertMessages(messages []message.Message) (anthropicMessages []anthropic.MessageParam) {
-	for i, msg := range messages {
-		cache := false
-		if i > len(messages)-3 {
-			cache = true
+func (a *anthropicClient) convertMessages(messages []message.Message) []anthropic.MessageParam {
+	return a.convertMessagesWith(messages, replayAll)
+}
+
+// convertMessagesWith converts history to Anthropic params. mode controls
+// which assistant turns get their stored thinking blocks sent back.
+func (a *anthropicClient) convertMessagesWith(messages []message.Message, mode replayMode) (anthropicMessages []anthropic.MessageParam) {
+	defer func() {
+		a.markTailCache(anthropicMessages)
+		if a.plan().caps.NoPrefill && len(anthropicMessages) > 0 &&
+			anthropicMessages[len(anthropicMessages)-1].Role == anthropic.MessageParamRoleAssistant {
+			logging.Warn("Trailing assistant message rejected by this model (no prefill); appending a user turn")
+			anthropicMessages = append(anthropicMessages, anthropic.NewUserMessage(anthropic.NewTextBlock(continuePrefill)))
 		}
+	}()
+	for mi, msg := range messages {
 		switch msg.Role {
 		case message.User:
 			content := anthropic.NewTextBlock(msg.Content().String())
-			if cache && !a.options.disableCache {
-				content.OfText.CacheControl = anthropic.CacheControlEphemeralParam{
-					Type: "ephemeral",
-				}
-			}
 			var contentBlocks []anthropic.ContentBlockParamUnion
 			contentBlocks = append(contentBlocks, content)
 			for _, binaryContent := range msg.BinaryContent() {
@@ -235,19 +273,24 @@ func (a *anthropicClient) convertMessages(messages []message.Message) (anthropic
 
 		case message.Assistant:
 			blocks := []anthropic.ContentBlockParamUnion{}
-			if msg.Content().String() != "" {
-				content := anthropic.NewTextBlock(msg.Content().String())
-				if cache && !a.options.disableCache {
-					content.OfText.CacheControl = anthropic.CacheControlEphemeralParam{
-						Type: "ephemeral",
+			rb := a.replayBlocksForMode(messages, mi, mode)
+			calls := msg.ToolCalls()
+			text := msg.Content().String()
+			for _, part := range assistantPartOrder(rb, text != "", len(calls)) {
+				switch part.kind {
+				case 'T':
+					if b := rb[part.index]; b.Type == "redacted" {
+						blocks = append(blocks, anthropic.NewRedactedThinkingBlock(b.Data))
+					} else {
+						blocks = append(blocks, anthropic.NewThinkingBlock(b.Signature, b.Thinking))
 					}
+				case 'X':
+					blocks = append(blocks, anthropic.NewTextBlock(text))
+				case 'U':
+					toolCall := calls[part.index]
+					inputMap := sanitizeToolCallArgumentsMap(toolCall.Name, toolCall.Input)
+					blocks = append(blocks, anthropic.NewToolUseBlock(toolCall.ID, inputMap, toolCall.Name))
 				}
-				blocks = append(blocks, content)
-			}
-
-			for _, toolCall := range msg.ToolCalls() {
-				inputMap := sanitizeToolCallArgumentsMap(toolCall.Name, toolCall.Input)
-				blocks = append(blocks, anthropic.NewToolUseBlock(toolCall.ID, inputMap, toolCall.Name))
 			}
 
 			if len(blocks) == 0 {
@@ -326,22 +369,56 @@ func (a *anthropicClient) finishReason(reason string) message.FinishReason {
 		return message.FinishReasonToolUse
 	case "stop_sequence":
 		return message.FinishReasonEndTurn
+	case "refusal":
+		return message.FinishReasonRefusal
+	case "pause_turn":
+		return message.FinishReasonPauseTurn
+	case "model_context_window_exceeded":
+		return message.FinishReasonContextExceeded
 	default:
 		return message.FinishReasonUnknown
 	}
 }
 
+// stopDetailsText extracts the refusal category and explanation from the raw
+// JSON of a message or message_delta (the SDK v1.4.0 has no typed stop_details
+// field). Server-side fallbacks (the "fallbacks" request field) are not used:
+// the SDK has no type for them and the fallback target is the owner's choice.
+func stopDetailsText(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	var env struct {
+		StopDetails *struct {
+			Category    string `json:"category"`
+			Explanation string `json:"explanation"`
+		} `json:"stop_details"`
+	}
+	if err := json.Unmarshal([]byte(raw), &env); err != nil || env.StopDetails == nil {
+		return ""
+	}
+	d := env.StopDetails
+	switch {
+	case d.Category != "" && d.Explanation != "":
+		return d.Category + ": " + d.Explanation
+	case d.Category != "":
+		return d.Category
+	default:
+		return d.Explanation
+	}
+}
+
 func (a *anthropicClient) preparedMessages(messages []anthropic.MessageParam, tools []anthropic.ToolUnionParam) anthropic.MessageNewParams {
 	var thinkingParam anthropic.ThinkingConfigParamUnion
+	plan := a.plan()
 	temperature := anthropic.Float(0)
-	if budgetTokens := thinkingBudgetTokens(a.options.thinkingMode, a.options.reasoningEffort, a.providerOptions.maxTokens); budgetTokens > 0 {
-		if !isAdaptiveThinkingModel(a.providerOptions.model.APIModel) {
-			thinkingParam = anthropic.ThinkingConfigParamOfEnabled(budgetTokens)
+	if plan.thinkingActive {
+		if !plan.adaptive {
+			thinkingParam = anthropic.ThinkingConfigParamOfEnabled(plan.budget)
 		}
 		temperature = anthropic.Float(1)
 	}
-
-	return anthropic.MessageNewParams{
+	params := anthropic.MessageNewParams{
 		Model:       anthropic.Model(a.providerOptions.model.APIModel),
 		MaxTokens:   a.providerOptions.maxTokens,
 		Temperature: temperature,
@@ -357,13 +434,19 @@ func (a *anthropicClient) preparedMessages(messages []anthropic.MessageParam, to
 			},
 		},
 	}
+	if plan.caps.NoSampling {
+		// temperature/top_p/top_k are rejected on these models.
+		params.Temperature = anthropic.MessageNewParams{}.Temperature
+	}
+	return params
 }
 
 func (a *anthropicClient) send(ctx context.Context, messages []message.Message, tools []toolsPkg.BaseTool) (resposne *ProviderResponse, err error) {
 	if a.useBetaAPI() {
 		return a.sendBeta(ctx, messages, tools)
 	}
-	preparedMessages := a.preparedMessages(a.convertMessages(messages), a.convertTools(tools))
+	mode := a.thinkingReplayMode(ctx, messages)
+	preparedMessages := a.preparedMessages(a.convertMessagesWith(messages, mode), a.convertTools(tools))
 	requestOptions := a.thinkingRequestOptions()
 	cfg := config.Get()
 	if cfg.Debug {
@@ -382,6 +465,17 @@ func (a *anthropicClient) send(ctx context.Context, messages []message.Message, 
 		// If there is an error we are going to see if we can retry the call
 		if err != nil {
 			logging.Error("Error in Anthropic API call", "error", err)
+
+			// Invalid thinking signature / history-editing check: retry with the
+			// replay degraded (all -> in-flight turn only -> none), see replayMode.
+			if mode != replayNone && isThinkingReplayError(err) && containsThinking(preparedMessages.Messages) {
+				logging.Warn("Anthropic rejected replayed thinking blocks; retrying with less thinking replay", "error", err)
+				mode, preparedMessages.Messages = degradeReplay(mode, countThinking(preparedMessages.Messages), func(m replayMode) ([]anthropic.MessageParam, int) {
+					out := a.convertMessagesWith(messages, m)
+					return out, countThinking(out)
+				})
+				continue
+			}
 
 			// Context-window overflow: adjust max_tokens and retry immediately.
 			if inputTokens, contextLimit, ok := parseContextOverflowError(err); ok {
@@ -435,7 +529,8 @@ func (a *anthropicClient) stream(ctx context.Context, messages []message.Message
 	if a.useBetaAPI() {
 		return a.streamBeta(ctx, messages, tools)
 	}
-	preparedMessages := a.preparedMessages(a.convertMessages(messages), a.convertTools(tools))
+	mode := a.thinkingReplayMode(ctx, messages)
+	preparedMessages := a.preparedMessages(a.convertMessagesWith(messages, mode), a.convertTools(tools))
 	requestOptions := a.thinkingRequestOptions()
 	cfg := config.Get()
 
@@ -468,6 +563,7 @@ func (a *anthropicClient) stream(ctx context.Context, messages []message.Message
 				requestOptions...,
 			)
 			accumulatedMessage := anthropic.Message{}
+			stopDetails := ""
 
 			currentToolCallID := ""
 			for anthropicStream.Next() {
@@ -484,13 +580,17 @@ func (a *anthropicClient) stream(ctx context.Context, messages []message.Message
 						eventChan <- ProviderEvent{Type: EventContentStart}
 					} else if event.ContentBlock.Type == "tool_use" {
 						currentToolCallID = event.ContentBlock.ID
+						startCall := &message.ToolCall{
+							ID:       event.ContentBlock.ID,
+							Name:     event.ContentBlock.Name,
+							Finished: false,
+						}
+						if blocks := thinkingBlocksBeforeTool(accumulatedMessage, event.ContentBlock.ID); len(blocks) > 0 {
+							startCall.ThoughtSignature = encodeThinkingPayload(a.providerOptions.model.APIModel, blocks)
+						}
 						eventChan <- ProviderEvent{
-							Type: EventToolUseStart,
-							ToolCall: &message.ToolCall{
-								ID:       event.ContentBlock.ID,
-								Name:     event.ContentBlock.Name,
-								Finished: false,
-							},
+							Type:     EventToolUseStart,
+							ToolCall: startCall,
 						}
 					}
 
@@ -530,6 +630,11 @@ func (a *anthropicClient) stream(ctx context.Context, messages []message.Message
 						eventChan <- ProviderEvent{Type: EventContentStop}
 					}
 
+				case anthropic.MessageDeltaEvent:
+					if d := stopDetailsText(event.Delta.RawJSON()); d != "" {
+						stopDetails = d
+					}
+
 				case anthropic.MessageStopEvent:
 					content := ""
 					for _, block := range accumulatedMessage.Content {
@@ -545,6 +650,7 @@ func (a *anthropicClient) stream(ctx context.Context, messages []message.Message
 							ToolCalls:    a.toolCalls(accumulatedMessage),
 							Usage:        a.usage(accumulatedMessage),
 							FinishReason: a.finishReason(string(accumulatedMessage.StopReason)),
+							StopDetails:  stopDetails,
 						},
 					}
 				}
@@ -557,6 +663,16 @@ func (a *anthropicClient) stream(ctx context.Context, messages []message.Message
 				}
 				close(eventChan)
 				return
+			}
+			// Invalid thinking signature / history-editing check: retry with the
+			// replay degraded (all -> in-flight turn only -> none), see replayMode.
+			if mode != replayNone && isThinkingReplayError(err) && containsThinking(preparedMessages.Messages) {
+				logging.Warn("Anthropic rejected replayed thinking blocks; retrying with less thinking replay", "error", err)
+				mode, preparedMessages.Messages = degradeReplay(mode, countThinking(preparedMessages.Messages), func(m replayMode) ([]anthropic.MessageParam, int) {
+					out := a.convertMessagesWith(messages, m)
+					return out, countThinking(out)
+				})
+				continue
 			}
 			// Context-window overflow: adjust max_tokens and restart stream immediately.
 			if inputTokens, contextLimit, ok := parseContextOverflowError(err); ok {
@@ -754,6 +870,12 @@ func (a *anthropicClient) shouldRetry(attempts int, err error) (bool, int64, err
 
 func (a *anthropicClient) toolCalls(msg anthropic.Message) []message.ToolCall {
 	var toolCalls []message.ToolCall
+	defer func() {
+		if len(toolCalls) > 0 {
+			attachThinking(toolCalls, encodeThinkingPayload(a.providerOptions.model.APIModel,
+				thinkingBlocksOfTurn(msg)))
+		}
+	}()
 
 	for _, block := range msg.Content {
 		switch variant := block.AsAny().(type) {
@@ -864,29 +986,6 @@ func thinkingBudgetTokens(mode config.ThinkingMode, reasoningEffort string, maxT
 	}
 }
 
-func isAdaptiveThinkingModel(apiModel string) bool {
-	switch strings.ToLower(apiModel) {
-	case "claude-sonnet-4-6", "claude-opus-4-6", "claude-sonnet-4.6", "claude-opus-4.6":
-		return true
-	default:
-		return false
-	}
-}
-
-func (a *anthropicClient) thinkingRequestOptions() []option.RequestOption {
-	if budgetTokens := thinkingBudgetTokens(a.options.thinkingMode, a.options.reasoningEffort, a.providerOptions.maxTokens); budgetTokens > 0 &&
-		isAdaptiveThinkingModel(a.providerOptions.model.APIModel) {
-		// anthropic-sdk-go v1.4.0 has no ThinkingConfigParamOfAdaptive helper yet.
-		return []option.RequestOption{
-			option.WithJSONSet("thinking", map[string]any{
-				"type": "adaptive",
-			}),
-		}
-	}
-
-	return nil
-}
-
 func WithAnthropicThinkingMode(mode config.ThinkingMode) AnthropicOption {
 	return func(options *anthropicOptions) {
 		options.thinkingMode = mode
@@ -906,4 +1005,30 @@ func WithAnthropicReasoningEffort(effort string) AnthropicOption {
 		}
 		options.reasoningEffort = defaultReasoningEffort
 	}
+}
+
+// countThinking counts thinking and redacted_thinking blocks in msgs.
+func countThinking(msgs []anthropic.MessageParam) int {
+	n := 0
+	for _, m := range msgs {
+		for _, b := range m.Content {
+			if b.OfThinking != nil || b.OfRedactedThinking != nil {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// containsThinking reports whether any message carries a thinking or
+// redacted_thinking block.
+func containsThinking(msgs []anthropic.MessageParam) bool {
+	for _, m := range msgs {
+		for _, b := range m.Content {
+			if b.OfThinking != nil || b.OfRedactedThinking != nil {
+				return true
+			}
+		}
+	}
+	return false
 }

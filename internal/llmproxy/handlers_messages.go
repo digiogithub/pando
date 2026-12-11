@@ -98,6 +98,8 @@ func anthropicStopReason(reason message.FinishReason, hasToolCalls bool) string 
 		return "max_tokens"
 	case message.FinishReasonEndTurn:
 		return "end_turn"
+	case message.FinishReasonRefusal:
+		return "refusal"
 	}
 	if hasToolCalls {
 		return "tool_use"

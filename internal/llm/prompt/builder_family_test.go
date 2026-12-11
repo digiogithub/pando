@@ -23,6 +23,42 @@ func TestBuilderFamilyTemplateSelection(t *testing.T) {
 			contains: "Claude 4",
 		},
 		{
+			name:     "claude-5-uses-family-template",
+			provider: "anthropic",
+			model:    "claude-opus-5-5",
+			contains: "Claude 5",
+		},
+		{
+			name:     "gpt-6-uses-family-template",
+			provider: "openai",
+			model:    "gpt-6.2",
+			contains: "GPT-6",
+		},
+		{
+			name:     "copilot-claude-5-falls-back-to-anthropic",
+			provider: "copilot",
+			model:    "claude-sonnet-5-5",
+			contains: "Claude 5",
+		},
+		{
+			name:     "copilot-gpt-5-falls-back-to-openai",
+			provider: "copilot",
+			model:    "gpt-5.4",
+			contains: "GPT-5",
+		},
+		{
+			name:     "bedrock-claude-4-falls-back-to-anthropic",
+			provider: "bedrock",
+			model:    "claude-sonnet-4-20250514",
+			contains: "Claude 4",
+		},
+		{
+			name:     "azure-o3-falls-back-to-openai",
+			provider: "azure",
+			model:    "o3",
+			contains: "Reasoning Model",
+		},
+		{
 			name:     "claude-3-uses-family-template",
 			provider: "anthropic",
 			model:    "claude-3-haiku-20240307",
@@ -84,4 +120,33 @@ func min(a, b int) int {
 		return a
 	}
 	return b
+}
+
+func TestToolGuidanceIsConditional(t *testing.T) {
+	render := func(d *PromptData) string {
+		d.WorkingDir, d.Platform, d.Date = "/test", "linux", "2026-12-11"
+		out, err := NewPromptBuilder("coder", "anthropic", d, nil).Build(context.Background())
+		require.NoError(t, err)
+		return out
+	}
+	none := render(&PromptData{})
+	assert.NotContains(t, none, "# Tool notes")
+
+	all := render(&PromptData{HasBash: true, HasEdit: true, HasPatch: true, HasToolSearch: true, HasCacheRead: true})
+	for _, want := range []string{"# Tool notes", "dedicated tools", "exact, unique match", "apply_patch V4A", "tool_search", "cache_read"} {
+		assert.Contains(t, all, want)
+	}
+
+	onlySearch := render(&PromptData{HasToolSearch: true})
+	assert.Contains(t, onlySearch, "tool_search")
+	assert.NotContains(t, onlySearch, "cache_read")
+	assert.NotContains(t, onlySearch, "dedicated tools")
+}
+
+func TestBuildPromptPassesModelToFamilyClassification(t *testing.T) {
+	out, err := BuildPrompt(context.Background(), "coder", "anthropic", nil,
+		WithEnvironment("/test", false, "linux", "2026-12-11"),
+		WithModel("claude-opus-5-5"))
+	require.NoError(t, err)
+	assert.Contains(t, out, "Claude 5")
 }

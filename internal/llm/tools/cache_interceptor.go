@@ -80,8 +80,8 @@ func InterceptToolResponse(
 		meta.TotalLines, meta.TotalBytes, cacheID, toolName,
 	))
 	sb.WriteString(fmt.Sprintf(
-		"[Showing lines 1-%d of %d. Use cache_read tool for more pages.]\n\n",
-		meta.ReturnedLines, meta.TotalLines,
+		"[Showing lines 1-%d of %d. Page with cache_read(cache_id=%q, offset=N, limit=200) using bounded ranges, or find content with cache_read(cache_id=%q, pattern=\"...\"). Avoid reading the whole output at once.]\n\n",
+		meta.ReturnedLines, meta.TotalLines, cacheID, cacheID,
 	))
 
 	// Add line-numbered preview
@@ -93,7 +93,7 @@ func InterceptToolResponse(
 	if meta.HasMore {
 		nextOffset := meta.ReturnedLines
 		sb.WriteString(fmt.Sprintf(
-			"\n[%d more lines available. Call: cache_read(cache_id=%q, offset=%d)]\n",
+			"\n[%d more lines available. Next page: cache_read(cache_id=%q, offset=%d, limit=200)]\n",
 			meta.TotalLines-meta.ReturnedLines, cacheID, nextOffset,
 		))
 	}

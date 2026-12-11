@@ -74,6 +74,9 @@ func renderMessage(msg string, isUser bool, isFocused bool, width int, info ...s
 }
 
 func renderUserMessage(msg message.Message, isFocused bool, width int, position int) uiMessage {
+	if msg.IsSystemUpdate() {
+		return renderSystemUpdateMessage(msg, width, position)
+	}
 	var styledAttachments []string
 	t := theme.CurrentTheme()
 	attachmentStyles := styles.BaseStyle().
@@ -106,6 +109,36 @@ func renderUserMessage(msg message.Message, isFocused bool, width int, position 
 		content:     content,
 	}
 	return userMsg
+}
+
+// renderSystemUpdateMessage renders a harness notice (<system-update>, stored
+// as a user message) as one muted, collapsed line instead of a user bubble.
+func renderSystemUpdateMessage(msg message.Message, width int, position int) uiMessage {
+	t := theme.CurrentTheme()
+	body := message.StripSystemUpdateTags(msg.Content().Text)
+	first := body
+	if i := strings.IndexByte(first, '\n'); i >= 0 {
+		first = first[:i]
+	}
+	line := "▸ harness notice: " + strings.TrimSpace(first)
+	if max := width - 4; max > 10 && lipgloss.Width(line) > max {
+		r := []rune(line)
+		if len(r) > max-1 {
+			line = string(r[:max-1]) + "…"
+		}
+	}
+	content := styles.BaseStyle().
+		Foreground(t.TextMuted()).
+		Italic(true).
+		PaddingLeft(1).
+		Render(line)
+	return uiMessage{
+		ID:          msg.ID,
+		messageType: userMessageType,
+		position:    position,
+		height:      lipgloss.Height(content),
+		content:     content,
+	}
 }
 
 // renderThinkingBlock renders a model's reasoning trace with a muted style
@@ -751,7 +784,7 @@ func normalizeUnixTimestamp(ts int64) int64 {
 // message's own creation time.
 func turnStartTime(allMessages []message.Message, msgIndex int, msg message.Message) int64 {
 	for i := msgIndex - 1; i >= 0 && i < len(allMessages); i-- {
-		if allMessages[i].Role == message.User {
+		if allMessages[i].Role == message.User && !allMessages[i].IsSystemUpdate() {
 			return allMessages[i].CreatedAt
 		}
 	}

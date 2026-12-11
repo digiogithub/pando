@@ -1278,7 +1278,7 @@ func (a *PandoACPAgent) mapFinishReasonToStopReason(finishReason message.FinishR
 		return acpsdk.StopReasonMaxTokens
 	case message.FinishReasonCanceled:
 		return acpsdk.StopReasonCancelled
-	case message.FinishReasonPermissionDenied:
+	case message.FinishReasonPermissionDenied, message.FinishReasonRefusal:
 		return acpsdk.StopReasonRefusal
 	case message.FinishReasonError:
 		// An assistant message that finished with an error must not be presented

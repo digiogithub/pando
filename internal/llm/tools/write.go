@@ -41,32 +41,12 @@ const (
 	WriteToolName    = "write"
 	writeDescription = `File writing tool that creates or updates files in the filesystem, allowing you to save or modify text content.
 
-WHEN TO USE THIS TOOL:
-- Use when you need to create a new file
-- Helpful for updating existing files with modified content
-- Perfect for saving generated code, configurations, or text data
+Use it to create a new file or to replace the whole content of an existing one; use the edit tool for partial changes.
 
-HOW TO USE:
-- Provide the path to the file you want to write
-- Include the content to be written to the file
-- The tool will create any necessary parent directories
-
-FEATURES:
-- Can create new files or overwrite existing ones
-- Creates parent directories automatically if they don't exist
-- Checks if the file has been modified since last read for safety
-- Avoids unnecessary writes when content hasn't changed
-
-LIMITATIONS:
-- You should read a file before writing to it to avoid conflicts
-- Cannot append to files (rewrites the entire file)
-
-
-TIPS:
-- Use the View tool first to examine existing files before modifying them
-- Use the LS tool to verify the correct location when creating new files
-- Combine with Glob and Grep tools to find and modify multiple files
-- Always include descriptive comments when making changes to existing code`
+Behavior:
+- Takes a file path and the full content; parent directories are created automatically.
+- Overwrites an existing file entirely and cannot append. Read an existing file with the view tool first: the write is refused if the file changed since you last read it.
+- Skips the write when the content is unchanged.`
 )
 
 func NewWriteTool(lspProvider LSPProvider, permissions permission.Service, files history.Service) BaseTool {

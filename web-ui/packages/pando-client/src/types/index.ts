@@ -106,6 +106,8 @@ export interface Message {
   notice?: boolean
   /** i18n key of a client-side notice whose text is translated at render time. */
   noticeKey?: string
+  /** True for user-role harness notices (`<system-update>`); rendered as a muted collapsed row. */
+  systemUpdate?: boolean
 }
 
 export interface FileNode {

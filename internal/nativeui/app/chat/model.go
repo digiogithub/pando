@@ -738,6 +738,13 @@ func FoldHistory(msgs []client.Message) []*Item {
 		ts := time.Unix(m.CreatedAt, 0)
 		switch m.Role {
 		case client.RoleUser:
+			// Harness notices (<system-update>) are stored as user messages;
+			// show them as a muted one-line notice, not as a user bubble.
+			if body, ok := systemUpdateBody(m.Text()); ok {
+				first, _, _ := strings.Cut(body, "\n")
+				out = append(out, &Item{Kind: ItemNotice, Text: "Harness notice: " + strings.TrimSpace(first), Done: true, Time: ts})
+				continue
+			}
 			it := &Item{Kind: ItemUser, Text: m.Text(), Done: true, Time: ts}
 			for _, p := range m.Parts {
 				switch p.Kind {
@@ -807,4 +814,15 @@ func FoldHistory(msgs []client.Message) []*Item {
 		}
 	}
 	return out
+}
+
+// systemUpdateBody reports whether text is a <system-update> harness notice
+// and returns its body without the envelope.
+func systemUpdateBody(text string) (string, bool) {
+	t := strings.TrimSpace(text)
+	if !strings.HasPrefix(t, "<system-update>") || !strings.HasSuffix(t, "</system-update>") {
+		return "", false
+	}
+	t = strings.TrimSuffix(strings.TrimPrefix(t, "<system-update>"), "</system-update>")
+	return strings.TrimSpace(t), true
 }

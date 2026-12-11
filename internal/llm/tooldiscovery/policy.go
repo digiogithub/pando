@@ -31,7 +31,7 @@ func DefaultPolicyConfig() PolicyConfig {
 	// Start with the canonical core tools that must always be visible.
 	coreTools := []string{
 		"bash", "edit", "view", "glob", "grep", "write", "patch", "ls",
-		"cache_read", "cache_stats", "todo_write", "tool_search",
+		"cache_read", "cache_stats", tools.TodoWriteToolName, "tool_search",
 		"mcp_query_catalog", "mcp_call_tool",
 	}
 	// Append cross-model aliases so that if a model emits an alias name (e.g.
@@ -73,6 +73,17 @@ func NewSelectionPolicy(cfg PolicyConfig) *SelectionPolicy {
 // only way to reach them, so it is included even below the activation
 // threshold.
 func (p *SelectionPolicy) Apply(reg *Registry, toolSearch tools.BaseTool) []tools.BaseTool {
+	return p.apply(reg, toolSearch, reg.DiscoveredTools())
+}
+
+// ApplyForSession is Apply with the discovered set scoped to one session: only
+// tools that session surfaced are added, so one session's discoveries never
+// change another session's tool list (and its prompt cache prefix).
+func (p *SelectionPolicy) ApplyForSession(reg *Registry, toolSearch tools.BaseTool, sessionID string) []tools.BaseTool {
+	return p.apply(reg, toolSearch, reg.DiscoveredToolsFor(sessionID))
+}
+
+func (p *SelectionPolicy) apply(reg *Registry, toolSearch tools.BaseTool, discoveredTools []tools.BaseTool) []tools.BaseTool {
 	all := reg.All()
 	total := len(all)
 
@@ -92,23 +103,25 @@ func (p *SelectionPolicy) Apply(reg *Registry, toolSearch tools.BaseTool) []tool
 		visible = append(visible, toolSearch)
 	}
 
-	// Also add any session-discovered tools (from prior tool_search calls).
-	discovered := make(map[string]bool)
-	for _, t := range reg.DiscoveredTools() {
-		name := t.Info().Name
-		if !discovered[name] {
-			visible = append(visible, t)
-			discovered[name] = true
-		}
-	}
-
+	included := make(map[string]bool)
 	for _, e := range all {
 		name := e.Metadata.CanonicalName
-		if name == "tool_search" || discovered[name] {
+		if name == "tool_search" {
 			continue
 		}
 		if p.isNonDeferred(e) {
 			visible = append(visible, e.Tool)
+			included[name] = true
+		}
+	}
+
+	// Newly discovered tools go at the END, in discovery order, so earlier
+	// positions never shift when a tool is discovered (stable prompt prefix).
+	for _, t := range discoveredTools {
+		name := t.Info().Name
+		if !included[name] {
+			visible = append(visible, t)
+			included[name] = true
 		}
 	}
 

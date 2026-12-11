@@ -212,7 +212,7 @@ func (m *editorCmp) loadSessionHistory() []string {
 	}
 	var history []string
 	for _, msg := range msgs {
-		if msg.Role != message.User {
+		if msg.Role != message.User || msg.IsSystemUpdate() {
 			continue
 		}
 		if text := msg.Content().Text; text != "" {

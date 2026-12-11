@@ -33,7 +33,7 @@ func TestTemplateRegistryEmbedded(t *testing.T) {
 
 	expectedTemplates := []string{
 		"base/identity", "base/environment", "base/conventions",
-		"base/workflow", "base/tone", "base/tools_policy",
+		"base/workflow", "base/tool_guidance",
 		"agents/coder", "agents/task", "agents/planner",
 		"agents/explorer", "agents/title", "agents/summarizer",
 		"providers/anthropic", "providers/openai", "providers/gemini", "providers/ollama",

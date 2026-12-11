@@ -9,6 +9,7 @@ import (
 
 	"github.com/digiogithub/pando/internal/config"
 	_ "github.com/digiogithub/pando/internal/db"
+	"github.com/digiogithub/pando/internal/llm/models"
 	"github.com/digiogithub/pando/internal/llm/tools"
 	"github.com/digiogithub/pando/internal/mcpgateway"
 )
@@ -152,5 +153,117 @@ func TestApplyToolDiscovery_DisabledReturnsAll(t *testing.T) {
 	out := ApplyToolDiscovery(live, nil)
 	if len(out) != 1 || out[0].Info().Name != "bash" {
 		t.Fatalf("expected unchanged tool list, got %d tools", len(out))
+	}
+}
+
+// TestApplyToolDiscoveryForSession_ScopesDiscovered verifies that a tool
+// surfaced through tool_search in one session is visible there and only there,
+// both from ApplyToolDiscoveryForSession and from agent.toolsForSession.
+func TestApplyToolDiscoveryForSession_ScopesDiscovered(t *testing.T) {
+	prev := config.Get()
+	config.SetForTests(&config.Config{
+		ToolDiscovery: config.ToolDiscoveryConfig{
+			Enabled: true, Mode: "always", SearchLimit: 8, MaxDirectTools: 64,
+			DeferredSources: []string{"mcp"},
+		},
+	})
+	t.Cleanup(func() { config.SetForTests(prev) })
+	ResetSharedDiscoveryRegistry()
+	t.Cleanup(ResetSharedDiscoveryRegistry)
+
+	deferred := &discoveryStubTool{name: "github_create_issue"}
+	live := []tools.BaseTool{&discoveryStubTool{name: "bash"}, deferred}
+
+	has := func(list []tools.BaseTool, name string) bool {
+		for _, tl := range list {
+			if tl.Info().Name == name {
+				return true
+			}
+		}
+		return false
+	}
+
+	base := ApplyToolDiscoveryForSession(live, nil, "s1")
+	if has(base, "github_create_issue") {
+		t.Fatalf("deferred tool must be hidden before discovery, got %v", base)
+	}
+
+	SharedDiscoveryRegistry().MarkDiscoveredFor("s1", "github_create_issue")
+
+	if got := ApplyToolDiscoveryForSession(live, nil, "s1"); !has(got, "github_create_issue") {
+		t.Fatal("tool discovered in s1 must be visible in s1")
+	}
+	if got := ApplyToolDiscoveryForSession(live, nil, "s2"); has(got, "github_create_issue") {
+		t.Fatal("tool discovered in s1 must not leak into s2")
+	}
+	if got := ApplyToolDiscovery(live, nil); has(got, "github_create_issue") {
+		t.Fatal("session-less base set must not carry session discoveries")
+	}
+
+	a := &agent{tools: base}
+	if !has(a.toolsForSession("s1"), "github_create_issue") {
+		t.Fatal("toolsForSession(s1) must append the session's discovered tool")
+	}
+	if has(a.toolsForSession("s2"), "github_create_issue") {
+		t.Fatal("toolsForSession(s2) must not see s1's discovery")
+	}
+}
+
+// TestFindToolForCallExactBeforeAlias: an MCP tool literally named like a
+// cross-model alias must not be shadowed by the built-in alias target.
+func TestFindToolForCallExactBeforeAlias(t *testing.T) {
+	view := &discoveryStubTool{name: "view"}
+	mcpCat := &discoveryStubTool{name: "cat"}
+	list := []tools.BaseTool{view, mcpCat}
+
+	if got := findToolForCall(list, "cat"); got != tools.BaseTool(mcpCat) {
+		t.Fatalf("exact name must win over alias, got %v", got)
+	}
+	// Without an exact match the alias still resolves.
+	if got := findToolForCall([]tools.BaseTool{view}, "cat"); got != tools.BaseTool(view) {
+		t.Fatalf("alias fallback expected, got %v", got)
+	}
+	if got := findToolForCall(list, "nope"); got != nil {
+		t.Fatalf("unknown tool must be nil, got %v", got)
+	}
+}
+
+func TestAgentToolDescriptionHasNoDelegationMandate(t *testing.T) {
+	desc := (&agentTool{}).Info().Description
+	for _, banned := range []string{"strongly recommended", "whenever possible", "IMPORTANT", "MUST", "NEVER"} {
+		if strings.Contains(desc, banned) {
+			t.Errorf("agent tool description must not contain %q", banned)
+		}
+	}
+	for _, want := range []string{"costs", "brief"} {
+		if !strings.Contains(strings.ToLower(desc), want) {
+			t.Errorf("agent tool description should explain %q", want)
+		}
+	}
+}
+
+func TestUtilityRolesUseLowEffortOnAlwaysThinkingModels(t *testing.T) {
+	opus := models.Model{APIModel: "claude-opus-5-5", Provider: models.ProviderAnthropic, CanReason: true}
+	older := models.Model{APIModel: "claude-sonnet-4-5", Provider: models.ProviderAnthropic, CanReason: true}
+
+	for _, role := range []config.AgentName{config.AgentTitle, config.AgentPersonaSelector, config.AgentCLIAssist,
+		config.AgentContextEnricher, config.AgentSummarizer, config.AgentTask} {
+		if got := effectiveAnthropicEffort(role, opus, config.Agent{}, SessionLLMOverrides{}); got != "low" {
+			t.Errorf("%s on opus 5.5 effort = %q, want low", role, got)
+		}
+	}
+	// Explicit agent configuration wins.
+	if got := effectiveAnthropicEffort(config.AgentTask, opus, config.Agent{ReasoningEffort: "high"}, SessionLLMOverrides{}); got != "high" {
+		t.Errorf("explicit effort = %q, want high", got)
+	}
+	// The coder keeps the normal resolution.
+	if got, want := effectiveAnthropicEffort(config.AgentCoder, opus, config.Agent{}, SessionLLMOverrides{}),
+		effectiveReasoningEffort(opus, config.Agent{}, SessionLLMOverrides{}); got != want {
+		t.Errorf("coder effort = %q, want %q", got, want)
+	}
+	// Thinking-off-capable models are untouched.
+	if got, want := effectiveAnthropicEffort(config.AgentTitle, older, config.Agent{}, SessionLLMOverrides{}),
+		effectiveReasoningEffort(older, config.Agent{}, SessionLLMOverrides{}); got != want {
+		t.Errorf("older model effort = %q, want %q", got, want)
 	}
 }

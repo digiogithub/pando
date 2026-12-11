@@ -18,6 +18,11 @@ func TestResolveToolAlias(t *testing.T) {
 		{"list_directory", "ls"},
 		// Already canonical names should be returned unchanged.
 		{"view", "view"},
+		{"Bash", "bash"}, {"Read", "view"}, {"Edit", "edit"}, {"Write", "write"},
+		{"Grep", "grep"}, {"Glob", "glob"}, {"apply_patch", "patch"}, {"shell", "bash"},
+		{"str_replace_based_edit_tool", "edit"}, {"view_file", "view"}, {"read_file", "view"},
+		{"grep_search", "grep"}, {"list_dir", "ls"}, {"run_terminal_cmd", "bash"},
+		{"codebase_search", "code_hybrid_search"}, {"todo_write", "TodoWrite"},
 		{"edit", "edit"},
 		{"bash", "bash"},
 		// Unknown names should be returned unchanged.

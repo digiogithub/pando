@@ -959,7 +959,7 @@ const minUserTurns = 2
 func countUserMessages(msgs []message.Message) int {
 	n := 0
 	for _, m := range msgs {
-		if m.Role == message.User {
+		if m.Role == message.User && !m.IsSystemUpdate() {
 			n++
 		}
 	}
@@ -973,7 +973,7 @@ func messagesToInfo(msgs []message.Message) []messageInfo {
 	for _, m := range msgs {
 		info := messageInfo{
 			role:   m.Role,
-			isUser: m.Role == message.User,
+			isUser: m.Role == message.User && !m.IsSystemUpdate(),
 			text:   m.Content().Text,
 			finish: m.FinishReason(),
 		}
@@ -999,6 +999,12 @@ func transcriptChunks(msgs []message.Message, maxChunkChars int) []string {
 		var sb strings.Builder
 		switch m.Role {
 		case message.User:
+			if m.IsSystemUpdate() {
+				sb.WriteString("Harness notice: ")
+				sb.WriteString(message.StripSystemUpdateTags(m.Content().Text))
+				sb.WriteString("\n")
+				break
+			}
 			sb.WriteString("User: ")
 			sb.WriteString(m.Content().Text)
 			sb.WriteString("\n")

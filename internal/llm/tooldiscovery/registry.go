@@ -29,9 +29,10 @@ type Registry struct {
 	entries []*Entry
 	byName  map[string]*Entry // canonical name → entry
 	aliases map[string]string // alias → canonical name
-	// discovered tracks tool names made visible during the current session
-	// via tool_search results.
-	discovered map[string]bool
+	// discovered tracks, per session id, the tool names made visible via
+	// tool_search, in discovery order. Session "" holds discoveries made
+	// without a session id (legacy callers, tests).
+	discovered map[string][]string
 	// remoteExecutor runs catalog-only (Tool == nil) entries, typically wired
 	// to the MCP gateway.
 	remoteExecutor RemoteToolExecutor
@@ -42,7 +43,7 @@ func NewRegistry() *Registry {
 	return &Registry{
 		byName:     make(map[string]*Entry),
 		aliases:    make(map[string]string),
-		discovered: make(map[string]bool),
+		discovered: make(map[string][]string),
 	}
 }
 
@@ -210,7 +211,8 @@ func (r *Registry) ExecuteTool(ctx context.Context, nameOrAlias string, params m
 		return tools.NewTextErrorResponse(fmt.Sprintf("tool not found: %s", nameOrAlias)), nil
 	}
 
-	r.MarkDiscovered(entry.Metadata.CanonicalName)
+	sessionID, _ := tools.GetContextValues(ctx)
+	r.MarkDiscoveredFor(sessionID, entry.Metadata.CanonicalName)
 
 	if entry.Tool != nil {
 		input, err := json.Marshal(params)
@@ -270,27 +272,78 @@ func (r *Registry) AllTools() []tools.BaseTool {
 	return out
 }
 
-// MarkDiscovered marks a tool as discovered in the current session.
-func (r *Registry) MarkDiscovered(name string) {
+// MarkDiscovered marks a tool as discovered without a session scope.
+func (r *Registry) MarkDiscovered(name string) { r.MarkDiscoveredFor("", name) }
+
+// MarkDiscoveredFor marks a tool as discovered in one session. Discovery order
+// is kept so later visibility lists can append in a stable order.
+func (r *Registry) MarkDiscoveredFor(sessionID, name string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.discovered[name] = true
+	for _, n := range r.discovered[sessionID] {
+		if n == name {
+			return
+		}
+	}
+	r.discovered[sessionID] = append(r.discovered[sessionID], name)
 }
 
-// IsDiscovered reports whether a tool has been surfaced via tool_search.
+// IsDiscovered reports whether a tool was surfaced in any session.
 func (r *Registry) IsDiscovered(name string) bool {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return r.discovered[name]
+	for _, names := range r.discovered {
+		for _, n := range names {
+			if n == name {
+				return true
+			}
+		}
+	}
+	return false
 }
 
-// DiscoveredTools returns all live tools marked as discovered.
+// IsDiscoveredFor reports whether a tool was surfaced in the given session.
+func (r *Registry) IsDiscoveredFor(sessionID, name string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for _, n := range r.discovered[sessionID] {
+		if n == name {
+			return true
+		}
+	}
+	return false
+}
+
+// DiscoveredTools returns the live tools discovered in any session (the
+// process-wide view kept for callers that have no session id).
 func (r *Registry) DiscoveredTools() []tools.BaseTool {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
+	var names []string
+	seen := map[string]bool{}
+	for _, list := range r.discovered {
+		for _, n := range list {
+			if !seen[n] {
+				seen[n] = true
+				names = append(names, n)
+			}
+		}
+	}
+	return r.liveToolsLocked(names)
+}
+
+// DiscoveredToolsFor returns the live tools discovered in one session, in
+// discovery order.
+func (r *Registry) DiscoveredToolsFor(sessionID string) []tools.BaseTool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.liveToolsLocked(r.discovered[sessionID])
+}
+
+func (r *Registry) liveToolsLocked(names []string) []tools.BaseTool {
 	var out []tools.BaseTool
-	for _, e := range r.entries {
-		if e.Tool != nil && r.discovered[e.Metadata.CanonicalName] {
+	for _, n := range names {
+		if e, ok := r.byName[n]; ok && e.Tool != nil {
 			out = append(out, e.Tool)
 		}
 	}

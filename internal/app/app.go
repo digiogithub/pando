@@ -713,6 +713,7 @@ func New(ctx context.Context, conn *sql.DB, opts ...AppOptions) (*App, error) {
 			logging.Error("Failed to create mesnada orchestrator", "error", err)
 		} else {
 			app.MesnadaOrchestrator = orch
+			agent.RegisterSubagentLister(agent.SubagentListerFromOrchestrator(orch))
 			app.CronService = cronjob.NewService(orch, cfg.WorkingDir, nil)
 			if err := app.CronService.Start(ctx, cfg.CronJobs); err != nil {
 				logging.Error("Failed to start cronjob service", "error", err)

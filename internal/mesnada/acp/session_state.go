@@ -775,6 +775,11 @@ func (a *PandoACPAgent) streamSessionHistory(ctx context.Context, sessionID acps
 	for _, msg := range msgs {
 		switch msg.Role {
 		case message.User:
+			// Harness notices (<system-update>) are not user turns: never replay
+			// them to the client as if the user had typed them.
+			if msg.IsSystemUpdate() {
+				continue
+			}
 			// Send user message text parts
 			for _, part := range msg.Parts {
 				switch p := part.(type) {
