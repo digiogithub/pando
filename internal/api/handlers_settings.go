@@ -24,10 +24,12 @@ type SettingsResponse struct {
 	Debug            bool   `json:"debug"`
 	LogFile          string `json:"log_file,omitempty"`
 	AutoCompact      bool   `json:"auto_compact"`
-	SkillsEnabled    bool   `json:"skills_enabled"`
-	DataDirectory    string `json:"data_directory"`
-	ShowHiddenFiles  bool   `json:"show_hidden_files"`
-	NerdFonts        bool   `json:"nerd_fonts"`
+	// ContextStrategy is the global compaction strategy: compact | recall | hybrid.
+	ContextStrategy string `json:"context_strategy"`
+	SkillsEnabled   bool   `json:"skills_enabled"`
+	DataDirectory   string `json:"data_directory"`
+	ShowHiddenFiles bool   `json:"show_hidden_files"`
+	NerdFonts       bool   `json:"nerd_fonts"`
 	// DesktopTrayOnMinimizeClose sends the desktop window to the tray on
 	// minimise/close instead of the taskbar/Dock and quitting.
 	DesktopTrayOnMinimizeClose bool `json:"desktop_tray_on_minimize_close"`
@@ -112,6 +114,7 @@ type SettingsUpdateRequest struct {
 	Theme                      *string `json:"theme,omitempty"`
 	Debug                      *bool   `json:"debug,omitempty"`
 	AutoCompact                *bool   `json:"auto_compact,omitempty"`
+	ContextStrategy            *string `json:"context_strategy,omitempty"`
 	SkillsEnabled              *bool   `json:"skills_enabled,omitempty"`
 	ShowHiddenFiles            *bool   `json:"show_hidden_files,omitempty"`
 	NerdFonts                  *bool   `json:"nerd_fonts,omitempty"`
@@ -215,6 +218,7 @@ func buildSettingsResponse() (*SettingsResponse, error) {
 		Debug:                      cfg.Debug,
 		LogFile:                    cfg.LogFile,
 		AutoCompact:                cfg.AutoCompact,
+		ContextStrategy:            config.ResolveContextStrategy(cfg.ContextStrategy, config.Agent{}),
 		SkillsEnabled:              cfg.Skills.Enabled,
 		DataDirectory:              cfg.Data.Directory,
 		ShowHiddenFiles:            cfg.TUI.ShowHiddenFiles,
@@ -432,6 +436,19 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if _, err := config.RegenerateTelemetryID(); err != nil {
 			writeConfigError(w, http.StatusInternalServerError, "failed to regenerate telemetry debug id", err)
+			return
+		}
+	}
+
+	if req.ContextStrategy != nil {
+		switch strings.ToLower(strings.TrimSpace(*req.ContextStrategy)) {
+		case "", config.ContextStrategyCompact, config.ContextStrategyRecall, config.ContextStrategyHybrid:
+		default:
+			writeError(w, http.StatusBadRequest, "invalid context_strategy (expected compact, recall or hybrid)")
+			return
+		}
+		if err := config.UpdateContextStrategy(*req.ContextStrategy); err != nil {
+			writeConfigError(w, http.StatusInternalServerError, "failed to update context strategy", err)
 			return
 		}
 	}

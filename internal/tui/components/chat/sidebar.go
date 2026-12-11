@@ -20,6 +20,7 @@ import (
 	"github.com/digiogithub/pando/internal/mesnada/orchestrator"
 	"github.com/digiogithub/pando/internal/pubsub"
 	"github.com/digiogithub/pando/internal/session"
+	"github.com/digiogithub/pando/internal/sessioncron"
 	"github.com/digiogithub/pando/internal/tui/styles"
 	"github.com/digiogithub/pando/internal/tui/theme"
 )
@@ -167,6 +168,10 @@ func (m *sidebarCmp) View() string {
 		sections = append(sections, " ", todosView)
 	}
 
+	if cronView := m.scheduledSection(); cronView != "" {
+		sections = append(sections, " ", cronView)
+	}
+
 	sections = append(sections, " ", m.modifiedFiles())
 
 	innerWidth := m.width - 2 // account for the left/right padding below
@@ -242,6 +247,29 @@ func (m *sidebarCmp) todosSection() string {
 		rows = append(rows, row)
 	}
 
+	return lipgloss.JoinVertical(lipgloss.Left, rows...)
+}
+
+// scheduledSection lists the session's active cron jobs (cron_create, /loop).
+// Hidden when the feature is off or the session has none.
+func (m *sidebarCmp) scheduledSection() string {
+	svc := sessioncron.Default()
+	if svc == nil || m.session.ID == "" {
+		return ""
+	}
+	jobs := svc.List(m.session.ID)
+	if len(jobs) == 0 {
+		return ""
+	}
+	t := theme.CurrentTheme()
+	baseStyle := styles.BaseStyle()
+	innerWidth := m.width - 6
+
+	rows := []string{baseStyle.Foreground(t.Primary()).Bold(true).Render(fmt.Sprintf("Scheduled (%d)", len(jobs)))}
+	for _, j := range jobs {
+		label := fmt.Sprintf("%s %s · %s", j.ID, j.Schedule, j.NextFire.Local().Format("15:04"))
+		rows = append(rows, baseStyle.Foreground(t.Text()).Render(ansi.Truncate(label, innerWidth, "…")))
+	}
 	return lipgloss.JoinVertical(lipgloss.Left, rows...)
 }
 

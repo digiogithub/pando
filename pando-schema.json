@@ -928,6 +928,17 @@
       },
       "type": "object"
     },
+    "sessionCron": {
+      "description": "Session-scoped scheduled prompts (cron_create, cron_delete, cron_list, schedule_wakeup, /loop). Jobs live in memory only and fire when the session is idle. PANDO_DISABLE_SESSION_CRON=1 also turns it off",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "description": "Register the session cron tools and the /loop command",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
     "skills": {
       "description": "Skill discovery and prompt injection configuration",
       "properties": {

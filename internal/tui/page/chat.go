@@ -25,6 +25,7 @@ import (
 	"github.com/digiogithub/pando/internal/ponytail"
 	"github.com/digiogithub/pando/internal/pubsub"
 	"github.com/digiogithub/pando/internal/session"
+	"github.com/digiogithub/pando/internal/sessioncron"
 	"github.com/digiogithub/pando/internal/superpowers"
 	"github.com/digiogithub/pando/internal/tui/components/chat"
 	"github.com/digiogithub/pando/internal/tui/components/dialog"
@@ -888,6 +889,15 @@ func (p *ChatPageModel) sendMessageWithMetadata(text string, attachments []messa
 	if cmd, ok := p.handleLearningCommand(text); ok {
 		return cmd
 	}
+	// /loop schedules the prompt as a session cron job and runs it once now;
+	// /crons and /loop list|stop only manage jobs.
+	var loopCmd tea.Cmd
+	if cmd, runNow, ok := p.handleLoopCommand(text); ok {
+		if runNow == "" {
+			return cmd
+		}
+		loopCmd, text = cmd, runNow
+	}
 	// /improve-agents-md expands into a full instruction prompt that is then run
 	// as a normal agent turn (so it streams, steers, and persists like any other
 	// message). Replace the text and fall through to the normal Run/Steer flow.
@@ -913,7 +923,7 @@ func (p *ChatPageModel) sendMessageWithMetadata(text string, attachments []messa
 				return util.ReportError(err)
 			}
 		} else {
-			return util.ReportInfo("💬 Feedback queued — it will be injected at the next step.")
+			return tea.Batch(loopCmd, util.ReportInfo("💬 Feedback queued — it will be injected at the next step."))
 		}
 	}
 
@@ -929,7 +939,43 @@ func (p *ChatPageModel) sendMessageWithMetadata(text string, attachments []messa
 		}
 		return util.ReportError(err)
 	}
-	return tea.Batch(cmds...)
+	return tea.Batch(append(cmds, loopCmd)...)
+}
+
+// handleLoopCommand implements /loop [interval] <prompt>, /loop list|stop [id]
+// and /crons [cancel <id>]. For a start it returns the prompt to run now.
+func (p *ChatPageModel) handleLoopCommand(input string) (cmd tea.Cmd, runNow string, ok bool) {
+	line := strings.TrimSpace(input)
+	var args string
+	switch {
+	case line == "/loop" || strings.HasPrefix(line, "/loop "):
+		args = strings.TrimSpace(strings.TrimPrefix(line, "/loop"))
+	case line == "/crons" || strings.HasPrefix(line, "/crons "):
+		args = strings.TrimSpace(strings.TrimPrefix(line, "/crons"))
+		if args == "" {
+			args = "list"
+		}
+	default:
+		return nil, "", false
+	}
+	svc := sessioncron.Default()
+	if svc == nil {
+		return util.ReportWarn("Session cron is disabled (sessionCron.enabled or PANDO_DISABLE_SESSION_CRON)."), "", true
+	}
+	var cmds []tea.Cmd
+	if p.session.ID == "" {
+		c, err := p.ensureSession()
+		if err != nil {
+			return util.ReportError(err), "", true
+		}
+		cmds = append(cmds, c...)
+	}
+	out, err := svc.ExecuteLoop(p.session.ID, args)
+	if err != nil {
+		return tea.Batch(append(cmds, util.ReportWarn(err.Error()))...), "", true
+	}
+	cmds = append(cmds, util.CmdHandler(chat.NoticeMsg{Text: out.Message}))
+	return tea.Batch(cmds...), out.RunNow, true
 }
 
 func (p *ChatPageModel) SetSize(width, height int) tea.Cmd {

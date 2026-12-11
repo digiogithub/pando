@@ -43,6 +43,7 @@ const DELEGATION_NOTICE_KEYS: Partial<Record<SSEEvent['type'], string>> = {
   resurrected: 'chat.notice.resurrected',
   conclusion_queued: 'chat.notice.conclusionQueued',
   conclusion_injected: 'chat.notice.conclusionInjected',
+  scheduled_fire: 'chat.notice.scheduledFire',
 }
 
 /**
@@ -60,7 +61,7 @@ export function handleDelegationEvent(event: SSEEvent, fallbackSessionId: string
   // marker twice in front of the bubble being streamed into.
   const msgs = useSessionStore.getState().messages
   const before: Message | undefined = msgs[msgs.length - 2]
-  if (event.type === 'resurrected' && before?.notice && before.noticeKey === noticeKey) return true
+  if ((event.type === 'resurrected' || event.type === 'scheduled_fire') && before?.notice && before.noticeKey === noticeKey) return true
 
   useSessionStore.getState().insertBeforeLast({
     id: `notice-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,

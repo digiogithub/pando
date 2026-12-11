@@ -898,6 +898,28 @@ type ToolDiscoveryConfig struct {
 	DeferredSources []string `json:"deferredSources,omitempty" toml:"DeferredSources"`
 }
 
+// SessionCronConfig configures session-scoped scheduled prompts (cron_create,
+// cron_delete, cron_list, schedule_wakeup and /loop). See docs/session-cron.md.
+type SessionCronConfig struct {
+	// Enabled turns the feature on. Default true; nil inherits the default.
+	Enabled *bool `json:"enabled,omitempty" toml:"Enabled,omitempty"`
+}
+
+// SessionCronEnabled reports whether session cron is on: the config switch
+// (default true) and the PANDO_DISABLE_SESSION_CRON environment variable, which
+// wins when set to 1/true.
+func SessionCronEnabled() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("PANDO_DISABLE_SESSION_CRON"))) {
+	case "1", "true", "yes", "on":
+		return false
+	}
+	cfg := Get()
+	if cfg == nil || cfg.SessionCron.Enabled == nil {
+		return true
+	}
+	return *cfg.SessionCron.Enabled
+}
+
 // MCPGatewayConfig defines configuration for the MCP gateway subsystem.
 type MCPGatewayConfig struct {
 	Enabled            bool `json:"enabled,omitempty" toml:"Enabled"`
@@ -1520,7 +1542,9 @@ type Config struct {
 	AutoCompact   bool                `json:"autoCompact,omitempty"`
 	// ContextStrategy is the global default for agents.<name>.contextStrategy:
 	// compact (default), recall or hybrid.
-	ContextStrategy   string                  `json:"contextStrategy,omitempty"`
+	ContextStrategy string `json:"contextStrategy,omitempty"`
+	// SessionCron gates the session-scoped scheduler (cron_create & co, /loop).
+	SessionCron       SessionCronConfig       `json:"sessionCron,omitempty" toml:"SessionCron"`
 	Remembrances      RemembrancesConfig      `json:"remembrances,omitempty"`
 	Server            APIServerConfig         `json:"server,omitempty"`
 	Lua               LuaConfig               `json:"lua,omitempty"`
@@ -5417,6 +5441,32 @@ func UpdateAutoCompact(enabled bool) error {
 		return err
 	}
 
+	return nil
+}
+
+// UpdateContextStrategy updates the global context strategy ("compact",
+// "recall" or "hybrid"; empty resets to the default) and persists it. Per-agent
+// overrides (agents.<name>.contextStrategy) still win.
+func UpdateContextStrategy(strategy string) error {
+	if cfg == nil {
+		return fmt.Errorf("config not loaded")
+	}
+	v := strings.ToLower(strings.TrimSpace(strategy))
+	switch v {
+	case "":
+		v = ""
+	case ContextStrategyCompact, ContextStrategyRecall, ContextStrategyHybrid:
+	default:
+		return fmt.Errorf("invalid context strategy %q: must be one of compact, recall, hybrid", strategy)
+	}
+	old := cfg.ContextStrategy
+	cfg.ContextStrategy = v
+	if err := updateCfgFile(func(config *Config) {
+		config.ContextStrategy = v
+	}); err != nil {
+		cfg.ContextStrategy = old
+		return err
+	}
 	return nil
 }
 

@@ -61,6 +61,7 @@ import (
 	"github.com/digiogithub/pando/internal/savings"
 	"github.com/digiogithub/pando/internal/session"
 	sessionhistory "github.com/digiogithub/pando/internal/session/history"
+	"github.com/digiogithub/pando/internal/sessioncron"
 	"github.com/digiogithub/pando/internal/skills"
 	skillcatalog "github.com/digiogithub/pando/internal/skills/catalog"
 	"github.com/digiogithub/pando/internal/tui/styles"
@@ -137,6 +138,10 @@ type App struct {
 	// the agent draining them. Always non-nil; with nothing registered (TUI, CLI)
 	// resumed runs are drained by the agent exactly as before.
 	ResumeHandlers *agent.ResumeRegistry
+
+	// SessionCron is the in-process, session-scoped scheduler behind the
+	// cron_create tools and /loop. Nil when the feature is disabled.
+	SessionCron *sessioncron.Service
 
 	// acpResumeUnregister removes the in-app ACP server's resume handler.
 	acpResumeUnregister func()
@@ -899,6 +904,9 @@ func New(ctx context.Context, conn *sql.DB, opts ...AppOptions) (*App, error) {
 			app.delegationSupervisor.Start(ctx)
 		}
 	}
+
+	// Session-scoped scheduler (cron_create, schedule_wakeup, /loop).
+	app.startSessionCron(ctx)
 
 	// Initialize the global persona manager with built-in personas, then overlay
 	// any user-defined personas from the configured path. This is always done so
@@ -2558,6 +2566,7 @@ func (app *App) Shutdown() {
 	if app.delegationSupervisor != nil {
 		app.delegationSupervisor.Stop()
 	}
+	app.stopSessionCron()
 	if app.MesnadaOrchestrator != nil {
 		if err := app.MesnadaOrchestrator.Shutdown(); err != nil {
 			logging.Error("Failed to shutdown Mesnada orchestrator", "error", err)
@@ -2710,7 +2719,7 @@ func ForwardACPAgentEvents(ctx context.Context, realCh <-chan agent.AgentEvent) 
 			case agent.AgentEventTypeToolResult:
 				acpEv.Type = mesnadaACP.AgentEventTypeToolResult
 				acpEv.ToolResult = ev.ToolResult
-			case agent.AgentEventTypeResurrected, agent.AgentEventTypeConclusionInjected:
+			case agent.AgentEventTypeResurrected, agent.AgentEventTypeConclusionInjected, agent.AgentEventTypeScheduledFire:
 				// Visible markers for a delegation-driven turn: why the session
 				// woke, and that a subagent's result entered the running loop.
 				// ConclusionQueued is not mapped: it is broker-only and its

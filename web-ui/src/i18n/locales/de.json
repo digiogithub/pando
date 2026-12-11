@@ -400,7 +400,12 @@
       "toolDiscoveryModeOff": "Aus",
       "toolDiscoveryMaxDirectTools": "Max. direkte Werkzeuge",
       "toolDiscoverySearchLimit": "Werkzeugsuche-Limit",
-      "pandoVersion": "Pando-Version"
+      "pandoVersion": "Pando-Version",
+      "contextStrategy": "Kontextstrategie",
+      "contextStrategyDescription": "Wie ältere Unterhaltung verdichtet wird, wenn der Kontext voll ist. Einstellungen pro Agent (agents.<name>.contextStrategy) haben Vorrang.",
+      "contextStrategyCompact": "compact - Zusammenfassen (Standard): eine LLM-Zusammenfassung ersetzt ältere Nachrichten.",
+      "contextStrategyRecall": "recall - Abruf (experimentell): deterministischer Checkpoint + neueste Nachrichten wörtlich; ältere Details werden mit session_history abgerufen.",
+      "contextStrategyHybrid": "hybrid - Hybrid: kurze LLM-Zusammenfassung + Checkpoint."
     },
     "tokenOptimization": {
       "loading": "Token-Optimierungskonfiguration wird geladen…",
@@ -613,7 +618,13 @@
     "notice": {
       "resurrected": "Fortsetzung nach einer delegierten Aufgabe",
       "conclusionQueued": "Delegiertes Ergebnis eingereiht, es wird im nächsten Schritt eingefügt",
-      "conclusionInjected": "Delegiertes Ergebnis in den Lauf eingefügt"
+      "conclusionInjected": "Delegiertes Ergebnis in den Lauf eingefügt",
+      "scheduledFire": "Geplante Aufgabe ausgelöst"
+    },
+    "scheduled": {
+      "title": "Geplant",
+      "cancel": "Geplante Aufgabe abbrechen",
+      "next": "Nächste"
     },
     "info": {
       "show": "Infofenster anzeigen",

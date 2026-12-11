@@ -287,6 +287,7 @@ export function parseSSEPayload(eventType: SSEEvent['type'], raw: Record<string,
     case 'resurrected':
     case 'conclusion_queued':
     case 'conclusion_injected':
+    case 'scheduled_fire':
       base.session_id = typeof raw.session_id === 'string' ? raw.session_id : base.session_id
       base.message = typeof raw.message === 'string' ? raw.message : undefined
       break

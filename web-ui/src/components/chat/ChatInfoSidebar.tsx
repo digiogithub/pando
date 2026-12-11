@@ -4,10 +4,11 @@ import { useTranslation } from 'react-i18next'
 import clsx from 'clsx'
 import { Badge, IconButton } from '@/components/ui'
 import {
-  Bot, Code, FileCode, FolderOpen, Gauge, Info, ListChecks, PanelRight, PanelRightClose, Shield, type LucideIcon,
+  Bot, Clock, Code, FileCode, FolderOpen, Gauge, Info, ListChecks, PanelRight, PanelRightClose, Shield, X, type LucideIcon,
 } from '@/components/ui/icons'
 import { PlanStatusIcon } from './PlanView'
 import type { PlanEntry } from '@pando/client/hooks/useChat'
+import type { SessionCron } from '@pando/client/types'
 import { useSessionStore } from '@pando/client/stores/sessionStore'
 import { useFileChangesStore } from '@pando/client/stores/fileChangesStore'
 import { useLSPStore } from '@pando/client/stores/lspStore'
@@ -15,11 +16,14 @@ import { useOrchestratorStore } from '@pando/client/stores/orchestratorStore'
 import { useProjectStore } from '@pando/client/stores/projectStore'
 import { useLayoutStore } from '@pando/client/stores/layoutStore'
 import { useSandboxStore } from '@pando/client/stores/settingsStore'
+import { useSessionCronStore } from '@pando/client/stores/sessionCronStore'
 import { useVersionStore } from '@pando/client/stores/versionStore'
 import ExtensionSlot from '@/components/extensions/ExtensionSlot'
 
 /** Poll interval for the live subagent counts, in milliseconds. */
 const SUBAGENT_POLL_MS = 5000
+/** Poll interval for the session's scheduled jobs, in milliseconds. */
+const CRON_POLL_MS = 5000
 
 interface ChatInfoSidebarProps {
   /** Plan (TodoWrite) entries for the active session; empty hides the section. */
@@ -88,6 +92,21 @@ export default function ChatInfoSidebar({ plan = [] }: ChatInfoSidebarProps) {
     const id = window.setInterval(() => void fetchTasks(), SUBAGENT_POLL_MS)
     return () => window.clearInterval(id)
   }, [infoSidebarOpen, fetchTasks])
+
+  // Session-scoped scheduled jobs (cron_create, /loop): polled while visible.
+  const crons = useSessionCronStore((s) => s.crons)
+  const fetchCrons = useSessionCronStore((s) => s.fetchCrons)
+  const cancelCron = useSessionCronStore((s) => s.cancelCron)
+  const clearCrons = useSessionCronStore((s) => s.clear)
+  useEffect(() => {
+    if (!infoSidebarOpen || !activeSessionId) {
+      clearCrons()
+      return
+    }
+    void fetchCrons(activeSessionId)
+    const id = window.setInterval(() => void fetchCrons(activeSessionId), CRON_POLL_MS)
+    return () => window.clearInterval(id)
+  }, [infoSidebarOpen, activeSessionId, fetchCrons, clearCrons])
 
   const files = useMemo(
     () => Object.values(changes).sort((a, b) => a.filePath.localeCompare(b.filePath)),
@@ -230,6 +249,21 @@ export default function ChatInfoSidebar({ plan = [] }: ChatInfoSidebarProps) {
             </Section>
           )}
 
+          {/* Scheduled — session cron jobs; hidden when there are none */}
+          {crons.length > 0 && activeSessionId && (
+            <Section icon={Clock} title={t('chat.scheduled.title')} badge={String(crons.length)}>
+              {crons.map((c) => (
+                <ScheduledRow
+                  key={c.id}
+                  cron={c}
+                  nextLabel={t('chat.scheduled.next')}
+                  cancelLabel={t('chat.scheduled.cancel')}
+                  onCancel={() => void cancelCron(activeSessionId, c.id)}
+                />
+              ))}
+            </Section>
+          )}
+
           {/* Plan */}
           {plan.length > 0 && (
             <Section
@@ -280,6 +314,32 @@ export default function ChatInfoSidebar({ plan = [] }: ChatInfoSidebarProps) {
         </div>
       </aside>
     </>
+  )
+}
+
+/** ScheduledRow is one session cron job: id, schedule, next fire, prompt, cancel. */
+export function ScheduledRow({
+  cron,
+  nextLabel,
+  cancelLabel,
+  onCancel,
+}: {
+  cron: SessionCron
+  nextLabel: string
+  cancelLabel: string
+  onCancel: () => void
+}) {
+  const next = new Date(cron.next_fire)
+  const nextText = Number.isNaN(next.getTime()) ? '' : next.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  return (
+    <div className="chat-info-file" data-testid="scheduled-row" title={cron.prompt}>
+      <span className="chat-info-file-path">
+        <span className="chat-info-mono">{cron.id}</span> {cron.schedule}
+        {nextText && <span className="chat-info-label"> · {nextLabel} {nextText}</span>}
+        <span className="chat-info-note">{cron.prompt}</span>
+      </span>
+      <IconButton size="sm" aria-label={cancelLabel} tooltip icon={<X size={13} />} onClick={onCancel} />
+    </div>
   )
 }
 

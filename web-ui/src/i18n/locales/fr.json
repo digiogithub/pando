@@ -400,7 +400,12 @@
       "toolDiscoveryModeOff": "Désactivé",
       "toolDiscoveryMaxDirectTools": "Outils directs max.",
       "toolDiscoverySearchLimit": "Limite de recherche d’outils",
-      "pandoVersion": "Version de Pando"
+      "pandoVersion": "Version de Pando",
+      "contextStrategy": "Stratégie de contexte",
+      "contextStrategyDescription": "Comment l'ancienne conversation est condensée quand le contexte est plein. Les réglages par agent (agents.<name>.contextStrategy) restent prioritaires.",
+      "contextStrategyCompact": "compact - Résumer (par défaut) : un résumé du LLM remplace les anciens messages.",
+      "contextStrategyRecall": "recall - Rappel (expérimental) : point de contrôle déterministe + messages récents conservés tels quels ; les détails anciens sont récupérés avec session_history.",
+      "contextStrategyHybrid": "hybrid - Hybride : court résumé du LLM + point de contrôle."
     },
     "tokenOptimization": {
       "loading": "Chargement de la configuration d'optimisation des tokens…",
@@ -613,7 +618,13 @@
     "notice": {
       "resurrected": "Reprise après une tâche déléguée",
       "conclusionQueued": "Résultat délégué en file d'attente, il sera injecté à la prochaine étape",
-      "conclusionInjected": "Résultat délégué injecté dans l'exécution"
+      "conclusionInjected": "Résultat délégué injecté dans l'exécution",
+      "scheduledFire": "Tâche planifiée déclenchée"
+    },
+    "scheduled": {
+      "title": "Planifiées",
+      "cancel": "Annuler la tâche planifiée",
+      "next": "Prochaine"
     },
     "info": {
       "show": "Afficher le panneau d'informations",

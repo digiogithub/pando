@@ -66,6 +66,8 @@ func generalDoc(s *Settings) *Doc {
 			sw("image_use_files_api", "Anthropic Files API (beta)", "Opt in to the Anthropic beta Messages API and upload images to the Files API once, referencing them by file_id across turns."),
 			sw("output_filter_enabled", g+"outputFilter", g+"outputFilterDescription"),
 			sw("auto_compact", g+"autoCompact", g+"autoCompactDescription"),
+			{Path: "context_strategy", Label: g + "contextStrategy", Desc: g + "contextStrategyDescription", Kind: KSelect, Opts: []Opt{
+				{"compact", g + "contextStrategyCompact"}, {"recall", g + "contextStrategyRecall"}, {"hybrid", g + "contextStrategyHybrid"}}},
 			sw("show_hidden_files", g+"showHiddenFiles", g+"showHiddenFilesDescription"),
 			sw("nerd_fonts", g+"nerdFonts", g+"nerdFontsDescription"),
 			sw("desktop_tray_on_minimize_close", g+"desktopTrayOnMinimizeClose", g+"desktopTrayOnMinimizeCloseDescription"),

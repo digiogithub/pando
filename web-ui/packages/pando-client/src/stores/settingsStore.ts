@@ -34,6 +34,7 @@ const DEFAULTS: SettingsConfig = {
   image_use_files_api: false,
   output_filter_enabled: true,
   caveman_default_mode: '',
+  context_strategy: 'compact',
   telemetry_enabled: false,
   telemetry_debug_id: '',
   telemetry_min_level: 'info',

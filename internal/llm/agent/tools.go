@@ -120,6 +120,21 @@ func AdvertisedToolsForModel(list []tools.BaseTool, model models.Model) []tools.
 	return tools.AdvertisedEditTools(list, string(model.Provider), model.APIModel)
 }
 
+// sessionCronTools returns the session-scoped scheduler tools, or nothing when
+// the feature is switched off (sessionCron.enabled=false or
+// PANDO_DISABLE_SESSION_CRON=1).
+func sessionCronTools(permissions permission.Service) []tools.BaseTool {
+	if !config.SessionCronEnabled() {
+		return nil
+	}
+	return []tools.BaseTool{
+		tools.NewCronCreateTool(permissions),
+		tools.NewCronDeleteTool(),
+		tools.NewCronListTool(),
+		tools.NewScheduleWakeupTool(permissions),
+	}
+}
+
 func CoderAgentTools(
 	permissions permission.Service,
 	history history.Service,
@@ -205,6 +220,7 @@ func CoderAgentTools(
 		tools.NewSessionHistoryTool(),
 	}
 	base = append(base, maybeAskUserQuestionTool(userInput)...)
+	base = append(base, sessionCronTools(permissions)...)
 	base = append(base, DesignTools(permissions)...)
 	base = append(base, otherTools...)
 	result := appendLuaTools(base)
@@ -253,6 +269,7 @@ func CoderAgentToolsWithMesnada(
 			},
 			maybeAskUserQuestionTool(userInput)...,
 		)
+		baseTools = append(baseTools, sessionCronTools(permissions)...)
 		baseTools = append(baseTools, DesignTools(permissions)...)
 		baseTools = append(baseTools, gatewayTools...)
 		if lspProvider != nil {

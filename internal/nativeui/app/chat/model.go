@@ -528,6 +528,8 @@ func (cv *Conversation) Apply(ev client.StreamEvent) (reload bool) {
 		if !cv.lastIsNotice(i18n.T("chat.notice.resurrected")) {
 			cv.insertBeforeAssistant(&Item{Kind: ItemNotice, Text: i18n.T("chat.notice.resurrected")})
 		}
+	case client.EventScheduledFire:
+		cv.insertBeforeAssistant(&Item{Kind: ItemNotice, Text: i18n.T("chat.notice.scheduledFire")})
 	case client.EventConclusionQueued:
 		cv.insertBeforeAssistant(&Item{Kind: ItemNotice, Text: i18n.T("chat.notice.conclusionQueued")})
 	case client.EventConclusionInjected:

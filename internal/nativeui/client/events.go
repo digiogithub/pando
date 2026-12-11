@@ -23,6 +23,7 @@ const (
 	EventConclusionQueued   = "conclusion_queued"
 	EventConclusionInjected = "conclusion_injected"
 	EventResurrected        = "resurrected"
+	EventScheduledFire      = "scheduled_fire"
 	EventSystemMessage      = "system_message"
 	EventError              = "error"
 	EventDone               = "done"

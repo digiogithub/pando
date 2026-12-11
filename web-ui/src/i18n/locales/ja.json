@@ -400,7 +400,12 @@
       "toolDiscoveryModeOff": "オフ",
       "toolDiscoveryMaxDirectTools": "直接ツールの最大数",
       "toolDiscoverySearchLimit": "ツール検索の上限",
-      "pandoVersion": "Pando のバージョン"
+      "pandoVersion": "Pando のバージョン",
+      "contextStrategy": "コンテキスト戦略",
+      "contextStrategyDescription": "コンテキストが満杯になったときに古い会話をどう圧縮するか。エージェントごとの設定 (agents.<name>.contextStrategy) が優先されます。",
+      "contextStrategyCompact": "compact - 要約（既定）：LLM の要約が古いメッセージを置き換えます。",
+      "contextStrategyRecall": "recall - リコール（実験的）：決定的なチェックポイント＋最近のメッセージをそのまま保持。古い詳細は session_history で取得します。",
+      "contextStrategyHybrid": "hybrid - ハイブリッド：短い LLM 要約＋チェックポイント。"
     },
     "tokenOptimization": {
       "loading": "トークン最適化の設定を読み込んでいます…",
@@ -613,7 +618,13 @@
     "notice": {
       "resurrected": "委任タスクの完了後に再開しています",
       "conclusionQueued": "委任タスクの結果をキューに追加しました。次のステップで挿入されます",
-      "conclusionInjected": "委任タスクの結果を実行に挿入しました"
+      "conclusionInjected": "委任タスクの結果を実行に挿入しました",
+      "scheduledFire": "スケジュールされたタスクを実行しました"
+    },
+    "scheduled": {
+      "title": "スケジュール",
+      "cancel": "スケジュールを取り消す",
+      "next": "次回"
     },
     "info": {
       "show": "情報パネルを表示",

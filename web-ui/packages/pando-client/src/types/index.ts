@@ -223,7 +223,7 @@ export interface SSEEvent {
       | 'plan_update' | 'todos_update' | 'goal_status'
       | 'token_usage' | 'permission_request' | 'question_request'
       | 'steering_queued' | 'steering_injected' | 'system_message'
-      | 'resurrected' | 'conclusion_queued' | 'conclusion_injected'
+      | 'resurrected' | 'conclusion_queued' | 'conclusion_injected' | 'scheduled_fire'
       | 'error' | 'done'
   session_id?: string
   /** `run` event: sequence of the run this stream is about to deliver */
@@ -848,6 +848,7 @@ export interface SettingsConfig {
   /** Opt-in Anthropic beta Messages API + Files API (file_id image refs). Default false. */
   image_use_files_api: boolean
   output_filter_enabled: boolean        // RTK-style command-output compression (inverse of Bash.OutputFilterDisabled)
+  context_strategy: string              // global compaction strategy: 'compact' | 'recall' | 'hybrid' (per-agent override wins)
   caveman_default_mode: string          // output brevity default: '' (off) | 'lite' | 'full' | 'ultra'
   // Remote telemetry: opt-in logs/diagnostics shipping to Better Stack. Off by
   // default and GLOBAL-only (see internal/config.TelemetryConfig).
@@ -1321,4 +1322,18 @@ export interface ProviderAccountTestResult {
   ok: boolean
   modelCount: number
   error?: string
+}
+
+/** One session-scoped scheduled job (cron_create, schedule_wakeup, /loop). */
+export interface SessionCron {
+  id: string
+  schedule: string
+  cron?: string
+  prompt: string
+  recurring: boolean
+  reason?: string
+  created_at: string
+  next_fire: string
+  last_fired_at?: string
+  expires_at?: string
 }

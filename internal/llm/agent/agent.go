@@ -226,6 +226,10 @@ const (
 	// as "resuming because a delegated task reported its result" rather than as a
 	// user message. SystemMessage carries a human-readable note.
 	AgentEventTypeResurrected AgentEventType = "resurrected"
+	// AgentEventTypeScheduledFire is emitted at the start of a system-initiated
+	// run that a session cron job (internal/sessioncron) triggered. Unlike a
+	// resurrection it does not count against the delegation resurrection budget.
+	AgentEventTypeScheduledFire AgentEventType = "scheduled_fire"
 )
 
 // TokenUsageInfo carries a live token-usage snapshot for AgentEventTypeTokenUsage.
@@ -609,6 +613,9 @@ func (a *agent) acquireRun(ctx context.Context, key string, cancel context.Cance
 			return nil, ErrSessionBusy
 		}
 		if old.background {
+			if noPreemptBackground(ctx) {
+				return nil, ErrSessionBusy
+			}
 			// A run-end compaction owns the slot: cancel it and wait for it to
 			// release the slot, however long that takes (bounded by ctx only).
 			old.cancelled.Store(true)
@@ -1381,6 +1388,11 @@ func summarizeToolResults(msg *message.Message) any {
 }
 
 func (a *agent) processGeneration(ctx context.Context, sessionID, content string, attachmentParts []message.ContentPart, eventCh chan<- AgentEvent) AgentEvent {
+	// The harness-notice flag is consumed here, once: it authorises only the
+	// run's first user message. The context used from now on (steering, tools,
+	// nested sub-agent runs) no longer carries it.
+	harnessNotice := isHarnessNoticeRun(ctx)
+	ctx = withoutHarnessNoticeRun(ctx)
 	cfg := config.Get()
 	memoryQuery := content
 	// List existing messages; if none, start title generation asynchronously.
@@ -1538,7 +1550,7 @@ func (a *agent) processGeneration(ctx context.Context, sessionID, content string
 	sysUpdates.resetRun(sessionID)
 	msgs = a.appendSystemUpdates(ctx, sessionID, msgs, runUpdates, true)
 
-	userMsg, err := a.createUserMessage(ctx, sessionID, content, attachmentParts)
+	userMsg, err := a.createUserMessageOpts(ctx, sessionID, content, attachmentParts, harnessNotice)
 	if err != nil {
 		return a.err(fmt.Errorf("failed to create user message: %w", err))
 	}
@@ -2072,7 +2084,26 @@ func fitMessagesToProviderBudget(msgs []message.Message, agentName config.AgentN
 	return sanitizeToolCallHistory(trimmed)
 }
 
+// createUserMessage stores user-authored text: harness tags are defused.
 func (a *agent) createUserMessage(ctx context.Context, sessionID, content string, attachmentParts []message.ContentPart) (message.Message, error) {
+	return a.createUserMessageOpts(ctx, sessionID, content, attachmentParts, false)
+}
+
+// createUserMessageOpts is createUserMessage with an explicit harnessNotice
+// flag. A harness-authored notice (scheduled fire) is stored verbatim: hooks
+// must not rewrite it and its own envelope must survive neutralisation. Only
+// processGeneration passes true, and only for the scheduled run's first message
+// (the flag is never read from ctx here), so steering, continuations and nested
+// runs can never take this path.
+func (a *agent) createUserMessageOpts(ctx context.Context, sessionID, content string, attachmentParts []message.ContentPart, harnessNotice bool) (message.Message, error) {
+	if harnessNotice && message.IsSystemUpdateText(content) {
+		parts := []message.ContentPart{message.TextContent{Text: content}}
+		parts = append(parts, attachmentParts...)
+		return a.messages.Create(ctx, sessionID, message.CreateMessageParams{
+			Role:  message.User,
+			Parts: parts,
+		})
+	}
 	// Hook 5: hook_user_prompt — may modify user content before creating message
 	if a.luaMgr != nil && a.luaMgr.IsEnabled() {
 		hookData := map[string]interface{}{

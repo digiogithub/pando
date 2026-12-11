@@ -735,6 +735,13 @@ func (s *Server) dispatchSSEEvent(
 			"message":    event.SystemMessage,
 		})
 
+	case agent.AgentEventTypeScheduledFire:
+		// A session cron job woke the idle session.
+		writeSSEEvent(w, flusher, "scheduled_fire", map[string]interface{}{
+			"session_id": event.SessionID,
+			"message":    event.SystemMessage,
+		})
+
 	case agent.AgentEventTypeResponse:
 		// Final response — content already streamed via content_delta events.
 
@@ -1132,6 +1139,36 @@ func (s *Server) handleSlashCommandStream(w http.ResponseWriter, flusher http.Fl
 		vhSvc := s.app.CoderAgent
 		submitErr := s.bgRunner.Submit(sessionID, func(bgCtx context.Context) (<-chan agent.AgentEvent, error) {
 			return vhSvc.Run(bgCtx, sessionID, prompt)
+		})
+		if submitErr != nil {
+			writeSSEEvent(w, flusher, "error", map[string]string{"error": submitErr.Error()})
+			return
+		}
+		eventChan, unsubFn, _ := s.bgRunner.Subscribe(sessionID)
+		s.streamSessionEvents(w, flusher, ctx, sessionID, unsubFn, eventChan)
+		return
+	case "loop", "crons":
+		svc := s.sessionCronService()
+		if svc == nil {
+			writeSSEEvent(w, flusher, "error", map[string]string{"error": "session cron is disabled (sessionCron.enabled or PANDO_DISABLE_SESSION_CRON)"})
+			break
+		}
+		args := cmdArgs
+		if cmdName == "crons" && strings.TrimSpace(args) == "" {
+			args = "list"
+		}
+		out, err := svc.ExecuteLoop(sessionID, args)
+		if err != nil {
+			writeSSEEvent(w, flusher, "error", map[string]string{"error": err.Error()})
+			break
+		}
+		writeSSEEvent(w, flusher, "content_delta", map[string]string{"text": out.Message})
+		if out.RunNow == "" {
+			break
+		}
+		loopSvc, loopPrompt := s.app.CoderAgent, out.RunNow
+		submitErr := s.bgRunner.Submit(sessionID, func(bgCtx context.Context) (<-chan agent.AgentEvent, error) {
+			return loopSvc.Run(bgCtx, sessionID, loopPrompt)
 		})
 		if submitErr != nil {
 			writeSSEEvent(w, flusher, "error", map[string]string{"error": submitErr.Error()})

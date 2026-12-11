@@ -69,6 +69,13 @@ describe('delegation notices', () => {
     expect(screen.getByTestId('notice-row')).toBeInTheDocument()
   })
 
+  it('inserts a scheduled-fire marker and does not stack it on replay', () => {
+    expect(handleDelegationEvent({ type: 'scheduled_fire', session_id: 's' }, 's')).toBe(true)
+    handleDelegationEvent({ type: 'scheduled_fire', session_id: 's' }, 's')
+    const notices = useSessionStore.getState().messages.filter((m) => m.noticeKey === 'chat.notice.scheduledFire')
+    expect(notices).toHaveLength(1)
+  })
+
   it('does not stack the resuming marker when the same run is replayed twice', () => {
     handleDelegationEvent({ type: 'resurrected', session_id: 's' }, 's')
     handleDelegationEvent({ type: 'resurrected', session_id: 's' }, 's')

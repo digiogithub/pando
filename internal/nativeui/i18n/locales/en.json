@@ -329,6 +329,11 @@
       "outputFilterDescription": "Compress noisy command output (test runners, builds, installers) before it reaches the model to save tokens. Fail-safe and on by default; errors are never dropped",
       "caveman": "Caveman Output Brevity",
       "cavemanOff": "Off",
+      "contextStrategy": "Context strategy",
+      "contextStrategyDescription": "How older conversation is condensed when the context fills up. Per-agent overrides (agents.<name>.contextStrategy) still win.",
+      "contextStrategyCompact": "compact - Summarize (default): an LLM summary replaces older messages.",
+      "contextStrategyRecall": "recall - Recall (experimental): deterministic checkpoint + recent messages kept verbatim; older details fetched with session_history.",
+      "contextStrategyHybrid": "hybrid - Hybrid: short LLM summary + checkpoint.",
       "cavemanDescription": "Reduces output-token usage by giving shorter explanations and removing filler. It keeps code, commands, errors, reasoning quality, tool use, and verification intact. Output savings vary; input and reasoning tokens are not reduced. This is the default for new sessions; a session that ran /caveman keeps its own level.",
       "toolDiscovery": "Tool Discovery",
       "toolDiscoveryDescription": "Keep non-core tools out of the initial context; the model finds them on demand via tool_search",
@@ -613,7 +618,13 @@
     "notice": {
       "resurrected": "Resuming after a delegated task",
       "conclusionQueued": "Delegated result queued, it will be injected at the next step",
-      "conclusionInjected": "Delegated result injected into the run"
+      "conclusionInjected": "Delegated result injected into the run",
+      "scheduledFire": "Scheduled task fired"
+    },
+    "scheduled": {
+      "title": "Scheduled",
+      "cancel": "Cancel scheduled task",
+      "next": "Next"
     },
     "info": {
       "show": "Show info panel",

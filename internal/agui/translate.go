@@ -255,7 +255,8 @@ func (t *translator) protocol(ev agent.AgentEvent) []Event {
 		agent.AgentEventTypeSteeringInjected,
 		agent.AgentEventTypeConclusionQueued,
 		agent.AgentEventTypeConclusionInjected,
-		agent.AgentEventTypeResurrected:
+		agent.AgentEventTypeResurrected,
+		agent.AgentEventTypeScheduledFire:
 		if ev.SystemMessage == "" {
 			return nil
 		}

@@ -39,6 +39,7 @@ You can configure Pando using environment variables (prefixed with `PANDO_` for 
 | `PANDO_DELEGATION_WARM_INSTANCE_IDLE_TIMEOUT` | Stop idle router-started warm instances after this duration (`0` disables) |
 | `PANDO_DELEGATION_ALLOW_EXTERNAL_WARM_TARGETS` | Caller side of hot-peer IPC delegation |
 | `PANDO_DELEGATION_ACCEPT_DELEGATIONS` | Target side of hot-peer IPC delegation |
+| `PANDO_DISABLE_SESSION_CRON` | Set to `1` to disable session-scoped cron (`cron_create`, `/loop`; see [session-cron.md](session-cron.md)). Config: `sessionCron.enabled` (default `true`) |
 
 ## Configuration File Structure (JSON)
 
@@ -91,6 +92,13 @@ args = ["-l"]
 debug = false
 autoCompact = true
 ```
+
+## Context strategy
+
+The global `contextStrategy` (`compact` default, `recall`, `hybrid`) can be changed from
+**Settings > General** in the web app, the native desktop and the TUI (`PUT /api/v1/settings`
+with `context_strategy`). It applies to new compactions without a restart; per-agent
+`agents.<name>.contextStrategy` overrides still win.
 
 ## Provider accounts
 

@@ -1284,6 +1284,14 @@ func buildGeneralSection(cfg *config.Config) settings.Section {
 				Type:  settings.FieldToggle,
 			},
 			{
+				Label:   "Context Strategy",
+				Key:     "contextStrategy",
+				Value:   config.ResolveContextStrategy(cfg.ContextStrategy, config.Agent{}),
+				Type:    settings.FieldSelect,
+				Options: []string{config.ContextStrategyCompact, config.ContextStrategyRecall, config.ContextStrategyHybrid},
+				Hint:    "compact: LLM summary replaces older messages (default). recall (experimental): deterministic checkpoint + recent messages verbatim; older details via session_history. hybrid: short LLM summary + checkpoint. Per-agent overrides (agents.<name>.contextStrategy) still win.",
+			},
+			{
 				Label: "LLM Prompt Cache",
 				Key:   "llmCache.enabled",
 				Value: boolString(cfg.LLMCache.Enabled),
@@ -4042,6 +4050,8 @@ func persistSetting(app *pandoapp.App, field settings.Field) error {
 			return fmt.Errorf("invalid AutoCompact value: %w", err)
 		}
 		return config.UpdateAutoCompact(value)
+	case field.Key == "contextStrategy":
+		return config.UpdateContextStrategy(field.Value)
 	case field.Key == "llmCache.enabled":
 		value, err := parseBoolValue(field.Value)
 		if err != nil {

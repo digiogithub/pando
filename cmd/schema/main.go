@@ -442,6 +442,18 @@ func generateSchema() map[string]any {
 
 	schema["properties"].(map[string]any)["providers"] = providerSchema
 
+	schema["properties"].(map[string]any)["sessionCron"] = map[string]any{
+		"type":        "object",
+		"description": "Session-scoped scheduled prompts (cron_create, cron_delete, cron_list, schedule_wakeup, /loop). Jobs live in memory only and fire when the session is idle. PANDO_DISABLE_SESSION_CRON=1 also turns it off",
+		"properties": map[string]any{
+			"enabled": map[string]any{
+				"type":        "boolean",
+				"description": "Register the session cron tools and the /loop command",
+				"default":     true,
+			},
+		},
+	}
+
 	schema["properties"].(map[string]any)["editTools"] = map[string]any{
 		"type":        "string",
 		"description": "Which file-editing tools are advertised to the model: auto (per model family), both, edit or patch",

@@ -36,6 +36,8 @@ func BuiltinCommands() []SlashCommand {
 		{Name: "superpowers-finish", Description: "Verify and close the active Superpowers workflow, then return to normal mode", AcceptsArgs: false},
 		{Name: "learning", Description: "Enable learner mode: read the KB more, document discoveries, ask questions, keep docs current", AcceptsArgs: true},
 		{Name: "learning-finish", Description: "Consolidate what was learned into KB/memory and return to normal mode", AcceptsArgs: false},
+		{Name: "loop", Description: "Run a prompt repeatedly while the session is idle: /loop [interval] <prompt> | list | stop [id]", AcceptsArgs: true},
+		{Name: "crons", Description: "List this session's scheduled jobs, or cancel one: /crons [cancel <id>]", AcceptsArgs: true},
 		{Name: "improve-agents-md", Description: "Create or reinforce AGENTS.md with the mandatory AI-agent operating rules", AcceptsArgs: true},
 		{Name: "vulnhunt", Description: "Adversarial security audit: trace attacker input to sinks and report exploitable vulnerabilities", AcceptsArgs: true},
 		{Name: "vulnhunter-fix", Description: "Test-driven remediation of confirmed vulnerabilities (exploit -> failing test -> fix -> verify)", AcceptsArgs: true},

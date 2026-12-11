@@ -400,7 +400,12 @@
       "orchestratorMaxPerEngine": "Tareas máximas por motor (0 = sin límite)",
       "orchestratorClaimTtl": "TTL de la reserva de despacho",
       "orchestratorDispatchInterval": "Intervalo de despacho",
-      "pandoVersion": "Versión de Pando"
+      "pandoVersion": "Versión de Pando",
+      "contextStrategy": "Estrategia de contexto",
+      "contextStrategyDescription": "Cómo se condensa la conversación antigua cuando se llena el contexto. Lo configurado por agente (agents.<name>.contextStrategy) tiene prioridad.",
+      "contextStrategyCompact": "compact - Resumir (por defecto): un resumen del LLM sustituye a los mensajes antiguos.",
+      "contextStrategyRecall": "recall - Recuperar (experimental): punto de control determinista + mensajes recientes literales; los detalles antiguos se consultan con session_history.",
+      "contextStrategyHybrid": "hybrid - Híbrido: resumen corto del LLM + punto de control."
     },
     "tokenOptimization": {
       "loading": "Cargando configuración de optimización de tokens…",
@@ -613,7 +618,13 @@
     "notice": {
       "resurrected": "Reanudando tras una tarea delegada",
       "conclusionQueued": "Resultado delegado en cola, se inyectará en el siguiente paso",
-      "conclusionInjected": "Resultado delegado inyectado en la ejecución"
+      "conclusionInjected": "Resultado delegado inyectado en la ejecución",
+      "scheduledFire": "Tarea programada ejecutada"
+    },
+    "scheduled": {
+      "title": "Programadas",
+      "cancel": "Cancelar tarea programada",
+      "next": "Próxima"
     },
     "info": {
       "show": "Mostrar panel de información",

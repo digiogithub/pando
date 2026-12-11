@@ -36,6 +36,8 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/sessions/events", s.handleSessionEvents)
 	mux.HandleFunc("POST /api/v1/sessions/{id}/steer", s.handleSteer)
 	mux.HandleFunc("POST /api/v1/sessions/{id}/cancel", s.handleSessionCancel)
+	mux.HandleFunc("GET /api/v1/sessions/{id}/crons", s.handleListSessionCrons)
+	mux.HandleFunc("DELETE /api/v1/sessions/{id}/crons/{cronId}", s.handleDeleteSessionCron)
 	mux.HandleFunc("GET /api/v1/sessions/{id}/goal", s.handleGoalStatus)
 	mux.HandleFunc("GET /api/v1/sessions/{id}/file-original", s.handleSessionFileOriginal)
 	mux.HandleFunc("POST /api/v1/sessions/{id}/goal/cancel", s.handleCancelGoal)

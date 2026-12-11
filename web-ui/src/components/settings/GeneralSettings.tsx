@@ -76,6 +76,12 @@ export default function GeneralSettings() {
 
   const languageOptions = SUPPORTED_LANGUAGES.map((l) => ({ value: l.value, label: l.label }))
 
+  const contextStrategyOptions = [
+    { value: 'compact', label: t('settings.general.contextStrategyCompact') },
+    { value: 'recall', label: t('settings.general.contextStrategyRecall') },
+    { value: 'hybrid', label: t('settings.general.contextStrategyHybrid') },
+  ]
+
   // The level names double as the /caveman arguments, so they stay untranslated.
   const cavemanOptions = [
     { value: 'off', label: t('settings.general.cavemanOff') },
@@ -168,6 +174,18 @@ export default function GeneralSettings() {
           htmlFor="general-auto-compact"
         >
           <Switch id="general-auto-compact" checked={config.auto_compact} onCheckedChange={(v) => updateField('auto_compact', v)} />
+        </SettingsRow>
+        <SettingsRow
+          label={t('settings.general.contextStrategy')}
+          description={t('settings.general.contextStrategyDescription')}
+          htmlFor="general-context-strategy"
+        >
+          <Select
+            id="general-context-strategy"
+            options={contextStrategyOptions}
+            value={config.context_strategy || 'compact'}
+            onChange={(e) => updateField('context_strategy', e.target.value)}
+          />
         </SettingsRow>
         <SettingsRow
           label={t('settings.general.showHiddenFiles')}

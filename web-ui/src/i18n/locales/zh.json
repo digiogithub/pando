@@ -400,7 +400,12 @@
       "toolDiscoveryModeOff": "关闭",
       "toolDiscoveryMaxDirectTools": "最大直接工具数",
       "toolDiscoverySearchLimit": "工具搜索上限",
-      "pandoVersion": "Pando 版本"
+      "pandoVersion": "Pando 版本",
+      "contextStrategy": "上下文策略",
+      "contextStrategyDescription": "上下文填满时如何压缩较早的对话。按代理设置 (agents.<name>.contextStrategy) 优先。",
+      "contextStrategyCompact": "compact - 摘要（默认）：用 LLM 摘要替换较早的消息。",
+      "contextStrategyRecall": "recall - 回溯（实验性）：确定性检查点 + 原样保留最近消息；较早细节通过 session_history 检索。",
+      "contextStrategyHybrid": "hybrid - 混合：简短 LLM 摘要 + 检查点。"
     },
     "tokenOptimization": {
       "loading": "正在加载 Token 优化配置…",
@@ -613,7 +618,13 @@
     "notice": {
       "resurrected": "委派任务完成后继续运行",
       "conclusionQueued": "委派任务结果已排队，将在下一步注入",
-      "conclusionInjected": "委派任务结果已注入当前运行"
+      "conclusionInjected": "委派任务结果已注入当前运行",
+      "scheduledFire": "已触发计划任务"
+    },
+    "scheduled": {
+      "title": "计划任务",
+      "cancel": "取消计划任务",
+      "next": "下次"
     },
     "info": {
       "show": "显示信息面板",
