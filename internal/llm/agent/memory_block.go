@@ -65,6 +65,11 @@ func sessionMemoryBlock(ctx context.Context) string {
 	if ok {
 		return block
 	}
+	// A voice run never pays for the search. Nothing is frozen, so the session's
+	// next normal turn still builds its block.
+	if isVoiceRun(ctx, sessionID) {
+		return ""
+	}
 
 	block = build()
 

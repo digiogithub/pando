@@ -37,6 +37,8 @@ type ChatRequest struct {
 	SessionID string `json:"sessionId"`
 	Prompt    string `json:"prompt"`
 	Model     string `json:"model,omitempty"`
+	// Profile tunes this run only: "" (default) or "voice".
+	Profile string `json:"profile,omitempty"`
 }
 
 type ChatResponse struct {
@@ -58,6 +60,29 @@ type goalSSEPayload struct {
 	NextStep      string `json:"nextStep,omitempty"`
 	StartedAt     int64  `json:"startedAt"`
 	CompletedAt   *int64 `json:"completedAt,omitempty"`
+}
+
+// chatProfileVoice is the low-latency profile. See docs/voice-profile.md.
+const chatProfileVoice = "voice"
+
+// validChatProfile reports whether ChatRequest.Profile is a known value.
+func validChatProfile(profile string) bool {
+	return profile == "" || profile == chatProfileVoice
+}
+
+// withRequestProfile applies ChatRequest.Profile to the run context. It must
+// run after applyRequestModel: a concrete model the session accepted wins over
+// voice.model; "auto" and unknown names do not.
+func withRequestProfile(ctx context.Context, sessionID string, req ChatRequest) context.Context {
+	if req.Profile != chatProfileVoice {
+		return ctx
+	}
+	model := config.VoiceModel()
+	if req.Model != "" && req.Model != config.AutoModelID &&
+		agent.SessionModelID(sessionID) == models.NormalizeModelID(req.Model) {
+		model = ""
+	}
+	return agent.WithVoiceProfile(ctx, sessionID, model)
 }
 
 // applyRequestModel handles ChatRequest.Model as a session-scoped selection:
@@ -99,6 +124,10 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "prompt is required")
 		return
 	}
+	if !validChatProfile(req.Profile) {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("unknown profile %q", req.Profile))
+		return
+	}
 	if s.rejectBusyElsewhere(w, req.SessionID) {
 		return
 	}
@@ -114,7 +143,7 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	eventChan, err := s.app.CoderAgent.Run(r.Context(), sess.ID, req.Prompt)
+	eventChan, err := s.app.CoderAgent.Run(withRequestProfile(r.Context(), sess.ID, req), sess.ID, req.Prompt)
 	if errors.Is(err, agent.ErrSessionBusyElsewhere) {
 		writeError(w, http.StatusConflict, err.Error())
 		return
@@ -170,6 +199,10 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "prompt is required")
 		return
 	}
+	if !validChatProfile(req.Profile) {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("unknown profile %q", req.Profile))
+		return
+	}
 	if s.rejectBusyElsewhere(w, req.SessionID) {
 		return
 	}
@@ -210,7 +243,7 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
 	agentSvc := s.app.CoderAgent
 	sessionID := sess.ID
 	submitErr := s.bgRunner.Submit(sessionID, func(ctx context.Context) (<-chan agent.AgentEvent, error) {
-		return agentSvc.Run(ctx, sessionID, req.Prompt)
+		return agentSvc.Run(withRequestProfile(ctx, sessionID, req), sessionID, req.Prompt)
 	})
 	if errors.Is(submitErr, agent.ErrSessionBusy) {
 		// The session is already running (for instance a run resumed after a

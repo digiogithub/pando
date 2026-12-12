@@ -41,6 +41,9 @@ You can configure Pando using environment variables (prefixed with `PANDO_` for 
 | `PANDO_DELEGATION_ACCEPT_DELEGATIONS` | Target side of hot-peer IPC delegation |
 | `PANDO_DISABLE_SESSION_CRON` | Set to `1` to disable session-scoped cron (`cron_create`, `/loop`; see [session-cron.md](session-cron.md)). Config: `sessionCron.enabled` (default `true`) |
 
+The model of the low-latency `voice` chat profile is set with `voice.model` (default
+`copilot.claude-haiku-5.5`); see [voice-profile.md](voice-profile.md).
+
 ## Configuration File Structure (JSON)
 
 ```json

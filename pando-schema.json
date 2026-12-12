@@ -979,6 +979,17 @@
       },
       "type": "object"
     },
+    "voice": {
+      "description": "Low-latency \"voice\" profile of the chat API",
+      "properties": {
+        "model": {
+          "default": "copilot.claude-haiku-5.5",
+          "description": "Model that answers voice requests that do not name one",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "wd": {
       "description": "Working directory for the application",
       "type": "string"

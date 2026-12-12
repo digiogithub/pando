@@ -920,6 +920,26 @@ func SessionCronEnabled() bool {
 	return *cfg.SessionCron.Enabled
 }
 
+// DefaultVoiceModel answers voice-profile requests when voice.model is unset.
+const DefaultVoiceModel models.ModelID = "copilot.claude-haiku-5.5"
+
+// VoiceConfig configures the "voice" chat request profile. See
+// docs/voice-profile.md.
+type VoiceConfig struct {
+	// Model answers voice requests that do not name a model themselves.
+	Model models.ModelID `json:"model,omitempty" toml:"Model,omitempty"`
+}
+
+// VoiceModel returns voice.model, or DefaultVoiceModel when it is unset.
+func VoiceModel() models.ModelID {
+	if cfg := Get(); cfg != nil {
+		if id := models.NormalizeModelID(strings.TrimSpace(string(cfg.Voice.Model))); id != "" {
+			return id
+		}
+	}
+	return DefaultVoiceModel
+}
+
 // MCPGatewayConfig defines configuration for the MCP gateway subsystem.
 type MCPGatewayConfig struct {
 	Enabled            bool `json:"enabled,omitempty" toml:"Enabled"`
@@ -1544,7 +1564,9 @@ type Config struct {
 	// compact (default), recall or hybrid.
 	ContextStrategy string `json:"contextStrategy,omitempty"`
 	// SessionCron gates the session-scoped scheduler (cron_create & co, /loop).
-	SessionCron       SessionCronConfig       `json:"sessionCron,omitempty" toml:"SessionCron"`
+	SessionCron SessionCronConfig `json:"sessionCron,omitempty" toml:"SessionCron"`
+	// Voice configures the "voice" chat request profile.
+	Voice             VoiceConfig             `json:"voice,omitempty" toml:"Voice"`
 	Remembrances      RemembrancesConfig      `json:"remembrances,omitempty"`
 	Server            APIServerConfig         `json:"server,omitempty"`
 	Lua               LuaConfig               `json:"lua,omitempty"`

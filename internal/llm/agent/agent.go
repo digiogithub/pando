@@ -1257,7 +1257,11 @@ func (a *agent) runInternal(ctx context.Context, sessionID string, content strin
 		if a.agentName == config.AgentCoder {
 			// Capture the pre-turn state first, so this turn's edits show up as
 			// changes even for a session resumed without a baseline.
-			session.EnsureSnapshotBaseline(genCtx, sessionID)
+			if isVoiceRun(genCtx, sessionID) {
+				genCtx = a.startVoiceBaseline(genCtx, sessionID)
+			} else {
+				session.EnsureSnapshotBaseline(genCtx, sessionID)
+			}
 		}
 		result := a.processGeneration(genCtx, sessionID, content, attachmentParts, events)
 		if result.Error != nil && !errors.Is(result.Error, ErrRequestCancelled) && !errors.Is(result.Error, context.Canceled) {
@@ -1269,7 +1273,7 @@ func (a *agent) runInternal(ctx context.Context, sessionID string, content strin
 		// main coder agent records: sub-agent/task sessions share the same
 		// working directory and would duplicate the same deltas.
 		if a.agentName == config.AgentCoder {
-			session.RecordSnapshot(sessionID, turnSnapshotDescription(content))
+			a.recordTurnSnapshot(genCtx, sessionID, turnSnapshotDescription(content))
 		}
 		logging.Debug("Request completed", "sessionID", sessionID)
 		// activeRequests/steering cleanup and cancel() happen in the deferred
@@ -1466,7 +1470,8 @@ func (a *agent) processGeneration(ctx context.Context, sessionID, content string
 	autoEligible := a.autoTurnEligible(ctx, sessionID)
 	var combined *combinedRoute
 	personaContent := ""
-	if !isCleanModeContext(ctx) {
+	voice, isVoice := voiceRunFor(ctx, sessionID)
+	if !isCleanModeContext(ctx) && !isVoice {
 		if autoEligible && config.PersonaSelectorUsesDecisionModel() {
 			if cfg := config.Get(); cfg != nil {
 				in, _ := autoRouteInput(cfg.ModelAutoMode, memoryQuery, msgs, attachmentParts)
@@ -1483,7 +1488,7 @@ func (a *agent) processGeneration(ctx context.Context, sessionID, content string
 	// after the user message so the user intent is clear and context follows naturally.
 	// The enrichment agent loop itself runs as an agent, so it must never enrich its
 	// own prompt (that would recurse into a new enrichment run on every retrieval).
-	if globalContextEnricher != nil && a.agentName != config.AgentContextEnricher {
+	if globalContextEnricher != nil && a.agentName != config.AgentContextEnricher && !isVoice {
 		enriched := ""
 		if sessionAware, ok := globalContextEnricher.(SessionContextEnricher); ok {
 			// A session-start-only enricher runs once per session: later turns build on
@@ -1544,6 +1549,13 @@ func (a *agent) processGeneration(ctx context.Context, sessionID, content string
 		}
 	}
 
+	voiceModelChanged := false
+	if isVoice {
+		var restoreModel func()
+		restoreModel, voiceModelChanged = beginVoiceTurn(voice, msgs, len(attachmentParts) > 0)
+		defer restoreModel()
+	}
+
 	// Harness notices due at turn start go right before the new user message
 	// (append-only: they are persisted and never moved afterwards).
 	runUpdates := runUpdateContext{start: time.Now()}
@@ -1556,7 +1568,7 @@ func (a *agent) processGeneration(ctx context.Context, sessionID, content string
 	}
 	// Append the new user message to the conversation history.
 	msgHistory := append(msgs, userMsg)
-	if autoTurn != nil && autoTurn.modelChanged {
+	if voiceModelChanged || (autoTurn != nil && autoTurn.modelChanged) {
 		// The previous turn was answered by another model: its reasoning blocks
 		// and thought signatures are not valid for this one.
 		msgHistory = sanitizeHistoryForModelSwitch(msgHistory)
@@ -1581,7 +1593,7 @@ func (a *agent) processGeneration(ctx context.Context, sessionID, content string
 	// filter the advertised tool list. This reduces context window usage by removing
 	// irrelevant tools. Falls back silently to all tools on any error.
 	runCtx := ctx
-	if globalContextTrimmer != nil && len(msgs) == 0 {
+	if globalContextTrimmer != nil && len(msgs) == 0 && !isVoice {
 		sessionTools := a.toolsForSession(sessionID)
 		toolDescs := toolDescriptionsFrom(sessionTools)
 		if filteredNames, trimErr := globalContextTrimmer.ProfileTask(ctx, content, toolDescs); trimErr == nil && len(filteredNames) > 0 {
@@ -2279,6 +2291,7 @@ func (a *agent) streamAndHandleEvents(ctx context.Context, sessionID string, msg
 				}
 				continue
 			}
+			waitVoiceBaseline(toolCtx)
 			toolResult, toolErr := tools.RunWithRepair(toolCtx, tool, tools.ToolCall{
 				ID:    toolCall.ID,
 				Name:  toolCall.Name,

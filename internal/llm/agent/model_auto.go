@@ -222,6 +222,7 @@ func (a *agent) autoTurnEligible(ctx context.Context, sessionID string) bool {
 	return a.agentName == config.AgentCoder &&
 		sessionID != "" &&
 		!isCleanModeContext(ctx) &&
+		!isVoiceRun(ctx, sessionID) &&
 		!isSystemInitiatedRun(ctx) &&
 		SessionAutoMode(sessionID)
 }

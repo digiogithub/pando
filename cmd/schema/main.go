@@ -454,6 +454,18 @@ func generateSchema() map[string]any {
 		},
 	}
 
+	schema["properties"].(map[string]any)["voice"] = map[string]any{
+		"type":        "object",
+		"description": "Low-latency \"voice\" profile of the chat API",
+		"properties": map[string]any{
+			"model": map[string]any{
+				"type":        "string",
+				"description": "Model that answers voice requests that do not name one",
+				"default":     string(config.DefaultVoiceModel),
+			},
+		},
+	}
+
 	schema["properties"].(map[string]any)["editTools"] = map[string]any{
 		"type":        "string",
 		"description": "Which file-editing tools are advertised to the model: auto (per model family), both, edit or patch",
