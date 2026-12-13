@@ -15,13 +15,13 @@ func newNetRuleset(tb testing.TB) landlockRuleset {
 	if err != nil || abi < LandlockNetABI {
 		tb.Skipf("Landlock ABI %d (err %v): network rules need ABI %d", abi, err, LandlockNetABI)
 	}
-	attr := unix.LandlockRulesetAttr{Access_fs: handledFS(abi), Access_net: llNetConnectTCP}
+	attr := unix.LandlockRulesetAttr{Handled_access_fs: handledFS(abi), Handled_access_net: llNetConnectTCP}
 	fd, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET,
 		uintptr(unsafe.Pointer(&attr)), unsafe.Sizeof(attr), 0)
 	if errno != 0 {
 		tb.Fatalf("landlock_create_ruleset: %v", errno)
 	}
-	return landlockRuleset{fd: int(fd), handled: attr.Access_fs}
+	return landlockRuleset{fd: int(fd), handled: attr.Handled_access_fs}
 }
 
 // TestAllowConnectExceptCost builds the full port ruleset (without

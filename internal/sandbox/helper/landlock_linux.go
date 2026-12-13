@@ -107,13 +107,13 @@ type landlockNetPortAttr struct {
 // applyLandlock builds the ruleset for spec and restricts the calling thread.
 // The caller has locked the OS thread and set no_new_privs.
 func applyLandlock(spec Spec, abi int) error {
-	attr := unix.LandlockRulesetAttr{Access_fs: handledFS(abi)}
+	attr := unix.LandlockRulesetAttr{Handled_access_fs: handledFS(abi)}
 	guardPorts := false
 	if spec.RestrictsNetwork() {
 		// No net rules are added, so every TCP bind/connect is refused: a
 		// second layer under the seccomp socket filter.
 		if abi >= LandlockNetABI {
-			attr.Access_net = llNetBindTCP | llNetConnectTCP
+			attr.Handled_access_net = llNetBindTCP | llNetConnectTCP
 		}
 		if abi >= 6 {
 			attr.Scoped = llScopeAbstractUnix
@@ -121,7 +121,7 @@ func applyLandlock(spec Spec, abi int) error {
 	} else if abi >= LandlockNetABI && len(spec.DenyConnectPorts) > 0 {
 		// Guarded ports: TCP connect is handled, and every port except the
 		// guarded ones is granted below. Bind stays unhandled.
-		attr.Access_net = llNetConnectTCP
+		attr.Handled_access_net = llNetConnectTCP
 		guardPorts = true
 	}
 	fd, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET,
@@ -129,7 +129,7 @@ func applyLandlock(spec Spec, abi int) error {
 	if errno != 0 {
 		return fmt.Errorf("landlock_create_ruleset: %w", errno)
 	}
-	rs := landlockRuleset{fd: int(fd), handled: attr.Access_fs}
+	rs := landlockRuleset{fd: int(fd), handled: attr.Handled_access_fs}
 	defer unix.Close(rs.fd)
 
 	all := rs.handled
