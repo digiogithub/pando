@@ -193,7 +193,42 @@ func (s *KBStore) getSyncWorkers() int {
 //
 // The write is published to the observer (observer.go) only after it commits.
 func (s *KBStore) AddDocument(ctx context.Context, filePath, content string, metadata map[string]interface{}) error {
-	if err := s.addDocument(ctx, filePath, content, metadata); err != nil {
+	return s.AddDocumentWithTimes(ctx, filePath, content, metadata, DocumentTimes{})
+}
+
+// DocumentTimes carries the creation and update times a caller wants recorded
+// for a document write. A zero field means "not provided": see
+// resolveDocumentTimes for how missing values are filled in.
+type DocumentTimes struct {
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// resolveDocumentTimes turns the requested times into the ones stored:
+// created_at defaults to now, updated_at defaults to now, both are stored in
+// UTC, and updated_at is never earlier than created_at.
+func resolveDocumentTimes(times DocumentTimes, now time.Time) (createdAt, updatedAt time.Time) {
+	createdAt = times.CreatedAt
+	if createdAt.IsZero() {
+		createdAt = now
+	}
+	updatedAt = times.UpdatedAt
+	if updatedAt.IsZero() {
+		updatedAt = now
+	}
+	createdAt = createdAt.UTC()
+	updatedAt = updatedAt.UTC()
+	if updatedAt.Before(createdAt) {
+		updatedAt = createdAt
+	}
+	return createdAt, updatedAt
+}
+
+// AddDocumentWithTimes is AddDocument with explicit document times, used when
+// the document's history is known from elsewhere (its file's front matter).
+// Zero fields default to now.
+func (s *KBStore) AddDocumentWithTimes(ctx context.Context, filePath, content string, metadata map[string]interface{}, times DocumentTimes) error {
+	if err := s.addDocument(ctx, filePath, content, metadata, times); err != nil {
 		return err
 	}
 	s.publishWrite(ctx, WriteEvent{
@@ -206,7 +241,7 @@ func (s *KBStore) AddDocument(ctx context.Context, filePath, content string, met
 	return nil
 }
 
-func (s *KBStore) addDocument(ctx context.Context, filePath, content string, metadata map[string]interface{}) error {
+func (s *KBStore) addDocument(ctx context.Context, filePath, content string, metadata map[string]interface{}, times DocumentTimes) error {
 	if filePath == "" {
 		return fmt.Errorf("kb: file_path cannot be empty")
 	}
@@ -214,7 +249,7 @@ func (s *KBStore) addDocument(ctx context.Context, filePath, content string, met
 	if err != nil {
 		return err
 	}
-	return s.AddDocumentWithEmbeddings(ctx, filePath, content, metadata, chunks, embedVecs, s.embeddingModel)
+	return s.addDocumentWithEmbeddings(ctx, filePath, content, metadata, chunks, embedVecs, s.embeddingModel, times)
 }
 
 // embedChunks chunks content and embeds every chunk. It runs BEFORE any
@@ -419,8 +454,17 @@ func (s *KBStore) deleteDocument(ctx context.Context, filePath string) error {
 
 // UpdateDocument updates an existing document's content and metadata.
 // It re-chunks and re-embeds the content.
+//
+// The document keeps its stored created_at; updated_at becomes now.
 func (s *KBStore) UpdateDocument(ctx context.Context, filePath, content string, metadata map[string]interface{}) error {
-	if err := s.updateDocument(ctx, filePath, content, metadata); err != nil {
+	return s.UpdateDocumentWithTimes(ctx, filePath, content, metadata, DocumentTimes{})
+}
+
+// UpdateDocumentWithTimes is UpdateDocument with explicit document times. A
+// zero CreatedAt keeps the stored created_at (now if the document does not
+// exist); a zero UpdatedAt becomes now.
+func (s *KBStore) UpdateDocumentWithTimes(ctx context.Context, filePath, content string, metadata map[string]interface{}, times DocumentTimes) error {
+	if err := s.updateDocument(ctx, filePath, content, metadata, times); err != nil {
 		return err
 	}
 	s.publishWrite(ctx, WriteEvent{
@@ -434,13 +478,13 @@ func (s *KBStore) UpdateDocument(ctx context.Context, filePath, content string, 
 }
 
 // updateDocument replaces a document's content and metadata in place: the
-// row keeps its id, created_at and memory-layer columns (outdated, expires_at,
-// importance, hits, memory key/scope, source), and only its chunks, FTS rows
-// and wiki links are rebuilt. Everything runs in one transaction, so a failure
+// row keeps its id and memory-layer columns (outdated, expires_at, importance,
+// hits, memory key/scope, source), and only its chunks, FTS rows and wiki links
+// are rebuilt. created_at is kept too unless times carries one. Everything runs in one transaction, so a failure
 // leaves the previous version intact. A document that does not exist yet is
 // inserted. It uses the unpublished forms: an update is one write and must
 // reach the observer as one event.
-func (s *KBStore) updateDocument(ctx context.Context, filePath, content string, metadata map[string]interface{}) error {
+func (s *KBStore) updateDocument(ctx context.Context, filePath, content string, metadata map[string]interface{}, times DocumentTimes) error {
 	if filePath == "" {
 		return fmt.Errorf("kb: file_path cannot be empty")
 	}
@@ -457,21 +501,29 @@ func (s *KBStore) updateDocument(ctx context.Context, filePath, content string, 
 		now := time.Now().UTC()
 
 		var docID int64
-		err := tx.QueryRowContext(ctx, `SELECT id FROM kb_documents WHERE file_path = ?`, filePath).Scan(&docID)
+		var storedCreatedAt time.Time
+		err := tx.QueryRowContext(ctx, `SELECT id, created_at FROM kb_documents WHERE file_path = ?`, filePath).Scan(&docID, &storedCreatedAt)
 		switch {
 		case err == sql.ErrNoRows:
-			return insertDocumentTx(ctx, tx, s, filePath, content, metaJSON, chunks, embedVecs, s.embeddingModel, now)
+			return insertDocumentTx(ctx, tx, s, filePath, content, metaJSON, chunks, embedVecs, s.embeddingModel, times, now)
 		case err != nil:
 			return fmt.Errorf("kb: find document for update: %w", err)
 		}
+
+		// A copy, not times itself: RunTx may run this closure again.
+		effective := times
+		if effective.CreatedAt.IsZero() {
+			effective.CreatedAt = storedCreatedAt
+		}
+		createdAt, updatedAt := resolveDocumentTimes(effective, now)
 
 		if err := deleteDocumentChunksTx(ctx, tx, docID); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `
-			UPDATE kb_documents SET content = ?, metadata = ?, updated_at = ?
+			UPDATE kb_documents SET content = ?, metadata = ?, created_at = ?, updated_at = ?
 			WHERE id = ?`,
-			content, metaJSON, now, docID,
+			content, metaJSON, createdAt, updatedAt, docID,
 		); err != nil {
 			return fmt.Errorf("kb: update document: %w", err)
 		}
@@ -538,6 +590,10 @@ func deleteDocumentChunksTx(ctx context.Context, tx *sql.Tx, docID int64) error 
 // embeddingModel is recorded on every inserted chunk that has an embedding
 // (PANDO-US-0029); embedding_dims is derived from each vector's own length.
 func (s *KBStore) AddDocumentWithEmbeddings(ctx context.Context, filePath, content string, metadata map[string]interface{}, chunks []string, embeddings [][]float32, embeddingModel string) error {
+	return s.addDocumentWithEmbeddings(ctx, filePath, content, metadata, chunks, embeddings, embeddingModel, DocumentTimes{})
+}
+
+func (s *KBStore) addDocumentWithEmbeddings(ctx context.Context, filePath, content string, metadata map[string]interface{}, chunks []string, embeddings [][]float32, embeddingModel string, times DocumentTimes) error {
 	if filePath == "" {
 		return fmt.Errorf("kb: file_path cannot be empty")
 	}
@@ -546,16 +602,17 @@ func (s *KBStore) AddDocumentWithEmbeddings(ctx context.Context, filePath, conte
 		return err
 	}
 	return db.RunTx(ctx, s.db, func(tx *sql.Tx) error {
-		return insertDocumentTx(ctx, tx, s, filePath, content, metaJSON, chunks, embeddings, embeddingModel, time.Now().UTC())
+		return insertDocumentTx(ctx, tx, s, filePath, content, metaJSON, chunks, embeddings, embeddingModel, times, time.Now().UTC())
 	})
 }
 
 // insertDocumentTx inserts a new document row with its links, chunks and FTS rows.
-func insertDocumentTx(ctx context.Context, tx *sql.Tx, s *KBStore, filePath, content, metaJSON string, chunks []string, embeddings [][]float32, embeddingModel string, now time.Time) error {
+func insertDocumentTx(ctx context.Context, tx *sql.Tx, s *KBStore, filePath, content, metaJSON string, chunks []string, embeddings [][]float32, embeddingModel string, times DocumentTimes, now time.Time) error {
+	createdAt, updatedAt := resolveDocumentTimes(times, now)
 	res, err := tx.ExecContext(ctx, `
 		INSERT INTO kb_documents (file_path, content, metadata, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?)`,
-		filePath, content, metaJSON, now, now,
+		filePath, content, metaJSON, createdAt, updatedAt,
 	)
 	if err != nil {
 		return fmt.Errorf("kb: insert document: %w", err)
