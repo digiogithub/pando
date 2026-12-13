@@ -15,6 +15,7 @@ import (
 	"github.com/digiogithub/pando/internal/llm/models"
 	"github.com/digiogithub/pando/internal/llm/provider"
 	"github.com/digiogithub/pando/internal/logging"
+	"github.com/digiogithub/pando/internal/mesnada/acp"
 	"github.com/digiogithub/pando/internal/message"
 )
 
@@ -221,7 +222,7 @@ func setAutoTurnModelOverride(sessionID string, model models.ModelID) {
 func (a *agent) autoTurnEligible(ctx context.Context, sessionID string) bool {
 	return a.agentName == config.AgentCoder &&
 		sessionID != "" &&
-		!isCleanModeContext(ctx) &&
+		!acp.IsCleanMode(ctx, sessionID) &&
 		!isVoiceRun(ctx, sessionID) &&
 		!isSystemInitiatedRun(ctx) &&
 		SessionAutoMode(sessionID)

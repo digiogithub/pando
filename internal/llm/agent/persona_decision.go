@@ -12,6 +12,7 @@ import (
 	"github.com/digiogithub/pando/internal/extevents"
 	"github.com/digiogithub/pando/internal/llm/modelrouter"
 	"github.com/digiogithub/pando/internal/logging"
+	"github.com/digiogithub/pando/internal/mesnada/acp"
 	"github.com/digiogithub/pando/internal/mesnada/persona"
 	"github.com/digiogithub/pando/internal/message"
 )
@@ -554,7 +555,7 @@ func personaNotice(info PersonaRoutingInfo) string {
 func (a *agent) personaEligible(ctx context.Context, sessionID string) bool {
 	return a.agentName == config.AgentCoder &&
 		sessionID != "" &&
-		!isCleanModeContext(ctx) &&
+		!acp.IsCleanMode(ctx, sessionID) &&
 		!isSystemInitiatedRun(ctx)
 }
 

@@ -10,6 +10,7 @@ import (
 	"github.com/digiogithub/pando/internal/caveman"
 	"github.com/digiogithub/pando/internal/config"
 	"github.com/digiogithub/pando/internal/llm/prompt"
+	"github.com/digiogithub/pando/internal/mesnada/acp"
 	"github.com/digiogithub/pando/internal/ponytail"
 )
 
@@ -173,7 +174,7 @@ func TestCavemanNotInjectedInCleanMode(t *testing.T) {
 
 	SetCavemanMode(sid, caveman.ModeFull)
 	ctx := context.WithValue(context.Background(), prompt.SessionIDKey, sid)
-	ctx = context.WithValue(ctx, cleanModeContextKey{}, true)
+	ctx = acp.WithCleanMode(ctx, sid)
 
 	// prepareProvider returns before any policy composition in clean mode; assert
 	// on the invariant that gates it, since building a provider needs credentials.

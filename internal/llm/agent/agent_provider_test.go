@@ -203,7 +203,7 @@ func TestBuildSystemMessageUsesTemplatePromptBuilder(t *testing.T) {
 }
 
 func TestBuildSystemMessageCleanModeReturnsEmptyPrompt(t *testing.T) {
-	ctx := context.WithValue(context.Background(), cleanModeContextKey{}, true)
+	ctx := cleanModeContext("clean-system-message")
 	msg := buildSystemMessage(
 		ctx,
 		config.AgentCoder,

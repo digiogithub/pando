@@ -425,14 +425,17 @@ func (a *anthropicClient) preparedMessages(messages []anthropic.MessageParam, to
 		Messages:    messages,
 		Tools:       tools,
 		Thinking:    thinkingParam,
-		System: []anthropic.TextBlockParam{
+	}
+	// The API rejects empty text blocks (clean mode has no system prompt).
+	if a.providerOptions.systemMessage != "" {
+		params.System = []anthropic.TextBlockParam{
 			{
 				Text: a.providerOptions.systemMessage,
 				CacheControl: anthropic.CacheControlEphemeralParam{
 					Type: "ephemeral",
 				},
 			},
-		},
+		}
 	}
 	if plan.caps.NoSampling {
 		// temperature/top_p/top_k are rejected on these models.

@@ -15,6 +15,7 @@ func TestConvertMessagesReInjectsThinkTags(t *testing.T) {
 	client := &openaiClient{
 		options: openaiOptions{parseThinkTags: true},
 		client:  openai.NewClient(),
+		providerOptions: providerClientOptions{systemMessage: "sys"},
 	}
 
 	// Build a prior assistant message that has both thinking and content.
@@ -24,7 +25,7 @@ func TestConvertMessagesReInjectsThinkTags(t *testing.T) {
 
 	msgs := client.convertMessages([]message.Message{assistantMsg})
 
-	// messages[0] is the system message (empty string here); messages[1] is assistant.
+	// messages[0] is the system message; messages[1] is assistant.
 	if len(msgs) < 2 {
 		t.Fatalf("expected at least 2 messages, got %d", len(msgs))
 	}
@@ -51,6 +52,7 @@ func TestConvertMessagesReasoningContentField(t *testing.T) {
 	client := &openaiClient{
 		options: openaiOptions{parseThinkTags: false},
 		client:  openai.NewClient(),
+		providerOptions: providerClientOptions{systemMessage: "sys"},
 	}
 
 	assistantMsg := message.Message{Role: message.Assistant}

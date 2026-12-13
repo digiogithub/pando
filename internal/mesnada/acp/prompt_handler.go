@@ -23,6 +23,23 @@ const (
 
 type cleanModeContextKey struct{}
 
+// WithCleanMode marks runs of sessionID as clean-mode runs: no system prompt and
+// no persona. The agent package reads the flag with IsCleanMode, so both sides
+// share one context key. It is bound to the session because sub-agent runs
+// inherit the context and must keep their own instructions.
+func WithCleanMode(ctx context.Context, sessionID string) context.Context {
+	return context.WithValue(ctx, cleanModeContextKey{}, sessionID)
+}
+
+// IsCleanMode reports whether ctx carries the clean-mode flag for sessionID.
+func IsCleanMode(ctx context.Context, sessionID string) bool {
+	if ctx == nil || sessionID == "" {
+		return false
+	}
+	flagged, _ := ctx.Value(cleanModeContextKey{}).(string)
+	return flagged == sessionID
+}
+
 // ACPModeContextKey marks a context as running under an ACP client session.
 // Tools that import this package can read it to fall back to text-only behavior
 // when a blocking interactive UI is unavailable (e.g. AskUserQuestion). The
@@ -355,7 +372,7 @@ func (a *PandoACPAgent) prepareRun(ctx context.Context, acpSession *ACPServerSes
 	// through agent.Run -> genCtx into each tool's Run call.
 	ctx = context.WithValue(ctx, ACPModeContextKey{}, true)
 	if acpSession.CleanMode() {
-		ctx = context.WithValue(ctx, cleanModeContextKey{}, true)
+		ctx = WithCleanMode(ctx, acpSession.PandoSessionID())
 	}
 	reconcileACPThinkingSession(a.agentService, acpSession)
 	// Note: the user prompt is NOT echoed back as a user_message_chunk here.

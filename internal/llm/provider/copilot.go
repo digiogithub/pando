@@ -310,7 +310,9 @@ func newCopilotClient(opts providerClientOptions) CopilotClient {
 
 func (c *copilotClient) convertMessages(messages []message.Message) (copilotMessages []openai.ChatCompletionMessageParamUnion) {
 	// Add system message first
-	copilotMessages = append(copilotMessages, openai.SystemMessage(c.providerOptions.systemMessage))
+	if c.providerOptions.systemMessage != "" {
+		copilotMessages = append(copilotMessages, openai.SystemMessage(c.providerOptions.systemMessage))
+	}
 	replayable := replayableToolCallIDs(messages)
 
 	for _, msg := range messages {
@@ -939,8 +941,10 @@ func (c *copilotClient) sendWithResponsesAPI(ctx context.Context, msgs []message
 	params := responses.ResponseNewParams{
 		Model:           shared.ResponsesModel(c.providerOptions.model.APIModel),
 		Input:           responses.ResponseNewParamsInputUnion{OfInputItemList: input},
-		Instructions:    openai.String(c.providerOptions.systemMessage),
 		MaxOutputTokens: openai.Int(c.providerOptions.maxTokens),
+	}
+	if sys := c.providerOptions.systemMessage; sys != "" {
+		params.Instructions = openai.String(sys)
 	}
 	if len(respTools) > 0 {
 		params.Tools = respTools
@@ -1034,8 +1038,10 @@ func (c *copilotClient) streamWithResponsesAPI(ctx context.Context, msgs []messa
 	params := responses.ResponseNewParams{
 		Model:           shared.ResponsesModel(c.providerOptions.model.APIModel),
 		Input:           responses.ResponseNewParamsInputUnion{OfInputItemList: input},
-		Instructions:    openai.String(c.providerOptions.systemMessage),
 		MaxOutputTokens: openai.Int(c.providerOptions.maxTokens),
+	}
+	if sys := c.providerOptions.systemMessage; sys != "" {
+		params.Instructions = openai.String(sys)
 	}
 	if len(respTools) > 0 {
 		params.Tools = respTools

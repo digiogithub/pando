@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	goruntime "runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -27,6 +28,7 @@ import (
 	"github.com/digiogithub/pando/internal/llm/tools"
 	"github.com/digiogithub/pando/internal/logging"
 	"github.com/digiogithub/pando/internal/luaengine"
+	"github.com/digiogithub/pando/internal/mesnada/acp"
 	"github.com/digiogithub/pando/internal/message"
 	"github.com/digiogithub/pando/internal/permission"
 	"github.com/digiogithub/pando/internal/ponytail"
@@ -38,16 +40,13 @@ import (
 	"github.com/digiogithub/pando/internal/superpowers"
 )
 
-type cleanModeContextKey struct{}
-
+// cleanModeCatalogTool gives clean-mode runs the MCP catalog that the system
+// prompt would otherwise list.
 type cleanModeCatalogTool struct{}
 
+// isCleanModeContext reports whether the session carried by ctx runs in clean mode.
 func isCleanModeContext(ctx context.Context) bool {
-	if ctx == nil {
-		return false
-	}
-	enabled, _ := ctx.Value(cleanModeContextKey{}).(bool)
-	return enabled
+	return acp.IsCleanMode(ctx, sessionIDFromContext(ctx))
 }
 
 func (cleanModeCatalogTool) Info() tools.ToolInfo {
@@ -62,6 +61,15 @@ func (cleanModeCatalogTool) Info() tools.ToolInfo {
 func (cleanModeCatalogTool) Run(ctx context.Context, params tools.ToolCall) (tools.ToolResponse, error) {
 	_ = params
 	return tools.NewTextResponse(promptMcpCatalogListing(ctx)), nil
+}
+
+// toolsForRun is the session's tool set, plus the MCP catalog tool in clean mode.
+func (a *agent) toolsForRun(ctx context.Context, sessionID string) []tools.BaseTool {
+	list := a.toolsForSession(sessionID)
+	if acp.IsCleanMode(ctx, sessionID) {
+		list = append(slices.Clip(list), cleanModeCatalogTool{})
+	}
+	return list
 }
 
 // Common errors
@@ -1471,7 +1479,8 @@ func (a *agent) processGeneration(ctx context.Context, sessionID, content string
 	var combined *combinedRoute
 	personaContent := ""
 	voice, isVoice := voiceRunFor(ctx, sessionID)
-	if !isCleanModeContext(ctx) && !isVoice {
+	isClean := acp.IsCleanMode(ctx, sessionID)
+	if !isClean && !isVoice {
 		if autoEligible && config.PersonaSelectorUsesDecisionModel() {
 			if cfg := config.Get(); cfg != nil {
 				in, _ := autoRouteInput(cfg.ModelAutoMode, memoryQuery, msgs, attachmentParts)
@@ -1480,7 +1489,7 @@ func (a *agent) processGeneration(ctx context.Context, sessionID, content string
 		}
 		personaContent = a.resolvePersona(promptCtx, sessionID, session.ParentSessionID, content, memoryQuery, msgs, combined, eventCh)
 	}
-	if activePersona := strings.TrimSpace(effectiveActivePersona(promptCtx)); activePersona != "" {
+	if activePersona := strings.TrimSpace(effectiveActivePersona(promptCtx)); activePersona != "" && !isClean {
 		a.addRunStatusMessage(sessionID, fmt.Sprintf("Selected persona: %s", activePersona))
 	}
 
@@ -1593,7 +1602,7 @@ func (a *agent) processGeneration(ctx context.Context, sessionID, content string
 	// filter the advertised tool list. This reduces context window usage by removing
 	// irrelevant tools. Falls back silently to all tools on any error.
 	runCtx := ctx
-	if globalContextTrimmer != nil && len(msgs) == 0 && !isVoice {
+	if globalContextTrimmer != nil && len(msgs) == 0 && !isVoice && !isClean {
 		sessionTools := a.toolsForSession(sessionID)
 		toolDescs := toolDescriptionsFrom(sessionTools)
 		if filteredNames, trimErr := globalContextTrimmer.ProfileTask(ctx, content, toolDescs); trimErr == nil && len(filteredNames) > 0 {
@@ -2174,7 +2183,7 @@ func (a *agent) streamAndHandleEvents(ctx context.Context, sessionID string, msg
 	// Only the advertised tool list is filtered; tool execution still looks up from a.currentTools()
 	// so any tool can always be invoked (e.g. if the LLM calls one based on prior context).
 	// The session's own MCP tools (ACP per-session servers) are merged in here.
-	sessionTools := a.toolsForSession(sessionID)
+	sessionTools := a.toolsForRun(ctx, sessionID)
 	activeTools := sessionTools
 	if filteredNames, ok := ctx.Value(trimmedToolsKey{}).([]string); ok && len(filteredNames) > 0 {
 		activeTools = filterToolsByNames(sessionTools, filteredNames)
@@ -2256,7 +2265,7 @@ func (a *agent) streamAndHandleEvents(ctx context.Context, sessionID string, msg
 			// load when no extension subscribes.
 			a.publishToolStarted(sessionID, toolCall)
 			toolStart := time.Now()
-			tool := findToolForCall(a.toolsForSession(sessionID), toolCall.Name)
+			tool := findToolForCall(a.toolsForRun(ctx, sessionID), toolCall.Name)
 
 			// Tool not found
 			if tool == nil {
@@ -3345,7 +3354,7 @@ func (a *agent) compactContext(ctx context.Context, sessionID string) error {
 func (a *agent) prepareProvider(ctx context.Context, userPrompt string, personaContent string) (provider.Provider, error) {
 	logging.Debug("prepareProvider", "agentName", string(a.agentName), "hasSkillManager", a.skillManager != nil, "hasPersona", personaContent != "")
 	if isCleanModeContext(ctx) {
-		return createAgentProvider(ctx, a.agentName, []tools.BaseTool{cleanModeCatalogTool{}}, nil, nil, "")
+		return createAgentProvider(ctx, a.agentName, nil, nil, nil, "")
 	}
 
 	// When there is no skill manager, no persona and no active session policy, use

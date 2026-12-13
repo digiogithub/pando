@@ -10,6 +10,7 @@ import (
 	"github.com/digiogithub/pando/internal/extevents"
 	"github.com/digiogithub/pando/internal/llm/modelrouter"
 	"github.com/digiogithub/pando/internal/logging"
+	"github.com/digiogithub/pando/internal/mesnada/acp"
 	"github.com/digiogithub/pando/internal/rag"
 )
 
@@ -112,7 +113,7 @@ func (a *agent) contextFilterEligible(ctx context.Context, sessionID, parentSess
 	return a.agentName == config.AgentCoder &&
 		sessionID != "" &&
 		parentSessionID == "" &&
-		!isCleanModeContext(ctx) &&
+		!acp.IsCleanMode(ctx, sessionID) &&
 		!isSystemInitiatedRun(ctx)
 }
 

@@ -240,12 +240,15 @@ func (a *anthropicClient) preparedMessagesBeta(messages []anthropic.BetaMessageP
 		Messages:    messages,
 		Tools:       tools,
 		Thinking:    thinkingParam,
-		System: []anthropic.BetaTextBlockParam{
+	}
+	// The API rejects empty text blocks (clean mode has no system prompt).
+	if a.providerOptions.systemMessage != "" {
+		params.System = []anthropic.BetaTextBlockParam{
 			{
 				Text:         a.providerOptions.systemMessage,
 				CacheControl: a.betaCacheParam(),
 			},
-		},
+		}
 	}
 	if plan.caps.NoSampling {
 		params.Temperature = anthropic.BetaMessageNewParams{}.Temperature

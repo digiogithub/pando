@@ -369,6 +369,7 @@ func TestPandoACPAgent_HandleExtensionMethod(t *testing.T) {
 // mockAgentService is a test double for AgentService.
 type mockAgentService struct {
 	runCalled          bool
+	runCtx             context.Context
 	runGoalCalled      bool
 	summarizeCalled    bool
 	cancelCalled       bool
@@ -423,6 +424,7 @@ type mockAgentService struct {
 
 func (m *mockAgentService) Run(ctx context.Context, sessionID string, content string, attachments ...message.Attachment) (<-chan AgentEvent, error) {
 	m.runCalled = true
+	m.runCtx = ctx
 	m.mcpMu.Lock()
 	m.mcpTrace = append(m.mcpTrace, "run:"+sessionID)
 	m.mcpMu.Unlock()
@@ -672,6 +674,43 @@ func TestPromptCleanModeClearsPersonaOverride(t *testing.T) {
 	mockSvc := agent.agentService.(*mockAgentService)
 	if mockSvc.activePersona != "" {
 		t.Fatalf("expected clean mode to clear active persona, got %q", mockSvc.activePersona)
+	}
+}
+
+// The prompt context must carry the flag the agent package reads (IsCleanMode),
+// and only while the session is in clean mode.
+func TestPromptPassesCleanModeToAgent(t *testing.T) {
+	agent := newTestPandoAgent()
+	ctx := context.Background()
+	resp, err := agent.NewSession(ctx, acpsdk.NewSessionRequest{Cwd: "/tmp"})
+	if err != nil {
+		t.Fatalf("NewSession failed: %v", err)
+	}
+	sess, err := agent.getSession(resp.SessionId)
+	if err != nil {
+		t.Fatalf("getSession failed: %v", err)
+	}
+	mockSvc := agent.agentService.(*mockAgentService)
+
+	for _, tc := range []struct {
+		mode string
+		want bool
+	}{{agentModeID, false}, {cleanModeID, true}, {agentModeID, false}} {
+		if _, err := agent.SetSessionMode(ctx, acpsdk.SetSessionModeRequest{SessionId: resp.SessionId, ModeId: acpsdk.SessionModeId(tc.mode)}); err != nil {
+			t.Fatalf("SetSessionMode(%s) failed: %v", tc.mode, err)
+		}
+		if _, err := agent.Prompt(ctx, acpsdk.PromptRequest{
+			SessionId: resp.SessionId,
+			Prompt:    []acpsdk.ContentBlock{acpsdk.TextBlock("hello")},
+		}); err != nil {
+			t.Fatalf("Prompt failed: %v", err)
+		}
+		if got := IsCleanMode(mockSvc.runCtx, sess.PandoSessionID()); got != tc.want {
+			t.Fatalf("mode %s: clean flag = %v, want %v", tc.mode, got, tc.want)
+		}
+		if IsCleanMode(mockSvc.runCtx, "child-session") {
+			t.Fatal("clean mode must not apply to sub-agent sessions")
+		}
 	}
 }
 

@@ -118,7 +118,9 @@ func newOpenAIClient(opts providerClientOptions) OpenAIClient {
 
 func (o *openaiClient) convertMessages(messages []message.Message) (openaiMessages []openai.ChatCompletionMessageParamUnion) {
 	// Add system message first
-	openaiMessages = append(openaiMessages, openai.SystemMessage(o.providerOptions.systemMessage))
+	if o.providerOptions.systemMessage != "" {
+		openaiMessages = append(openaiMessages, openai.SystemMessage(o.providerOptions.systemMessage))
+	}
 
 	for _, msg := range messages {
 		switch msg.Role {
