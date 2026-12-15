@@ -39,9 +39,10 @@ func ProviderRequestDecorator(mgr *extension.Manager) provider.RequestDecorator 
 	}
 	return func(ctx context.Context, info provider.RequestInfo) map[string]string {
 		req := extension.ProviderRequest{Provider: info.Provider, Model: info.Model, Agent: info.Agent}
-		// The mode follows the session the request belongs to, so it is read
-		// here, per call, rather than frozen into the client.
+		// The session and its mode follow the call, so they are read here, per
+		// call, rather than frozen into the client.
 		sid, _ := ctx.Value(tools.SessionIDContextKey).(string)
+		req.SessionID = sid
 		req.Mode = SessionMode(ctx, sid)
 		var out map[string]string
 		for _, d := range decorators {
