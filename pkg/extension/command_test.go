@@ -37,3 +37,28 @@ func TestTurnMetadataAbsent(t *testing.T) {
 		t.Error("a nil context has no turn metadata")
 	}
 }
+
+func TestCommandSessionRoundTrip(t *testing.T) {
+	ctx := WithCommandSession(context.Background(), "s-1")
+	if got := CommandSession(ctx); got != "s-1" {
+		t.Errorf("CommandSession = %q, want s-1", got)
+	}
+	// The innermost value wins: a host that re-wraps names the new session.
+	if got := CommandSession(WithCommandSession(ctx, "s-2")); got != "s-2" {
+		t.Errorf("re-wrapped CommandSession = %q, want s-2", got)
+	}
+}
+
+func TestCommandSessionAbsent(t *testing.T) {
+	if got := CommandSession(context.Background()); got != "" {
+		t.Errorf("CommandSession of a bare context = %q", got)
+	}
+	//nolint:staticcheck // a nil context must not panic
+	if got := CommandSession(nil); got != "" {
+		t.Errorf("CommandSession(nil) = %q", got)
+	}
+	ctx := context.Background()
+	if WithCommandSession(ctx, "") != ctx {
+		t.Error("an empty session id must leave the context unchanged")
+	}
+}

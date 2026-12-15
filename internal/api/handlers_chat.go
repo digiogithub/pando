@@ -1256,7 +1256,7 @@ func (s *Server) handleSlashCommandStream(w http.ResponseWriter, flusher http.Fl
 		// An extension may own this name. Its result decides what happens next:
 		// Output is shown as-is, Prompt starts a model turn, and both empty
 		// means the command only changed hidden state.
-		if res, handled, extErr := commands.RunExtension(ctx, cmdName, cmdArgs); handled {
+		if res, handled, extErr := commands.RunExtension(ctx, sessionID, cmdName, cmdArgs); handled {
 			if extErr != nil {
 				writeSSEEvent(w, flusher, "error", map[string]string{"error": extErr.Error()})
 				break

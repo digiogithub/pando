@@ -1006,6 +1006,14 @@ func (a appModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return a, nil
 
+	case dialog.CommandRunExtensionMsg:
+		// Only the chat page knows the session the command belongs to, so it
+		// runs the command whichever page is showing.
+		var cmd tea.Cmd
+		a.pages[page.ChatPage], cmd = a.pages[page.ChatPage].Update(msg)
+		a.syncChatState()
+		return a, cmd
+
 	case dialog.CommandSelectedMsg:
 		a.showCommandDialog = false
 		// Execute the command handler if available

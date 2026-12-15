@@ -50,7 +50,7 @@ func TestNoManagerMeansNoExtensionCommands(t *testing.T) {
 	if got := ExtensionCommands(); len(got) != 0 {
 		t.Errorf("got %v", got)
 	}
-	if _, handled, _ := RunExtension(context.Background(), "anything", ""); handled {
+	if _, handled, _ := RunExtension(context.Background(), "", "anything", ""); handled {
 		t.Error("RunExtension claimed a command with no manager")
 	}
 }
@@ -99,7 +99,7 @@ func TestBuiltinCommandsWinCollisions(t *testing.T) {
 			t.Fatal("extension was allowed to redefine /compact")
 		}
 	}
-	if _, handled, _ := RunExtension(context.Background(), "compact", ""); handled {
+	if _, handled, _ := RunExtension(context.Background(), "", "compact", ""); handled {
 		t.Fatal("extension ran a built-in command")
 	}
 	if len(ext.calls) != 0 {
@@ -124,7 +124,7 @@ func TestRunExtensionRoutesToOwner(t *testing.T) {
 	}
 	wire(t, other, owner)
 
-	res, handled, err := RunExtension(context.Background(), "acme-review", "the diff")
+	res, handled, err := RunExtension(context.Background(), "", "acme-review", "the diff")
 	if err != nil || !handled {
 		t.Fatalf("handled=%v err=%v", handled, err)
 	}
@@ -144,7 +144,7 @@ func TestRunExtensionUnknownNameIsNotHandled(t *testing.T) {
 			return extension.SlashResult{}, nil
 		},
 	})
-	if _, handled, _ := RunExtension(context.Background(), "not-a-command", ""); handled {
+	if _, handled, _ := RunExtension(context.Background(), "", "not-a-command", ""); handled {
 		t.Error("unknown command was claimed")
 	}
 }
@@ -160,7 +160,7 @@ func TestRunExtensionContainsPanic(t *testing.T) {
 		},
 	})
 
-	_, handled, err := RunExtension(context.Background(), "bad-cmd", "")
+	_, handled, err := RunExtension(context.Background(), "", "bad-cmd", "")
 	if !handled {
 		t.Fatal("panicking command was not claimed")
 	}
@@ -184,12 +184,39 @@ func TestRunExtensionCarriesTurnMetadata(t *testing.T) {
 	}
 	wire(t, owner)
 
-	res, handled, err := RunExtension(context.Background(), "acme-review", "")
+	res, handled, err := RunExtension(context.Background(), "", "acme-review", "")
 	if err != nil || !handled {
 		t.Fatalf("handled=%v err=%v", handled, err)
 	}
 	ctx := extension.WithTurnMetadata(context.Background(), res.Metadata)
 	if got := extension.TurnMetadata(ctx)["tools.acme/task-type"]; got != "code-review" {
 		t.Errorf("turn metadata = %q, want code-review", got)
+	}
+}
+
+// TestRunExtensionNamesTheSessionTheCommandWasTypedIn pins that the session a
+// surface passes reaches the extension through extension.CommandSession, and
+// that a command run outside any session names none.
+func TestRunExtensionNamesTheSessionTheCommandWasTypedIn(t *testing.T) {
+	var got []string
+	wire(t, &slashExt{
+		id:   "tools.acme",
+		cmds: []extension.SlashCommand{{Name: "acme-mark"}},
+		run: func(ctx context.Context, _, _ string) (extension.SlashResult, error) {
+			got = append(got, extension.CommandSession(ctx))
+			return extension.SlashResult{}, nil
+		},
+	})
+
+	for _, sid := range []string{"session-a", "session-b", ""} {
+		if _, handled, err := RunExtension(context.Background(), sid, "acme-mark", ""); !handled || err != nil {
+			t.Fatalf("session %q: handled=%v err=%v", sid, handled, err)
+		}
+	}
+	want := []string{"session-a", "session-b", ""}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("run %d: CommandSession = %q, want %q", i, got[i], want[i])
+		}
 	}
 }
