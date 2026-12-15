@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/digiogithub/pando/internal/llm/provider"
+	"github.com/digiogithub/pando/internal/llm/tools"
 	"github.com/digiogithub/pando/pkg/extension"
 )
 
@@ -17,12 +18,13 @@ type decoratorExt struct {
 
 	sawProvider string
 	sawModel    string
+	sawSession  string
 }
 
 func (e *decoratorExt) ExtensionInfo() extension.Info { return e.info(e) }
 
 func (e *decoratorExt) DecorateProviderRequest(_ context.Context, req extension.ProviderRequest) (map[string]string, error) {
-	e.sawProvider, e.sawModel = req.Provider, req.Model
+	e.sawProvider, e.sawModel, e.sawSession = req.Provider, req.Model, req.SessionID
 	if e.panics {
 		panic("boom")
 	}
@@ -51,6 +53,25 @@ func TestProviderDecoratorPassesRequestInfo(t *testing.T) {
 	}
 	if ext.sawProvider != "anthropic" || ext.sawModel != "claude-x" {
 		t.Fatalf("request info not passed through: %q %q", ext.sawProvider, ext.sawModel)
+	}
+}
+
+// The request names the session it is made for, read per call from the
+// context, so a decorator can apply that session's policy; a call made for no
+// session names none.
+func TestProviderDecoratorPassesTheSession(t *testing.T) {
+	ext := &decoratorExt{baseExt: baseExt{id: "routing.hints"}}
+	decorate := ProviderRequestDecorator(managerWith(t, ext))
+
+	ctx := context.WithValue(context.Background(), tools.SessionIDContextKey, "sess-child-1")
+	decorate(ctx, provider.RequestInfo{Provider: "anthropic", Model: "claude-x"})
+	if ext.sawSession != "sess-child-1" {
+		t.Fatalf("session = %q, want the one in the call's context", ext.sawSession)
+	}
+
+	decorate(context.Background(), provider.RequestInfo{Provider: "anthropic", Model: "claude-x"})
+	if ext.sawSession != "" {
+		t.Fatalf("session = %q for a call made for no session", ext.sawSession)
 	}
 }
 

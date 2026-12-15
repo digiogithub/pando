@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 
 	"github.com/digiogithub/pando/internal/config"
+	"github.com/digiogithub/pando/internal/llm/tools"
 	"github.com/digiogithub/pando/internal/logging"
 	"github.com/digiogithub/pando/internal/rag/kb"
 	"github.com/digiogithub/pando/pkg/extension"
@@ -158,6 +159,10 @@ func (p *MemoryPublisher) onWrite(ctx context.Context, ev kb.WriteEvent) {
 		return
 	}
 	me := p.convert(ev)
+	// The session is read from the writer's context, which is the tool call's
+	// when an agent wrote. It is taken here, before any queueing, because the
+	// async worker no longer has that context.
+	me.SessionID, _ = ctx.Value(tools.SessionIDContextKey).(string)
 	if !p.allowed(me) {
 		p.filtered.Add(1)
 		return

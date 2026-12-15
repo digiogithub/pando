@@ -111,6 +111,12 @@ type MemoryEvent struct {
 	ProjectID string
 	// UserID identifies the instance owner, when known.
 	UserID string
+	// SessionID is the host session whose work produced the write, when the
+	// write was made on behalf of one (a tool call in a conversation or in a
+	// sub-agent session). Empty for writes no session made: API calls,
+	// imports, background jobs. A sink that applies per-session policy should
+	// treat an empty value as "unknown", not as "no policy".
+	SessionID string
 	// InstanceID identifies this Pando instance, so a remote store can tell
 	// two machines belonging to the same user apart.
 	InstanceID string

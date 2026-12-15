@@ -38,6 +38,13 @@ type ProviderRequest struct {
 	// default, as offered by a ModeProvider. Empty when no ModeProvider is
 	// loaded or none applies.
 	Mode string
+
+	// SessionID is the id of the host session the request is made for: the
+	// conversation, or the sub-agent or title session it started. It lets a
+	// decorator apply per-session policy to the exact session behind the call
+	// instead of guessing from the last session event. Empty when the call is
+	// not made on behalf of a session.
+	SessionID string
 }
 
 // Mode is a named working preset an extension offers instead of a model choice.

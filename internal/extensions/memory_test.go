@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/digiogithub/pando/internal/config"
+	"github.com/digiogithub/pando/internal/llm/tools"
 	"github.com/digiogithub/pando/internal/rag/kb"
 	"github.com/digiogithub/pando/pkg/extension"
 )
@@ -112,6 +113,42 @@ func TestPublisherDeliversAllowedScope(t *testing.T) {
 	}
 	if ev.Origin != extension.OriginTool {
 		t.Fatalf("origin = %q", ev.Origin)
+	}
+}
+
+// A write names the session whose tool call made it, read from the writer's
+// context before queueing; a write no session made names none. Both delivery
+// modes are covered because the async worker never sees the writer's context.
+func TestPublisherCarriesTheWritingSession(t *testing.T) {
+	for _, mode := range []string{"sync", "async"} {
+		t.Run(mode, func(t *testing.T) {
+			sink := &sinkExt{baseExt: baseExt{id: "memory.sink.corp"}}
+			p := NewMemoryPublisher(managerWith(t, sink),
+				config.ExtensionsMemoryConfig{Enabled: true, Mode: mode, Scopes: []string{"project/"}}, nil)
+			if p == nil {
+				t.Fatal("publisher not built")
+			}
+			write := func(ctx context.Context, key string) {
+				p.Observer()(ctx, kb.WriteEvent{
+					Kind: kb.WriteKindMemory, Op: kb.WriteCreated,
+					FilePath: "project/" + key + ".md", Key: key, Scope: "project/", Content: "body",
+				})
+			}
+			write(context.WithValue(context.Background(), tools.SessionIDContextKey, "sess-7"), "from-session")
+			write(context.Background(), "from-api")
+			p.Close()
+
+			byKey := map[string]string{}
+			for _, ev := range sink.seen() {
+				byKey[ev.Key] = ev.SessionID
+			}
+			if got, ok := byKey["from-session"]; !ok || got != "sess-7" {
+				t.Errorf("session of a tool write = %q (seen %v), want sess-7", got, ok)
+			}
+			if got, ok := byKey["from-api"]; !ok || got != "" {
+				t.Errorf("session of a write no session made = %q (seen %v), want empty", got, ok)
+			}
+		})
 	}
 }
 
