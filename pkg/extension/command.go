@@ -177,6 +177,36 @@ func TurnMetadata(ctx context.Context) map[string]string {
 	return cp
 }
 
+// commandSessionKey is the context key of the session a slash command was
+// typed in.
+type commandSessionKey struct{}
+
+// WithCommandSession returns ctx naming sessionID as the session a slash
+// command was typed in. The host calls it before RunSlashCommand. An empty
+// sessionID leaves ctx unchanged: "no session" is said by not setting one.
+func WithCommandSession(ctx context.Context, sessionID string) context.Context {
+	if sessionID == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, commandSessionKey{}, sessionID)
+}
+
+// CommandSession returns the session the slash command ctx belongs to was typed
+// in, or "" when the host did not name one (a command run outside any session,
+// or by a host that predates this function).
+//
+// A command that changes per-session state must act on this session, not on
+// the one it last heard about from session events: with two conversations
+// open, the last session announced is not necessarily the one the user is
+// typing in.
+func CommandSession(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	id, _ := ctx.Value(commandSessionKey{}).(string)
+	return id
+}
+
 // SlashCommandProvider is implemented by extensions that add slash commands.
 // The same extension must both declare and execute them: core routes by name.
 type SlashCommandProvider interface {
@@ -185,5 +215,7 @@ type SlashCommandProvider interface {
 	// RunSlashCommand executes one of the declared commands. args is the raw
 	// text after the command name, untrimmed of internal spacing. Returning an
 	// error surfaces it to the user; it does not abort the session.
+	// CommandSession(ctx) names the session the command was typed in, when
+	// there is one.
 	RunSlashCommand(ctx context.Context, name, args string) (SlashResult, error)
 }

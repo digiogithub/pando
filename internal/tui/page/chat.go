@@ -14,6 +14,7 @@ import (
 	"github.com/digiogithub/pando/internal/agentsmd"
 	"github.com/digiogithub/pando/internal/app"
 	"github.com/digiogithub/pando/internal/caveman"
+	"github.com/digiogithub/pando/internal/commands"
 	"github.com/digiogithub/pando/internal/completions"
 	"github.com/digiogithub/pando/internal/config"
 	"github.com/digiogithub/pando/internal/db"
@@ -555,6 +556,8 @@ func (p *ChatPageModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if cmd != nil {
 			return p, cmd
 		}
+	case dialog.CommandRunExtensionMsg:
+		return p, p.runExtensionCommand(msg.Name, msg.Args)
 	case chat.ChatSidebarConfigChangedMsg:
 		// The info sidebar config changed (mode or min width); rebuild so it
 		// appears or disappears immediately while in the Chat tab.
@@ -888,6 +891,11 @@ func (p *ChatPageModel) sendMessageWithMetadata(text string, attachments []messa
 	}
 	if cmd, ok := p.handleLearningCommand(text); ok {
 		return cmd
+	}
+	// A command an extension owns runs in this page's session, not the one the
+	// extension last heard about (built-in names never reach an extension).
+	if name, args, ok := commands.Parse(text); ok && commands.IsExtensionCommand(name) {
+		return p.runExtensionCommand(name, args)
 	}
 	// /loop schedules the prompt as a session cron job and runs it once now;
 	// /crons and /loop list|stop only manage jobs.
@@ -1795,6 +1803,26 @@ func (p *ChatPageModel) cancelGoal() tea.Cmd {
 		SessionID: p.session.ID,
 		Goal:      goalStateFromDB(goal),
 	})
+}
+
+// runExtensionCommand runs an extension command in this page's session,
+// creating the session first when the chat is new. Without a session the
+// extension could only guess, and a command such as one switching a session
+// private would then act on another conversation while this one stayed as it
+// was; the web API creates the session before running a command for the same
+// reason.
+func (p *ChatPageModel) runExtensionCommand(name, args string) tea.Cmd {
+	cmds, err := p.ensureSession()
+	if err != nil {
+		return util.ReportError(err)
+	}
+	run := dialog.RunExtensionCommand(p.session.ID, name, args)
+	if len(cmds) == 0 {
+		return run
+	}
+	// The new session is announced before the command runs, so the app knows
+	// which session it is in when the command's output arrives.
+	return tea.Sequence(append(cmds, run)...)
 }
 
 func (p *ChatPageModel) ensureSession() ([]tea.Cmd, error) {

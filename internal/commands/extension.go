@@ -91,13 +91,19 @@ type ExtensionResult struct {
 	Metadata map[string]string
 }
 
-// RunExtension executes an extension slash command. It reports false when no
-// extension owns the name, which lets a caller fall through to its own
-// handling.
+// RunExtension executes an extension slash command typed in sessionID. It
+// reports false when no extension owns the name, which lets a caller fall
+// through to its own handling.
+//
+// sessionID is the session the user typed the command in, or "" when there is
+// none yet; the extension reads it with extension.CommandSession. It is a
+// parameter rather than something the caller may put in ctx so that no surface
+// can forget it: a command that changes per-session state would otherwise act
+// on whichever session it heard about last.
 //
 // A panicking extension is contained: a broken command must not take down the
 // session it was typed into.
-func RunExtension(ctx context.Context, name, args string) (res ExtensionResult, handled bool, err error) {
+func RunExtension(ctx context.Context, sessionID, name, args string) (res ExtensionResult, handled bool, err error) {
 	mgr := extensionManager()
 	if mgr == nil {
 		return ExtensionResult{}, false, nil
@@ -125,7 +131,7 @@ func RunExtension(ctx context.Context, name, args string) (res ExtensionResult, 
 		if !owns {
 			continue
 		}
-		out, runErr := runSlashSafely(ctx, p, name, args)
+		out, runErr := runSlashSafely(extension.WithCommandSession(ctx, sessionID), p, name, args)
 		if runErr != nil {
 			return ExtensionResult{}, true, runErr
 		}

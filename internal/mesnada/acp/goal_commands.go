@@ -117,7 +117,7 @@ func (a *PandoACPAgent) processExtensionCommand(
 	acpSession *ACPServerSession,
 	command slashCommand,
 ) (acpsdk.StopReason, error) {
-	res, handled, err := pandocommands.RunExtension(ctx, command.Name, command.Objective)
+	res, handled, err := pandocommands.RunExtension(ctx, acpSession.PandoSessionID(), command.Name, command.Objective)
 	if err != nil {
 		if sendErr := a.sendAgentText(acpSession, fmt.Sprintf("/%s failed: %v", command.Name, err)); sendErr != nil {
 			return "", sendErr
