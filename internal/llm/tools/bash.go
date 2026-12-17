@@ -348,6 +348,11 @@ func (b *bashTool) Run(ctx context.Context, call ToolCall) (ToolResponse, error)
 	} else {
 		isDangerous = safety.IsDangerousShellCommand(params.Command, nil)
 	}
+	// The read-only list matches by prefix only, so "echo x; sudo y" is on it.
+	// A session that asked for explicit approval gets its prompt anyway.
+	if isDangerous && (b.permissions == nil || b.permissions.IsExplicitApprovalSession(sessionID)) {
+		isSafeReadOnly = false
+	}
 	// The persistent host shell is resolved before the permission check so
 	// the auto-approval below is based on the confinement of the very shell
 	// that will run the command.
@@ -368,7 +373,8 @@ func (b *bashTool) Run(ctx context.Context, call ToolCall) (ToolResponse, error)
 	// banned commands were rejected above.
 	approvedBySandbox := !isSafeReadOnly && !isDangerous && sbx.AutoAllowBash()
 	if !isSafeReadOnly && !approvedBySandbox {
-		p := b.permissions != nil && b.permissions.Request(
+		p := b.permissions != nil && b.permissions.RequestWithContext(
+			ctx,
 			permission.CreatePermissionRequest{
 				SessionID:               sessionID,
 				Path:                    config.WorkingDirectory(),

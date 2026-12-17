@@ -86,6 +86,10 @@ type Service interface {
 	// IsAutoApproveSession reports whether the given session is currently in
 	// auto-approve ("auto mode") state.
 	IsAutoApproveSession(sessionID string) bool
+	// IsExplicitApprovalSession reports whether requests raised with
+	// RequireExplicitApproval (e.g. dangerous shell commands) are kept out of
+	// the session's auto-approve.
+	IsExplicitApprovalSession(sessionID string) bool
 	// PendingRequests returns the permission requests that have been published
 	// for a session and are still awaiting a response. Used to replay prompts to
 	// clients (e.g. the Web UI) that reconnect to a session stream.
@@ -322,6 +326,12 @@ func (s *permissionService) RequireExplicitApprovalSession(sessionID string) {
 		return
 	}
 	s.explicitApproval = append(s.explicitApproval, sessionID)
+}
+
+func (s *permissionService) IsExplicitApprovalSession(sessionID string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return slices.Contains(s.explicitApproval, sessionID)
 }
 
 func (s *permissionService) RemoveExplicitApprovalSession(sessionID string) {

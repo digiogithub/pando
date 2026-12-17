@@ -468,7 +468,13 @@ func (s *Server) streamSessionEvents(
 
 // writePermissionRequest emits a permission_request SSE event for the Web UI.
 func writePermissionRequest(w http.ResponseWriter, flusher http.Flusher, p permission.PermissionRequest) {
-	writeSSEEvent(w, flusher, "permission_request", map[string]interface{}{
+	writeSSEEvent(w, flusher, "permission_request", permissionRequestPayload(p))
+}
+
+// permissionRequestPayload is the JSON of a permission request, shared by the
+// SSE event and GET /sessions/{id}/pending so both carry the same flags.
+func permissionRequestPayload(p permission.PermissionRequest) map[string]interface{} {
+	return map[string]interface{}{
 		"id":          p.ID,
 		"session_id":  p.SessionID,
 		"tool_name":   p.ToolName,
@@ -483,7 +489,7 @@ func writePermissionRequest(w http.ResponseWriter, flusher http.Flusher, p permi
 		"grant_key":                 p.GrantKey,
 		"require_explicit_approval": p.RequireExplicitApproval,
 		"never_auto_approve":        p.NeverAutoApprove,
-	})
+	}
 }
 
 // writeQuestionRequest emits an AskUserQuestion question_request SSE event for

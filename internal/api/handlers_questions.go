@@ -76,15 +76,7 @@ func (s *Server) handleSessionPending(w http.ResponseWriter, r *http.Request) {
 
 	permissions := []map[string]interface{}{}
 	for _, p := range s.app.Permissions.PendingRequests(sessionID) {
-		permissions = append(permissions, map[string]interface{}{
-			"id":          p.ID,
-			"session_id":  p.SessionID,
-			"tool_name":   p.ToolName,
-			"description": p.Description,
-			"action":      p.Action,
-			"path":        p.Path,
-			"params":      p.Params,
-		})
+		permissions = append(permissions, permissionRequestPayload(p))
 	}
 
 	questions := []map[string]interface{}{}

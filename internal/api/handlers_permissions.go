@@ -57,22 +57,36 @@ func (s *Server) handlePermissionRespond(w http.ResponseWriter, r *http.Request)
 type autoApproveResponse struct {
 	SessionID string `json:"sessionId"`
 	Enabled   bool   `json:"enabled"`
+	// ExplicitApproval reports that dangerous commands (requests flagged
+	// require_explicit_approval) still prompt while Enabled is true. It is
+	// always present, so a client can tell a server that supports it from an
+	// older one that ignored the field.
+	ExplicitApproval bool `json:"explicitApproval"`
 }
 
-// handleGetAutoApprove reports whether a session is currently in auto-approve mode.
+func (s *Server) autoApproveState(sessionID string) autoApproveResponse {
+	return autoApproveResponse{
+		SessionID:        sessionID,
+		Enabled:          s.app.Permissions.IsAutoApproveSession(sessionID),
+		ExplicitApproval: s.app.Permissions.IsExplicitApprovalSession(sessionID),
+	}
+}
+
+// handleGetAutoApprove reports whether a session is currently in auto-approve
+// mode and whether dangerous commands are excluded from it.
 func (s *Server) handleGetAutoApprove(w http.ResponseWriter, r *http.Request) {
 	sessionID := r.PathValue("id")
 	if sessionID == "" {
 		writeError(w, http.StatusBadRequest, "session id required")
 		return
 	}
-	writeJSON(w, http.StatusOK, autoApproveResponse{
-		SessionID: sessionID,
-		Enabled:   s.app.Permissions.IsAutoApproveSession(sessionID),
-	})
+	writeJSON(w, http.StatusOK, s.autoApproveState(sessionID))
 }
 
-// handleSetAutoApprove toggles per-session auto-approve ("auto mode").
+// handleSetAutoApprove toggles per-session auto-approve ("auto mode"). The
+// optional explicitApproval field keeps dangerous commands prompting while
+// auto-approve is on; when omitted the session's current value is unchanged.
+// Both states live in memory only.
 func (s *Server) handleSetAutoApprove(w http.ResponseWriter, r *http.Request) {
 	sessionID := r.PathValue("id")
 	if sessionID == "" {
@@ -80,7 +94,8 @@ func (s *Server) handleSetAutoApprove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Enabled bool `json:"enabled"`
+		Enabled          bool  `json:"enabled"`
+		ExplicitApproval *bool `json:"explicitApproval"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -88,13 +103,20 @@ func (s *Server) handleSetAutoApprove(w http.ResponseWriter, r *http.Request) {
 	}
 	// Mark as seeded so the config default never overrides this explicit choice.
 	s.seededSessions.Store(sessionID, true)
-	if body.Enabled {
-		s.app.Permissions.AutoApproveSession(sessionID)
-	} else {
+	// Auto-approve goes off before, and on after, the explicit-approval change,
+	// so a concurrent request never sees auto-approve without the requested floor.
+	if !body.Enabled {
 		s.app.Permissions.RemoveAutoApproveSession(sessionID)
 	}
-	writeJSON(w, http.StatusOK, autoApproveResponse{
-		SessionID: sessionID,
-		Enabled:   body.Enabled,
-	})
+	if body.ExplicitApproval != nil {
+		if *body.ExplicitApproval {
+			s.app.Permissions.RequireExplicitApprovalSession(sessionID)
+		} else {
+			s.app.Permissions.RemoveExplicitApprovalSession(sessionID)
+		}
+	}
+	if body.Enabled {
+		s.app.Permissions.AutoApproveSession(sessionID)
+	}
+	writeJSON(w, http.StatusOK, s.autoApproveState(sessionID))
 }

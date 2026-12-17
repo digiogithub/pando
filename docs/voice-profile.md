@@ -43,6 +43,33 @@ Model = "copilot.claude-haiku-5.5"
 
 or `"voice": {"model": "..."}` in JSON.
 
+## Permissions from a voice client
+
+A client that cannot show a dialog for every tool call can turn on the session's
+auto-approve and keep dangerous commands out of it:
+
+```http
+POST /api/v1/sessions/{id}/auto-approve
+{"enabled": true, "explicitApproval": true}
+```
+
+`GET` on the same path and the `POST` response return both states:
+`{"sessionId": "...", "enabled": true, "explicitApproval": true}`.
+
+- `explicitApproval` is optional; leaving it out keeps the current value, also when
+  `enabled` changes. A server that does not support it answers without the field: treat that
+  as unsupported and turn auto-approve off again.
+- With it on, host `bash` commands that match the dangerous patterns (built in, plus
+  `goal.dangerousPatterns`) raise a permission request although auto-approve is on. Requests
+  flagged `never_auto_approve` always do.
+- Both states are kept in memory and are lost when Pando restarts.
+- Requests arrive as `permission_request` in the chat stream and in
+  `GET /api/v1/sessions/{id}/pending`, with the same fields. Answer them with
+  `POST /api/v1/permissions/respond`. Use `allow`, not `allow_session`: a session grant for
+  `bash` also covers later dangerous commands.
+- It does not cover sub-agents started with `mesnada_spawn_agent`: starting one raises no
+  permission request, and the CLI engines run with their own prompts disabled.
+
 ## Limits
 
 - The profile covers the run it was sent with. It does not apply to slash commands, to a
