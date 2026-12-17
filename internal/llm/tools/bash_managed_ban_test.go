@@ -4,6 +4,7 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,9 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/digiogithub/pando/internal/config"
+	"github.com/digiogithub/pando/internal/llm/tools/shell"
+	"github.com/digiogithub/pando/internal/permission"
+	"github.com/digiogithub/pando/internal/sandbox"
 )
 
 // TestAnOverlayedBanListRefusesTheCommandAndTheLocalAllowListCannotLiftIt is
@@ -27,6 +31,16 @@ func TestAnOverlayedBanListRefusesTheCommandAndTheLocalAllowListCannotLiftIt(t *
 	// Load reads through the process-wide viper; start from a clean one.
 	viper.Reset()
 	t.Cleanup(viper.Reset)
+	// A sandbox that is not enforced, whatever this machine offers: a command
+	// the ban list lets through then always reaches the permission prompt,
+	// which is what the last step checks. With the machine's own sandbox the
+	// step depended on whether it auto-approved the command.
+	restore := sandbox.SetDefaultForTests(fakeBashWrapper{enforced: false})
+	shell.ResetForTests()
+	t.Cleanup(func() {
+		shell.ResetForTests()
+		restore()
+	})
 
 	dir := t.TempDir()
 	local := `{"bash": {"allowedCommands": ["curl"], "bannedCommands": ["only-local"]}}`
@@ -60,18 +74,32 @@ func TestAnOverlayedBanListRefusesTheCommandAndTheLocalAllowListCannotLiftIt(t *
 		t.Error("a local ban-list entry survived an authoritative Bash subtree")
 	}
 
-	// A plain configuration (no overlay) leaves ssh alone.
+	// A plain configuration (no overlay) leaves ssh alone: it gets past the ban
+	// check and is put to the permission prompt.
 	config.SetForTests(&config.Config{WorkingDir: dir})
 	if refused(t, "ssh somewhere") {
 		t.Error("a plain configuration bans ssh")
 	}
+	if n := len(lastPrompts); n != 1 {
+		t.Errorf("ssh under a plain configuration asked for permission %d times, want once", n)
+	}
 }
 
+// lastPrompts are the permission requests the last refused call made.
+var lastPrompts []permission.CreatePermissionRequest
+
 // refused runs a command through the bash tool and reports whether the ban
-// check turned it away (before any permission prompt or process start).
+// check turned it away (before any permission prompt or process start). The
+// permission service denies and records, so a command the ban list lets
+// through stops at the prompt instead of running.
 func refused(t *testing.T, command string) bool {
 	t.Helper()
-	resp, err := runBash(t, nil, command)
+	perms := newRecordingPermissions(false)
+	resp, err := runBash(t, perms, command)
+	lastPrompts = perms.Requests()
+	if errors.Is(err, permission.ErrorPermissionDenied) {
+		return false
+	}
 	if err != nil {
 		t.Fatalf("runBash(%q): %v", command, err)
 	}

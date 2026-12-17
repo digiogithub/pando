@@ -93,6 +93,8 @@ type BashResponseMetadata struct {
 	Unsandboxed bool `json:"unsandboxed,omitempty"`
 }
 type bashTool struct {
+	// permissions asks the user. Nil denies every command that needs a
+	// permission instead of panicking.
 	permissions permission.Service
 }
 
@@ -366,7 +368,7 @@ func (b *bashTool) Run(ctx context.Context, call ToolCall) (ToolResponse, error)
 	// banned commands were rejected above.
 	approvedBySandbox := !isSafeReadOnly && !isDangerous && sbx.AutoAllowBash()
 	if !isSafeReadOnly && !approvedBySandbox {
-		p := b.permissions.Request(
+		p := b.permissions != nil && b.permissions.Request(
 			permission.CreatePermissionRequest{
 				SessionID:               sessionID,
 				Path:                    config.WorkingDirectory(),
@@ -522,7 +524,9 @@ func (b *bashTool) runEscalated(ctx context.Context, sessionID string, params Ba
 		Reason:      justification,
 		AutoAllowed: auto,
 	})
-	granted := b.permissions.RequestWithContext(ctx, permission.CreatePermissionRequest{
+	// A tool built without a permission service denies: a missing prompt is
+	// never consent.
+	granted := b.permissions != nil && b.permissions.RequestWithContext(ctx, permission.CreatePermissionRequest{
 		SessionID:               sessionID,
 		Path:                    config.WorkingDirectory(),
 		ToolName:                BashToolName,
