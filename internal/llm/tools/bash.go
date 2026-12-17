@@ -158,6 +158,93 @@ var safeReadOnlyCommands = []string{
 	"go version", "go help", "go list", "go env", "go doc", "go vet", "go fmt", "go mod", "go test", "go build", "go run", "go install", "go clean",
 }
 
+// isReadOnlyCommand reports whether command runs without a permission prompt:
+// one simple command that starts with an entry of safeReadOnlyCommands.
+func isReadOnlyCommand(command string) bool {
+	lower := strings.ToLower(command)
+	for _, safe := range safeReadOnlyCommands {
+		if !strings.HasPrefix(lower, strings.ToLower(safe)) {
+			continue
+		}
+		if len(lower) == len(safe) || lower[len(safe)] == ' ' || lower[len(safe)] == '-' {
+			return isSimpleCommand(command)
+		}
+	}
+	return false
+}
+
+// isSimpleCommand reports whether command is a single shell command: no
+// separators, pipes, background jobs, subshells or command substitutions
+// outside quotes. The scan is conservative: anything it cannot read with
+// certainty (unbalanced quotes, escapes inside single quotes, which $'...'
+// gives a meaning) counts as not simple. Redirections are allowed.
+func isSimpleCommand(command string) bool {
+	command = strings.TrimSpace(command)
+	at := func(i int) byte {
+		if i < 0 || i >= len(command) {
+			return 0
+		}
+		return command[i]
+	}
+	var quote byte
+	redirect := -1 // index of the last unquoted, unescaped '>' or '<'
+	for i := 0; i < len(command); i++ {
+		c := command[i]
+		if quote == '\'' {
+			if c == '\\' {
+				return false
+			}
+			if c == '\'' {
+				quote = 0
+			}
+			continue
+		}
+		// Active both unquoted and inside double quotes.
+		switch c {
+		case '\\':
+			if i+1 == len(command) {
+				return false
+			}
+			i++
+			continue
+		case '`':
+			return false
+		case '$':
+			if next := at(i + 1); next == '(' {
+				return false
+			} else if next == '{' && strings.IndexByte(" \t\n|", at(i+2)) >= 0 {
+				return false // ${ cmd; } and ${| cmd; }
+			}
+			continue
+		case '"':
+			if quote == '"' {
+				quote = 0
+			} else {
+				quote = '"'
+			}
+			continue
+		}
+		if quote == '"' {
+			continue
+		}
+		switch c {
+		case '\'':
+			quote = '\''
+		case ';', '|', '\n', '\r', '(', ')':
+			return false
+		case '&':
+			// Only as part of a redirection such as 2>&1 or <&3. "&>file" is
+			// left out: a POSIX sh reads it as a background job.
+			if redirect < 0 || redirect != i-1 {
+				return false
+			}
+		case '>', '<':
+			redirect = i
+		}
+	}
+	return quote == 0
+}
+
 func bashDescription() string {
 	bannedCommandsStr := strings.Join(effectiveBannedCommands(), ", ")
 	return fmt.Sprintf(`Executes a bash command in a persistent shell session with an optional timeout.
@@ -326,17 +413,7 @@ func (b *bashTool) Run(ctx context.Context, call ToolCall) (ToolResponse, error)
 		}
 	}
 
-	isSafeReadOnly := false
-	cmdLower := strings.ToLower(params.Command)
-
-	for _, safe := range safeReadOnlyCommands {
-		if strings.HasPrefix(cmdLower, strings.ToLower(safe)) {
-			if len(cmdLower) == len(safe) || cmdLower[len(safe)] == ' ' || cmdLower[len(safe)] == '-' {
-				isSafeReadOnly = true
-				break
-			}
-		}
-	}
+	isSafeReadOnly := isReadOnlyCommand(params.Command)
 
 	sessionID, messageID := GetContextValues(ctx)
 	if sessionID == "" || messageID == "" {
@@ -348,8 +425,10 @@ func (b *bashTool) Run(ctx context.Context, call ToolCall) (ToolResponse, error)
 	} else {
 		isDangerous = safety.IsDangerousShellCommand(params.Command, nil)
 	}
-	// The read-only list matches by prefix only, so "echo x; sudo y" is on it.
-	// A session that asked for explicit approval gets its prompt anyway.
+	// A simple command on the read-only list can still match a configured
+	// dangerous pattern, such as "git branch -d". A session that asked for
+	// explicit approval gets its prompt anyway; without a permission service
+	// the request below denies it.
 	if isDangerous && (b.permissions == nil || b.permissions.IsExplicitApprovalSession(sessionID)) {
 		isSafeReadOnly = false
 	}

@@ -27,7 +27,7 @@ Session auto-approve also granted dangerous bash commands unless the session was
 - `docs/voice-profile.md`: section "Permissions from a voice client".
 
 ## Known gaps (not changed)
-- The read-only command list matches by prefix: `echo x; <anything>` raises no prompt unless it matches a dangerous pattern in an explicit-approval session. `go run`, `env` and `kill` are also on the list.
+- Simple commands on the read-only list raise no prompt, and `go run`, `env` and `kill` are on it. Chained commands were closed later for all sessions: [[bash-read-only-chained-command-prompt-2026-12-17]].
 - Once launched, a sub-agent on a CLI engine is unrestricted: the dangerous-command floor does not reach it.
 - `allow_session` on a bash prompt also covers later dangerous commands.
 - Both states are in memory only.
