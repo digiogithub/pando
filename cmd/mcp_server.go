@@ -423,7 +423,7 @@ func buildMCPServerTools(ctx context.Context, appSvc *app.App) []llmtools.BaseTo
 		// A subagent's MCP server (PANDO_DELEGATION_DEPTH at the nesting cap) does
 		// not offer the spawn tool; the tool itself also refuses past the cap.
 		if llmtools.SessionCanDelegate("") {
-			tools = append(tools, llmtools.NewMesnadaSpawnTool(appSvc.MesnadaOrchestrator))
+			tools = append(tools, llmtools.NewMesnadaSpawnTool(appSvc.MesnadaOrchestrator, appSvc.Permissions))
 		} else {
 			logging.Info("MCP server: delegation nesting cap reached, spawn tool hidden")
 		}

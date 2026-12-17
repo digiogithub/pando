@@ -347,7 +347,7 @@ func CoderAgentToolsWithMesnada(
 	}
 	if mesnadaOrchestrator != nil {
 		baseTools = append(baseTools,
-			tools.NewMesnadaSpawnTool(mesnadaOrchestrator),
+			tools.NewMesnadaSpawnTool(mesnadaOrchestrator, permissions),
 			tools.NewMesnadaGetTaskTool(mesnadaOrchestrator),
 			tools.NewMesnadaListTasksTool(mesnadaOrchestrator),
 			tools.NewMesnadaWaitTaskTool(mesnadaOrchestrator),
@@ -368,7 +368,7 @@ func CoderAgentToolsWithMesnada(
 			// The swarm helper builds a verify-gated fan-out/merge workgraph; the
 			// gate + conclusion forwarding only work when delegation is enabled.
 			if del.Enabled {
-				baseTools = append(baseTools, tools.NewMesnadaSwarmTool(mesnadaOrchestrator))
+				baseTools = append(baseTools, tools.NewMesnadaSwarmTool(mesnadaOrchestrator, permissions))
 			}
 		}
 	}

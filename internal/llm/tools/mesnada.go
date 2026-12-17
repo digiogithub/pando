@@ -12,6 +12,7 @@ import (
 	delegationdepth "github.com/digiogithub/pando/internal/mesnada/depth"
 	"github.com/digiogithub/pando/internal/mesnada/engines"
 	"github.com/digiogithub/pando/internal/mesnada/orchestrator"
+	"github.com/digiogithub/pando/internal/permission"
 	"github.com/digiogithub/pando/pkg/mesnada/models"
 	"github.com/google/uuid"
 )
@@ -34,6 +35,7 @@ type mesnadaTool struct {
 // MesnadaSpawnTool creates and runs a Mesnada task directly through the orchestrator.
 type MesnadaSpawnTool struct {
 	mesnadaTool
+	permissions permission.Service
 }
 
 // MesnadaGetTaskTool returns full task information for a Mesnada task.
@@ -70,10 +72,11 @@ type MesnadaNoteTool struct {
 // MesnadaSwarmTool creates a fan-out → verify(gate) → synthesize workgraph (P3).
 type MesnadaSwarmTool struct {
 	mesnadaTool
+	permissions permission.Service
 }
 
-func NewMesnadaSpawnTool(orch *orchestrator.Orchestrator) BaseTool {
-	return &MesnadaSpawnTool{mesnadaTool: mesnadaTool{orchestrator: orch}}
+func NewMesnadaSpawnTool(orch *orchestrator.Orchestrator, permissions permission.Service) BaseTool {
+	return &MesnadaSpawnTool{mesnadaTool: mesnadaTool{orchestrator: orch}, permissions: permissions}
 }
 
 func NewMesnadaGetTaskTool(orch *orchestrator.Orchestrator) BaseTool {
@@ -100,8 +103,28 @@ func NewMesnadaNoteTool(orch *orchestrator.Orchestrator) BaseTool {
 	return &MesnadaNoteTool{mesnadaTool: mesnadaTool{orchestrator: orch}}
 }
 
-func NewMesnadaSwarmTool(orch *orchestrator.Orchestrator) BaseTool {
-	return &MesnadaSwarmTool{mesnadaTool: mesnadaTool{orchestrator: orch}}
+func NewMesnadaSwarmTool(orch *orchestrator.Orchestrator, permissions permission.Service) BaseTool {
+	return &MesnadaSwarmTool{mesnadaTool: mesnadaTool{orchestrator: orch}, permissions: permissions}
+}
+
+// approveSubagentLaunch asks before starting subagents from a session that
+// requires explicit approval. The CLI engines run with their own prompts
+// disabled, so the launch is the last point where that session's user can say
+// no. Any other session launches without a prompt.
+func approveSubagentLaunch(ctx context.Context, perms permission.Service, toolName, description string, params any) bool {
+	sessionID, _ := GetContextValues(ctx)
+	if perms == nil || !perms.IsExplicitApprovalSession(sessionID) {
+		return true
+	}
+	return perms.RequestWithContext(ctx, permission.CreatePermissionRequest{
+		SessionID:               sessionID,
+		Path:                    config.WorkingDirectory(),
+		ToolName:                toolName,
+		Action:                  "launch",
+		Description:             description,
+		RequireExplicitApproval: true,
+		Params:                  params,
+	})
 }
 
 func (t *MesnadaSpawnTool) Info() ToolInfo {
@@ -303,6 +326,11 @@ func (t *MesnadaSpawnTool) Run(ctx context.Context, params ToolCall) (ToolRespon
 	if req.TaskID != "" {
 		logging.Debug("mesnada relaunch called", "task_id", req.TaskID, "engine", req.Engine, "model", req.Model, "background", background)
 
+		if !approveSubagentLaunch(ctx, t.permissions, mesnadaSpawnToolName,
+			fmt.Sprintf("Relaunch subagent task %s", req.TaskID), req) {
+			return ToolResponse{}, permission.ErrorPermissionDenied
+		}
+
 		task, err := t.orchestrator.Relaunch(ctx, req.TaskID, orchestrator.RelaunchOptions{
 			Prompt:     req.Prompt,
 			Engine:     normalizeMesnadaEngine(req.Engine),
@@ -429,6 +457,11 @@ func (t *MesnadaSpawnTool) Run(ctx context.Context, params ToolCall) (ToolRespon
 				}
 			}
 		}
+	}
+
+	if !approveSubagentLaunch(ctx, t.permissions, mesnadaSpawnToolName,
+		fmt.Sprintf("Launch a subagent: %s", req.Prompt), req) {
+		return ToolResponse{}, permission.ErrorPermissionDenied
 	}
 
 	task, err := t.orchestrator.Spawn(ctx, models.SpawnRequest{
@@ -925,6 +958,11 @@ func (t *MesnadaSwarmTool) Run(ctx context.Context, params ToolCall) (ToolRespon
 			Model:   w.Model,
 			Persona: w.Persona,
 		})
+	}
+
+	if !approveSubagentLaunch(ctx, t.permissions, mesnadaSwarmToolName,
+		fmt.Sprintf("Launch a swarm of %d workers: %s", len(workers), req.Goal), req) {
+		return ToolResponse{}, permission.ErrorPermissionDenied
 	}
 
 	created, err := t.orchestrator.CreateSwarm(ctx, orchestrator.SwarmSpec{

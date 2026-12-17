@@ -52,7 +52,7 @@ func TestSpawnToolEngineEnumExcludesDisabled(t *testing.T) {
 	setMesnadaPolicy(t, func(c *config.Config) {
 		c.Mesnada.Orchestrator.DisabledEngines = []string{"claude", "copilot", "pando"}
 	})
-	tool := NewMesnadaSpawnTool(newPolicyTestOrchestrator(t)).(*MesnadaSpawnTool)
+	tool := NewMesnadaSpawnTool(newPolicyTestOrchestrator(t), nil).(*MesnadaSpawnTool)
 
 	enum := engineEnum(t, tool.Info())
 	joined := "," + strings.Join(enum, ",") + ","

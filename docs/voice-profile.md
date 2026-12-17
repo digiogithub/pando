@@ -67,8 +67,10 @@ POST /api/v1/sessions/{id}/auto-approve
   `GET /api/v1/sessions/{id}/pending`, with the same fields. Answer them with
   `POST /api/v1/permissions/respond`. Use `allow`, not `allow_session`: a session grant for
   `bash` also covers later dangerous commands.
-- It does not cover sub-agents started with `mesnada_spawn_agent`: starting one raises no
-  permission request, and the CLI engines run with their own prompts disabled.
+- It also makes `mesnada_spawn_agent` (new tasks and relaunches) and `mesnada_swarm` raise a
+  permission request, action `launch`, one per call. In other sessions they start without one.
+  Once started, a sub-agent on a CLI engine runs with its own prompts disabled: the launch is
+  the only point where the client can refuse.
 
 ## Limits
 
