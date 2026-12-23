@@ -3079,25 +3079,6 @@ func buildInternalToolsSection(cfg *config.Config) settings.Section {
 			Value: fmt.Sprint(it.FetchMaxSizeMB),
 		},
 		{
-			Label: "Google Search Enabled",
-			Key:   "internalTools.googleSearchEnabled",
-			Type:  settings.FieldToggle,
-			Value: boolString(it.GoogleSearchEnabled),
-		},
-		{
-			Label:  "Google API Key",
-			Key:    "internalTools.googleApiKey",
-			Type:   settings.FieldText,
-			Value:  it.GoogleAPIKey,
-			Masked: true,
-		},
-		{
-			Label: "Google Search Engine ID",
-			Key:   "internalTools.googleSearchEngineId",
-			Type:  settings.FieldText,
-			Value: it.GoogleSearchEngineID,
-		},
-		{
 			Label: "Brave Search Enabled",
 			Key:   "internalTools.braveSearchEnabled",
 			Type:  settings.FieldToggle,
@@ -3277,7 +3258,7 @@ func buildInternalToolsSection(cfg *config.Config) settings.Section {
 			Key:   "internalTools.info",
 			Label: "Info",
 			Type:  settings.FieldNote,
-			Value: "Search tools are only active when their API key is configured. Env vars: GOOGLE_API_KEY, BRAVE_API_KEY, PERPLEXITY_API_KEY, EXA_API_KEY",
+			Value: "Search tools are only active when their API key is configured. Env vars: BRAVE_API_KEY, PERPLEXITY_API_KEY, EXA_API_KEY",
 		},
 	}
 	return settings.Section{
@@ -5510,16 +5491,6 @@ func saveInternalTools(field settings.Field) error {
 			return fmt.Errorf("fetch max size must be greater than zero")
 		}
 		itCfg.FetchMaxSizeMB = size
-	case "internalTools.googleSearchEnabled":
-		enabled, err := parseBoolValue(field.Value)
-		if err != nil {
-			return fmt.Errorf("invalid Google Search Enabled value: %w", err)
-		}
-		itCfg.GoogleSearchEnabled = enabled
-	case "internalTools.googleApiKey":
-		itCfg.GoogleAPIKey = strings.TrimSpace(field.Value)
-	case "internalTools.googleSearchEngineId":
-		itCfg.GoogleSearchEngineID = strings.TrimSpace(field.Value)
 	case "internalTools.braveSearchEnabled":
 		enabled, err := parseBoolValue(field.Value)
 		if err != nil {

@@ -45,11 +45,9 @@ func TestEncryptDecryptSensitiveConfigFields(t *testing.T) {
 			},
 		},
 		InternalTools: InternalToolsConfig{
-			GoogleAPIKey:         "google-secret",
-			GoogleSearchEngineID: "engine-id",
-			BraveAPIKey:          "brave-secret",
-			PerplexityAPIKey:     "pplx-secret",
-			ExaAPIKey:            "exa-secret",
+			BraveAPIKey:      "brave-secret",
+			PerplexityAPIKey: "pplx-secret",
+			ExaAPIKey:        "exa-secret",
 		},
 		Providers: map[models.ModelProvider]Provider{
 			models.ProviderAnthropic: {APIKey: "anthropic-secret"},
@@ -65,8 +63,8 @@ func TestEncryptDecryptSensitiveConfigFields(t *testing.T) {
 	if err != nil {
 		t.Fatalf("encryptSensitiveConfigFields() error = %v", err)
 	}
-	if encrypted.InternalTools.GoogleAPIKey == cfg.InternalTools.GoogleAPIKey {
-		t.Fatal("google api key was not encrypted")
+	if encrypted.InternalTools.ExaAPIKey == cfg.InternalTools.ExaAPIKey {
+		t.Fatal("exa api key was not encrypted")
 	}
 	if !strings.Contains(encrypted.MCPServers["demo"].Env[0], encryptedValuePrefix) {
 		t.Fatal("MCP env value was not encrypted")
@@ -115,7 +113,7 @@ func TestEncryptDecryptSensitiveConfigFields(t *testing.T) {
 	if err := decryptSensitiveConfigFields(encrypted); err != nil {
 		t.Fatalf("decryptSensitiveConfigFields() error = %v", err)
 	}
-	if encrypted.InternalTools.GoogleAPIKey != "google-secret" || encrypted.InternalTools.ExaAPIKey != "exa-secret" {
+	if encrypted.InternalTools.ExaAPIKey != "exa-secret" {
 		t.Fatal("internal tools secrets were not restored after decryption")
 	}
 	if encrypted.MCPServers["demo"].Env[0] != "TOKEN=plain-token" {

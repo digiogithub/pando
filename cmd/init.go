@@ -331,9 +331,6 @@ DecayDays           = 30  # Days of inactivity before a favourite is demoted
 [InternalTools]
 FetchEnabled          = false   # Allow the AI to fetch URLs
 FetchMaxSizeMB        = 0
-GoogleSearchEnabled   = false
-GoogleAPIKey          = ''
-GoogleSearchEngineID  = ''
 BraveSearchEnabled    = false
 BraveAPIKey           = ''
 PerplexitySearchEnabled = false

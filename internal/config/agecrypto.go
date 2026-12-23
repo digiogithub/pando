@@ -359,14 +359,6 @@ func encryptSensitiveConfigFields(in *Config) (*Config, error) {
 	}
 	out.InternalTools = in.InternalTools
 	var err error
-	out.InternalTools.GoogleAPIKey, err = encryptSecretString(in.InternalTools.GoogleAPIKey)
-	if err != nil {
-		return nil, err
-	}
-	out.InternalTools.GoogleSearchEngineID, err = encryptSecretString(in.InternalTools.GoogleSearchEngineID)
-	if err != nil {
-		return nil, err
-	}
 	out.InternalTools.BraveAPIKey, err = encryptSecretString(in.InternalTools.BraveAPIKey)
 	if err != nil {
 		return nil, err
@@ -448,14 +440,6 @@ func decryptSensitiveConfigFields(in *Config) error {
 		return nil
 	}
 	var err error
-	in.InternalTools.GoogleAPIKey, err = decryptSecretString(in.InternalTools.GoogleAPIKey)
-	if err != nil {
-		return err
-	}
-	in.InternalTools.GoogleSearchEngineID, err = decryptSecretString(in.InternalTools.GoogleSearchEngineID)
-	if err != nil {
-		return err
-	}
 	in.InternalTools.BraveAPIKey, err = decryptSecretString(in.InternalTools.BraveAPIKey)
 	if err != nil {
 		return err

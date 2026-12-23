@@ -390,7 +390,7 @@ func BuildPrompt(ctx context.Context, agentName config.AgentName, provider model
 	// Detect capabilities
 	detector := NewCapabilityDetector(cfg, o.mcpServers, o.tools)
 	caps := detector.Detect()
-	google, brave, perplexity := detector.DetectWebSearchDetails()
+	brave, perplexity, exa := detector.DetectWebSearchDetails()
 
 	toolSet := make(map[string]bool, len(o.tools))
 	for _, t := range o.tools {
@@ -426,9 +426,9 @@ func BuildPrompt(ctx context.Context, agentName config.AgentName, provider model
 		HasCodeIndexing:   caps["code_indexing"],
 		HasLSP:            caps["lsp"],
 		HasSkills:         hasSkills,
-		HasGoogleSearch:   google,
 		HasBraveSearch:    brave,
 		HasPerplexity:     perplexity,
+		HasExaSearch:      exa,
 		ContextFiles:      o.contextFiles,
 		SkillsMetadata:    o.skillsMetadata,
 		ActiveSkills:      o.activeSkills,

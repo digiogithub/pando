@@ -358,9 +358,6 @@ func buildMCPServerTools(ctx context.Context, appSvc *app.App) []llmtools.BaseTo
 		if it.FetchEnabled {
 			tools = append(tools, llmtools.NewFetchTool(appSvc.Permissions))
 		}
-		if it.GoogleSearchEnabled && strings.TrimSpace(it.GoogleAPIKey) != "" {
-			tools = append(tools, llmtools.NewGoogleSearchTool(appSvc.Permissions))
-		}
 		if it.BraveSearchEnabled && strings.TrimSpace(it.BraveAPIKey) != "" {
 			tools = append(tools, llmtools.NewBraveSearchTool(appSvc.Permissions))
 		}

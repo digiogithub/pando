@@ -68,7 +68,7 @@ func MapToolKind(toolName string) ToolKind {
 		return ToolKindRead
 	case "glob", "grep",
 		"c7_resolve_library_id", "c7_get_library_docs",
-		"brave_search", "google_search", "perplexity_search", "exa_search":
+		"brave_search", "perplexity_search", "exa_search":
 		return ToolKindSearch
 	case "web_search", "web_fetch", "fetch":
 		return ToolKindFetch

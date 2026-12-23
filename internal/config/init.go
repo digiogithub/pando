@@ -482,9 +482,6 @@ SearchLimit = 8
 [InternalTools]
 FetchEnabled            = true
 FetchMaxSizeMB          = 10
-GoogleSearchEnabled     = true
-GoogleAPIKey            = ''
-GoogleSearchEngineID    = ''
 BraveSearchEnabled      = true
 BraveAPIKey             = ''
 PerplexitySearchEnabled = true

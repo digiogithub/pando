@@ -41,7 +41,7 @@ func TestClassifySource(t *testing.T) {
 		// Internal web/search/docs/browser/memory — real c7_* names previously
 		// leaked to SourceMCP because the switch used "context7_*".
 		{"fetch", SourceInternal},
-		{"google_search", SourceInternal},
+		{"exa_search", SourceInternal},
 		{"c7_get_library_docs", SourceInternal},
 		{"c7_resolve_library_id", SourceInternal},
 		{"browser_navigate", SourceInternal},

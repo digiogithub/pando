@@ -904,10 +904,6 @@ export interface ToolsConfig {
   fetchEnabled: boolean
   fetchMaxSizeMB: number
 
-  googleSearchEnabled: boolean
-  googleApiKey: string
-  googleSearchEngineId: string
-
   braveSearchEnabled: boolean
   braveApiKey: string
 

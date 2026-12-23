@@ -848,10 +848,6 @@ type ToolsConfigResponse struct {
 	FetchEnabled   bool `json:"fetchEnabled"`
 	FetchMaxSizeMB int  `json:"fetchMaxSizeMB"`
 
-	GoogleSearchEnabled  bool   `json:"googleSearchEnabled"`
-	GoogleAPIKey         string `json:"googleApiKey"` // masked
-	GoogleSearchEngineID string `json:"googleSearchEngineId"`
-
 	BraveSearchEnabled bool   `json:"braveSearchEnabled"`
 	BraveAPIKey        string `json:"braveApiKey"` // masked
 
@@ -919,9 +915,6 @@ func (s *Server) handleGetConfigTools(w http.ResponseWriter, r *http.Request) {
 	resp := ToolsConfigResponse{
 		FetchEnabled:            t.FetchEnabled,
 		FetchMaxSizeMB:          t.FetchMaxSizeMB,
-		GoogleSearchEnabled:     t.GoogleSearchEnabled,
-		GoogleAPIKey:            maskAPIKey(t.GoogleAPIKey),
-		GoogleSearchEngineID:    t.GoogleSearchEngineID,
 		BraveSearchEnabled:      t.BraveSearchEnabled,
 		BraveAPIKey:             maskAPIKey(t.BraveAPIKey),
 		PerplexitySearchEnabled: t.PerplexitySearchEnabled,
@@ -977,9 +970,6 @@ func (s *Server) handlePutConfigTools(w http.ResponseWriter, r *http.Request) {
 
 	// Keep existing masked keys when incoming is empty or masked.
 	existing := cfg.InternalTools
-	if req.GoogleAPIKey == "" || strings.HasPrefix(req.GoogleAPIKey, "••••") {
-		req.GoogleAPIKey = existing.GoogleAPIKey
-	}
 	if req.BraveAPIKey == "" || strings.HasPrefix(req.BraveAPIKey, "••••") {
 		req.BraveAPIKey = existing.BraveAPIKey
 	}

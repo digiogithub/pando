@@ -43,7 +43,7 @@ func (d *CapabilityDetector) Detect() map[string]bool {
 		}
 	}
 
-	webSearchKeywords := []string{"google_search", "brave_search", "perplexity_search", "web_search", "fetch"}
+	webSearchKeywords := []string{"brave_search", "perplexity_search", "exa_search", "web_search", "fetch"}
 	codeIndexKeywords := []string{
 		"code_hybrid_search",
 		"code_find_symbol",
@@ -122,17 +122,17 @@ func (d *CapabilityDetector) Detect() map[string]bool {
 }
 
 // DetectWebSearchDetails returns detailed web search provider availability.
-func (d *CapabilityDetector) DetectWebSearchDetails() (google, brave, perplexity bool) {
+func (d *CapabilityDetector) DetectWebSearchDetails() (brave, perplexity, exa bool) {
 	for _, tool := range d.tools {
 		lower := strings.ToLower(tool)
-		if strings.Contains(lower, "google_search") {
-			google = true
-		}
 		if strings.Contains(lower, "brave_search") {
 			brave = true
 		}
 		if strings.Contains(lower, "perplexity_search") {
 			perplexity = true
+		}
+		if strings.Contains(lower, "exa_search") {
+			exa = true
 		}
 	}
 	return

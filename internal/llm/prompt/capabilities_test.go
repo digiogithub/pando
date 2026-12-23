@@ -43,7 +43,7 @@ func TestCapabilityDetectorWebSearch(t *testing.T) {
 		name  string
 		tools []string
 	}{
-		{"google", []string{"google_search"}},
+		{"exa", []string{"exa_search"}},
 		{"brave", []string{"brave_search"}},
 		{"perplexity", []string{"perplexity_search"}},
 		{"web_search", []string{"web_search"}},
@@ -115,7 +115,7 @@ func TestCapabilityDetectorAllCapabilities(t *testing.T) {
 	}
 	detector := NewCapabilityDetector(cfg,
 		[]string{"remembrances", "mesnada"},
-		[]string{"google_search", "code_hybrid_search"},
+		[]string{"exa_search", "code_hybrid_search"},
 	)
 	caps := detector.Detect()
 
@@ -130,7 +130,7 @@ func TestCapabilityDetectorCaseInsensitive(t *testing.T) {
 	t.Parallel()
 	detector := NewCapabilityDetector(nil,
 		[]string{"Remembrances", "MESNADA"},
-		[]string{"Google_Search", "CODE_HYBRID_SEARCH"},
+		[]string{"Exa_Search", "CODE_HYBRID_SEARCH"},
 	)
 	caps := detector.Detect()
 
@@ -143,10 +143,10 @@ func TestCapabilityDetectorCaseInsensitive(t *testing.T) {
 func TestDetectWebSearchDetails(t *testing.T) {
 	t.Parallel()
 	detector := NewCapabilityDetector(nil, nil,
-		[]string{"google_search", "brave_search", "perplexity_search"},
+		[]string{"exa_search", "brave_search", "perplexity_search"},
 	)
-	google, brave, perplexity := detector.DetectWebSearchDetails()
-	assert.True(t, google)
+	brave, perplexity, exa := detector.DetectWebSearchDetails()
+	assert.True(t, exa)
 	assert.True(t, brave)
 	assert.True(t, perplexity)
 }
@@ -154,8 +154,8 @@ func TestDetectWebSearchDetails(t *testing.T) {
 func TestDetectWebSearchDetailsPartial(t *testing.T) {
 	t.Parallel()
 	detector := NewCapabilityDetector(nil, nil, []string{"brave_search"})
-	google, brave, perplexity := detector.DetectWebSearchDetails()
-	assert.False(t, google)
+	brave, perplexity, exa := detector.DetectWebSearchDetails()
+	assert.False(t, exa)
 	assert.True(t, brave)
 	assert.False(t, perplexity)
 }
@@ -163,8 +163,8 @@ func TestDetectWebSearchDetailsPartial(t *testing.T) {
 func TestDetectWebSearchDetailsNone(t *testing.T) {
 	t.Parallel()
 	detector := NewCapabilityDetector(nil, nil, nil)
-	google, brave, perplexity := detector.DetectWebSearchDetails()
-	assert.False(t, google)
+	brave, perplexity, exa := detector.DetectWebSearchDetails()
+	assert.False(t, exa)
 	assert.False(t, brave)
 	assert.False(t, perplexity)
 }

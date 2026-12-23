@@ -167,22 +167,6 @@ export default function InternalToolsSettings() {
         </ToolCard>
 
         <ToolCard
-          title="Google Search"
-          enabled={config.googleSearchEnabled}
-          status={configStatus(config.googleSearchEnabled, config.googleApiKey, config.googleSearchEngineId)}
-          onToggle={(v) => updateField('googleSearchEnabled', v)}
-        >
-          <MaskedInput label="API key" placeholder="Enter Google API key…" value={apiKeyValue('googleApiKey')} onChange={handleApiKey('googleApiKey')} />
-          <Field label="Custom search engine ID (CX)">
-            <Input
-              placeholder="e.g. 017576662512468239146:omuauf_lfve"
-              value={config.googleSearchEngineId}
-              onChange={(e) => updateField('googleSearchEngineId', e.target.value)}
-            />
-          </Field>
-        </ToolCard>
-
-        <ToolCard
           title="Brave Search"
           enabled={config.braveSearchEnabled}
           status={configStatus(config.braveSearchEnabled, config.braveApiKey)}

@@ -44,9 +44,9 @@ type PromptData struct {
 	HasSkills        bool
 
 	// Web search detail flags (for template conditionals)
-	HasGoogleSearch bool
-	HasBraveSearch  bool
-	HasPerplexity   bool
+	HasBraveSearch bool
+	HasPerplexity  bool
+	HasExaSearch   bool
 
 	// Context
 	ContextFiles    []ContextFile

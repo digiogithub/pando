@@ -8,7 +8,7 @@ func TestIsBuiltinTool(t *testing.T) {
 		"cache_read", "cache_stats", "diagnostics", "tool_search",
 		"mesnada_spawn_agent", "mesnada_get_task_output",
 		"kb_add_document", "code_find_symbol", "code_get_symbols_overview",
-		"hybrid_search_remembrances", "fetch", "google_search",
+		"hybrid_search_remembrances", "fetch", "exa_search",
 		"browser_navigate", "browser_pdf",
 	}
 	for _, name := range builtin {

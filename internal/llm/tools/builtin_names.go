@@ -70,7 +70,6 @@ var builtinToolNames = map[string]struct{}{
 
 	// Internal web / search / docs tools.
 	FetchToolName:            {},
-	GoogleSearchToolName:     {},
 	BraveSearchToolName:      {},
 	PerplexitySearchToolName: {},
 	ExaSearchToolName:        {},

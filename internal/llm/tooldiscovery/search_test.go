@@ -15,7 +15,7 @@ func buildSearchRegistry() *tooldiscovery.Registry {
 	}{
 		{"bash", "Execute shell commands in the terminal", tooldiscovery.SourceCore},
 		{"edit", "Edit file content with line-level precision", tooldiscovery.SourceCore},
-		{"google_search", "Search the web using Google Custom Search API", tooldiscovery.SourceInternal},
+		{"exa_search", "Search the web using Exa", tooldiscovery.SourceInternal},
 		{"brave_search", "Search the web using Brave Search API", tooldiscovery.SourceInternal},
 		{"mcp_github_list_repos", "List GitHub repositories for the authenticated user", tooldiscovery.SourceMCP},
 		{"mcp_github_create_pr", "Create a pull request on GitHub", tooldiscovery.SourceMCP},
@@ -52,7 +52,7 @@ func TestSearch_WebSearch(t *testing.T) {
 	for _, r := range results {
 		names[r.CanonicalName] = true
 	}
-	if !names["google_search"] && !names["brave_search"] {
+	if !names["exa_search"] && !names["brave_search"] {
 		t.Error("expected at least one web search tool in results")
 	}
 }

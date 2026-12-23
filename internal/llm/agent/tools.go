@@ -153,9 +153,6 @@ func CoderAgentTools(
 		if it.FetchEnabled {
 			otherTools = append(otherTools, tools.NewFetchTool(permissions))
 		}
-		if it.GoogleSearchEnabled && strings.TrimSpace(it.GoogleAPIKey) != "" {
-			otherTools = append(otherTools, tools.NewGoogleSearchTool(permissions))
-		}
 		if it.BraveSearchEnabled && strings.TrimSpace(it.BraveAPIKey) != "" {
 			otherTools = append(otherTools, tools.NewBraveSearchTool(permissions))
 		}
@@ -294,9 +291,6 @@ func CoderAgentToolsWithMesnada(
 			it := cfg.InternalTools
 			if it.FetchEnabled {
 				baseTools = append(baseTools, tools.NewFetchTool(permissions))
-			}
-			if it.GoogleSearchEnabled && strings.TrimSpace(it.GoogleAPIKey) != "" {
-				baseTools = append(baseTools, tools.NewGoogleSearchTool(permissions))
 			}
 			if it.BraveSearchEnabled && strings.TrimSpace(it.BraveAPIKey) != "" {
 				baseTools = append(baseTools, tools.NewBraveSearchTool(permissions))

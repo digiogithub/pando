@@ -144,8 +144,6 @@ func delegationFields() []Field {
 func toolsDoc(s *Settings) *Doc {
 	return newDoc(s, client.PathConfigTools,
 		Group{Title: "Fetch", Fields: []Field{sw("fetchEnabled", "Enabled", ""), num("fetchMaxSizeMB", "Max response size (MB)", "")}},
-		Group{Title: "Google Search", Fields: []Field{sw("googleSearchEnabled", "Enabled", ""),
-			secret("googleApiKey", "API key", "Enter Google API key…"), txt("googleSearchEngineId", "Custom search engine ID (CX)", "")}},
 		Group{Title: "Brave Search", Fields: []Field{sw("braveSearchEnabled", "Enabled", ""), secret("braveApiKey", "API key", "Enter Brave Search API key…")}},
 		Group{Title: "Perplexity", Fields: []Field{sw("perplexitySearchEnabled", "Enabled", ""), secret("perplexityApiKey", "API key", "Enter Perplexity API key…")}},
 		Group{Title: "Exa", Fields: []Field{sw("exaSearchEnabled", "Enabled", ""), secret("exaApiKey", "API key", "Enter Exa API key…")}},

@@ -956,9 +956,6 @@ type InternalToolsConfig struct {
 	FetchMaxSizeMB int  `json:"fetchMaxSizeMB,omitempty"`
 
 	// Google Custom Search
-	GoogleSearchEnabled  bool   `json:"googleSearchEnabled,omitempty"`
-	GoogleAPIKey         string `json:"googleApiKey,omitempty"`
-	GoogleSearchEngineID string `json:"googleSearchEngineId,omitempty"`
 
 	// Brave Search
 	BraveSearchEnabled bool   `json:"braveSearchEnabled,omitempty"`
@@ -3084,7 +3081,6 @@ func setDefaults(debug bool) {
 	// Internal Tools defaults
 	viper.SetDefault("internalTools.fetchEnabled", true)
 	viper.SetDefault("internalTools.fetchMaxSizeMB", 10)
-	viper.SetDefault("internalTools.googleSearchEnabled", true)
 	viper.SetDefault("internalTools.braveSearchEnabled", true)
 	viper.SetDefault("internalTools.perplexitySearchEnabled", true)
 	viper.SetDefault("internalTools.context7Enabled", true)
@@ -3158,16 +3154,6 @@ func setProviderDefaults() {
 	}
 
 	// Internal Tools API keys from environment
-	if apiKey := os.Getenv("PANDO_GOOGLE_API_KEY"); apiKey != "" {
-		viper.SetDefault("internalTools.googleApiKey", apiKey)
-	} else if apiKey := os.Getenv("GOOGLE_API_KEY"); apiKey != "" {
-		viper.SetDefault("internalTools.googleApiKey", apiKey)
-	}
-	if engineID := os.Getenv("PANDO_GOOGLE_SEARCH_ENGINE_ID"); engineID != "" {
-		viper.SetDefault("internalTools.googleSearchEngineId", engineID)
-	} else if engineID := os.Getenv("GOOGLE_SEARCH_ENGINE_ID"); engineID != "" {
-		viper.SetDefault("internalTools.googleSearchEngineId", engineID)
-	}
 	if apiKey := os.Getenv("PANDO_BRAVE_API_KEY"); apiKey != "" {
 		viper.SetDefault("internalTools.braveApiKey", apiKey)
 	} else if apiKey := os.Getenv("BRAVE_API_KEY"); apiKey != "" {

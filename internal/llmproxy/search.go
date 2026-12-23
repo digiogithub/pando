@@ -15,9 +15,8 @@ import (
 )
 
 const (
-	googleSearchAPIURL = "https://www.googleapis.com/customsearch/v1"
-	exaSearchAPIURL    = "https://api.exa.ai/search"
-	braveSearchAPIURL  = "https://api.search.brave.com/res/v1/web/search"
+	exaSearchAPIURL   = "https://api.exa.ai/search"
+	braveSearchAPIURL = "https://api.search.brave.com/res/v1/web/search"
 )
 
 // SearchResult represents a single web search result.
@@ -30,66 +29,6 @@ type SearchResult struct {
 // WebSearcher can perform web searches.
 type WebSearcher interface {
 	Search(ctx context.Context, query string, maxResults int) ([]SearchResult, error)
-}
-
-// googleSearcher performs searches using Google Custom Search API.
-type googleSearcher struct {
-	client         *http.Client
-	apiKey         string
-	searchEngineID string
-}
-
-func (g *googleSearcher) Search(ctx context.Context, query string, maxResults int) ([]SearchResult, error) {
-	if maxResults < 1 || maxResults > 10 {
-		maxResults = 10
-	}
-
-	q := url.Values{}
-	q.Set("key", g.apiKey)
-	q.Set("cx", g.searchEngineID)
-	q.Set("q", query)
-	q.Set("num", fmt.Sprint(maxResults))
-
-	req, err := http.NewRequestWithContext(ctx, "GET", googleSearchAPIURL+"?"+q.Encode(), nil)
-	if err != nil {
-		return nil, fmt.Errorf("google search: failed to create request: %w", err)
-	}
-
-	resp, err := g.client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("google search: request failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 5*1024*1024))
-	if err != nil {
-		return nil, fmt.Errorf("google search: failed to read response: %w", err)
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("google search: API error %d: %s", resp.StatusCode, string(body))
-	}
-
-	var result struct {
-		Items []struct {
-			Title   string `json:"title"`
-			Link    string `json:"link"`
-			Snippet string `json:"snippet"`
-		} `json:"items"`
-	}
-	if err := json.Unmarshal(body, &result); err != nil {
-		return nil, fmt.Errorf("google search: failed to parse response: %w", err)
-	}
-
-	results := make([]SearchResult, 0, len(result.Items))
-	for _, item := range result.Items {
-		results = append(results, SearchResult{
-			Title:   item.Title,
-			URL:     item.Link,
-			Snippet: item.Snippet,
-		})
-	}
-	return results, nil
 }
 
 // exaSearcher performs searches using the Exa AI Search API.
@@ -237,7 +176,7 @@ func (b *braveSearcher) Search(ctx context.Context, query string, maxResults int
 }
 
 // NewWebSearchChain returns a slice of configured WebSearcher implementations
-// in priority order: Google, Exa, Brave. Providers without valid configuration
+// in priority order: Exa, Brave. Providers without valid configuration
 // are omitted from the chain.
 func NewWebSearchChain() []WebSearcher {
 	cfg := config.Get()
@@ -247,17 +186,6 @@ func NewWebSearchChain() []WebSearcher {
 
 	client := &http.Client{Timeout: 30 * time.Second}
 	var chain []WebSearcher
-
-	// Google
-	if cfg.InternalTools.GoogleSearchEnabled &&
-		strings.TrimSpace(cfg.InternalTools.GoogleAPIKey) != "" &&
-		strings.TrimSpace(cfg.InternalTools.GoogleSearchEngineID) != "" {
-		chain = append(chain, &googleSearcher{
-			client:         client,
-			apiKey:         cfg.InternalTools.GoogleAPIKey,
-			searchEngineID: cfg.InternalTools.GoogleSearchEngineID,
-		})
-	}
 
 	// Exa
 	if cfg.InternalTools.ExaSearchEnabled &&

@@ -386,9 +386,6 @@ export const useAgentsStore = create<AgentsStore>((set, get) => ({
 const TOOLS_DEFAULTS: ToolsConfig = {
   fetchEnabled: false,
   fetchMaxSizeMB: 10,
-  googleSearchEnabled: false,
-  googleApiKey: '',
-  googleSearchEngineId: '',
   braveSearchEnabled: false,
   braveApiKey: '',
   perplexitySearchEnabled: false,
