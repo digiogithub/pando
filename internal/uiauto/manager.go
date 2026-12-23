@@ -128,10 +128,12 @@ type Manager struct {
 	physicalCaps core.Capabilities
 	screenCaps   core.Capabilities
 
-	// lastShot is the geometry of the most recent Screenshot, used to
-	// convert screenshot-space coordinates back to screen pixels.
-	shotMu   sync.Mutex
-	lastShot *ScreenshotInfo
+	// lastShots holds, per session key (see WithSession), the geometry of
+	// the most recent Screenshot, used to convert screenshot-space
+	// coordinates back to input coordinates. The "" key is the fallback
+	// for callers without a session.
+	shotMu    sync.Mutex
+	lastShots map[string]*ScreenshotInfo
 
 	// inert mirrors Options.Inert: the Manager must not reach the OS
 	// through the side channels that bypass osBackend either -- physical
@@ -740,6 +742,59 @@ func (m *Manager) Click(ctx context.Context, ref core.ElementRef) (*core.ActionR
 	return m.resolverFor(backend).Click(ctx, el)
 }
 
+// ClickWith is Click with a mouse button / click count. A plain left
+// single click keeps the semantic path (native Invoke, physical fallback).
+// Anything else (right/middle button, double click) has no accessibility
+// equivalent, so it is a physical click at the element's bounds center
+// (needs AllowPhysicalInput and a core.PhysicalMouse backend). Bounds are
+// in input coordinates already (points on macOS), so no scaling applies.
+// opts.DragTo is rejected: use desktop_click_at for drags.
+func (m *Manager) ClickWith(ctx context.Context, ref core.ElementRef, opts ClickOptions) (*core.ActionResult, error) {
+	button, err := core.NormalizeMouseButton(opts.Button)
+	if err != nil {
+		return nil, err
+	}
+	clicks := opts.Clicks
+	if clicks == 0 {
+		clicks = 1
+	}
+	if clicks != 1 && clicks != 2 {
+		return nil, core.NewInvalidArgsError("clicks must be 1 or 2")
+	}
+	if opts.DragTo != nil {
+		return nil, core.NewInvalidArgsError("drag is not supported on an element click; use desktop_click_at")
+	}
+	if button == core.MouseButtonLeft && clicks == 1 {
+		return m.Click(ctx, ref)
+	}
+	el, _, err := m.resolveForAction(ref)
+	if err != nil {
+		return nil, err
+	}
+	if !m.opts.AllowPhysicalInput {
+		return nil, core.NewPolicyDeniedError("right/middle/double click needs physical input: enable DesktopAllowPhysicalInput in the desktop policy")
+	}
+	if m.physical == nil {
+		return nil, core.NewPlatformNotSupportedError("no physical input backend is available on this platform/session")
+	}
+	if el.Bounds.Empty() {
+		return nil, core.NewActionFailedError("element has no bounds to click")
+	}
+	pm, ok := m.physical.(core.PhysicalMouse)
+	if !ok {
+		return nil, core.NewPlatformNotSupportedError("right/middle/double click is not supported by the physical input backend on this platform/session")
+	}
+	x, y := el.Bounds.Center()
+	if err := pm.ClickButton(x, y, button, clicks); err != nil {
+		return nil, core.NewActionFailedError(fmt.Sprintf("physical %s click x%d at (%d,%d) failed: %s", button, clicks, x, y, err.Error()))
+	}
+	return &core.ActionResult{
+		Method: "physical",
+		Action: core.Action{Kind: core.ActionInvoke},
+		Notes:  []string{fmt.Sprintf("%s button x%d has no accessibility action; clicked at element bounds center", button, clicks)},
+	}, nil
+}
+
 // Type resolves ref and enters text (native setvalue/type, physical
 // fallback), on the backend that produced ref.
 func (m *Manager) Type(ctx context.Context, ref core.ElementRef, text string) (*core.ActionResult, error) {
@@ -848,7 +903,7 @@ func (m *Manager) ClickAt(ctx context.Context, x, y int) (*core.ActionResult, er
 // right/middle, double, or a drag) via physical input, bypassing the
 // accessibility tree entirely -- the action path a model uses after
 // looking at a desktop_screenshot and picking a point. (x,y) and
-// opts.DragTo are REAL screen pixels (use ImageToScreen to convert from
+// opts.DragTo are input coordinates (points on macOS; use ImageToScreen to convert from
 // screenshot space). It is gated on Options.AllowPhysicalInput and
 // validates the points against the real display bounds before anything
 // reaches the OS. Non-default buttons, double clicks and drags need a
@@ -974,29 +1029,69 @@ func (m *Manager) parseScreenshotTarget(target string) (screen.Target, error) {
 }
 
 // ScreenshotInfo describes the geometry of a screenshot so image-space
-// coordinates can be mapped back to real screen pixels.
+// coordinates can be mapped back to input coordinates.
+//
+// Coordinate spaces: the captured bitmap is in PIXELS; mouse input,
+// element bounds, display bounds and Origin are in INPUT coordinates. They
+// differ only where a display has a backing scale factor: on a macOS
+// Retina display capture returns 2x pixels while CGEvent positions are in
+// points. On Windows the process is made per-monitor DPI aware (see
+// internal/uiauto/screen), so pixels and input coordinates coincide and
+// BackingScale is 1. Linux is 1.
 type ScreenshotInfo struct {
 	// ImageW/ImageH are the returned image size in pixels.
 	ImageW, ImageH int
-	// SourceW/SourceH are the captured area size in real screen pixels.
+	// SourceW/SourceH are the captured area size in captured PIXELS.
 	SourceW, SourceH int
-	// OriginX/OriginY are the screen position of the captured area's
-	// top-left corner (non-zero for element/region captures).
+	// OriginX/OriginY are the input-coordinate position of the captured
+	// area's top-left corner (non-zero for element/region captures).
 	OriginX, OriginY int
-	// Scale is screen pixels per image pixel on the long side
+	// Scale is captured pixels per image pixel on the long side
 	// (SourceW/ImageW); 1 means the image is not downscaled.
 	Scale float64
+	// BackingScale is captured pixels per input coordinate unit (2 on a
+	// Retina display, 1 elsewhere; <=0 is treated as 1).
+	BackingScale float64
 }
 
-// ToScreen converts an image-space point to real screen pixels.
+func (si ScreenshotInfo) backing() float64 {
+	if si.BackingScale <= 0 {
+		return 1
+	}
+	return si.BackingScale
+}
+
+// ToScreen converts an image-space point to input coordinates
+// (image px -> captured px -> points via BackingScale).
 func (si ScreenshotInfo) ToScreen(x, y int) (int, int) {
 	if si.ImageW <= 0 || si.ImageH <= 0 {
 		return x, y
 	}
-	sx := float64(si.SourceW) / float64(si.ImageW)
-	sy := float64(si.SourceH) / float64(si.ImageH)
+	bs := si.backing()
+	sx := float64(si.SourceW) / float64(si.ImageW) / bs
+	sy := float64(si.SourceH) / float64(si.ImageH) / bs
 	return si.OriginX + int(math.Round(float64(x)*sx)), si.OriginY + int(math.Round(float64(y)*sy))
 }
+
+type sessionKey struct{}
+
+// WithSession tags ctx with a session id so screenshots taken and
+// image-space clicks resolved under it use that session's last
+// screenshot instead of a process-wide one.
+func WithSession(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, sessionKey{}, id)
+}
+
+func sessionOf(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	id, _ := ctx.Value(sessionKey{}).(string)
+	return id
+}
+
+// maxShotSessions bounds the per-session geometry map.
+const maxShotSessions = 128
 
 // screenshotTargetSize returns the output size for a source of sw x sh:
 // Options.ScreenshotScale applied, then capped (never upscaled beyond
@@ -1024,20 +1119,21 @@ func (m *Manager) screenshotTargetSize(sw, sh int) (int, int) {
 	return w, h
 }
 
-// ImageToScreen converts a point given in screenshot space to real screen
-// pixels, using the last screenshot's geometry. When no screenshot has
-// been taken yet, the scale the next whole-screen screenshot would have is
+// ImageToScreen converts a point given in screenshot space to input
+// coordinates, using the geometry of the last screenshot taken under ctx's
+// session (see WithSession; "" when none). When that session has no
+// screenshot yet, the scale the next whole-screen screenshot would have is
 // computed from the primary display (identity when displays cannot be
 // enumerated). The returned info is the geometry used.
-func (m *Manager) ImageToScreen(x, y int) (int, int, ScreenshotInfo) {
+func (m *Manager) ImageToScreen(ctx context.Context, x, y int) (int, int, ScreenshotInfo) {
 	m.shotMu.Lock()
-	last := m.lastShot
+	last := m.lastShots[sessionOf(ctx)]
 	m.shotMu.Unlock()
 	if last != nil {
 		sx, sy := last.ToScreen(x, y)
 		return sx, sy, *last
 	}
-	info := ScreenshotInfo{Scale: 1}
+	info := ScreenshotInfo{Scale: 1, BackingScale: 1}
 	if displays, err := listDisplays(); err == nil && len(displays) > 0 {
 		d := displays[0]
 		for _, c := range displays {
@@ -1047,23 +1143,43 @@ func (m *Manager) ImageToScreen(x, y int) (int, int, ScreenshotInfo) {
 			}
 		}
 		if d.Bounds.W > 0 && d.Bounds.H > 0 {
-			w, h := m.screenshotTargetSize(d.Bounds.W, d.Bounds.H)
-			info = ScreenshotInfo{ImageW: w, ImageH: h, SourceW: d.Bounds.W, SourceH: d.Bounds.H,
-				OriginX: d.Bounds.X, OriginY: d.Bounds.Y, Scale: float64(d.Bounds.W) / float64(w)}
+			bs := d.BackingScale()
+			pw, ph := int(math.Round(float64(d.Bounds.W)*bs)), int(math.Round(float64(d.Bounds.H)*bs))
+			w, h := m.screenshotTargetSize(pw, ph)
+			info = ScreenshotInfo{ImageW: w, ImageH: h, SourceW: pw, SourceH: ph,
+				OriginX: d.Bounds.X, OriginY: d.Bounds.Y, Scale: float64(pw) / float64(w), BackingScale: bs}
 		}
 	}
 	sx, sy := info.ToScreen(x, y)
 	return sx, sy, info
 }
 
-// LastScreenshot returns the geometry of the most recent screenshot.
-func (m *Manager) LastScreenshot() (ScreenshotInfo, bool) {
+// LastScreenshot returns the geometry of the most recent screenshot of
+// ctx's session.
+func (m *Manager) LastScreenshot(ctx context.Context) (ScreenshotInfo, bool) {
 	m.shotMu.Lock()
 	defer m.shotMu.Unlock()
-	if m.lastShot == nil {
+	last := m.lastShots[sessionOf(ctx)]
+	if last == nil {
 		return ScreenshotInfo{}, false
 	}
-	return *m.lastShot, true
+	return *last, true
+}
+
+func (m *Manager) storeShot(ctx context.Context, info ScreenshotInfo) {
+	m.shotMu.Lock()
+	defer m.shotMu.Unlock()
+	if m.lastShots == nil {
+		m.lastShots = make(map[string]*ScreenshotInfo)
+	}
+	key := sessionOf(ctx)
+	if _, exists := m.lastShots[key]; !exists && len(m.lastShots) >= maxShotSessions {
+		for k := range m.lastShots { // evict an arbitrary entry
+			delete(m.lastShots, k)
+			break
+		}
+	}
+	m.lastShots[key] = &info
 }
 
 // CaptureScreenshot captures target ("screen" (default), "window:<id>", or
@@ -1087,7 +1203,14 @@ func (m *Manager) CaptureScreenshot(ctx context.Context, target string, grid boo
 	}
 
 	sb := img.Bounds()
-	info := ScreenshotInfo{SourceW: sb.Dx(), SourceH: sb.Dy(), Scale: 1}
+	info := ScreenshotInfo{SourceW: sb.Dx(), SourceH: sb.Dy(), Scale: 1, BackingScale: 1}
+	if displays, derr := listDisplays(); derr == nil && len(displays) > 0 {
+		idx := scrTarget.Display
+		if idx < 0 || idx >= len(displays) {
+			idx = 0
+		}
+		info.BackingScale = displays[idx].BackingScale()
+	}
 	if scrTarget.Region != nil {
 		info.OriginX, info.OriginY = scrTarget.Region.X, scrTarget.Region.Y
 	}
@@ -1109,9 +1232,7 @@ func (m *Manager) CaptureScreenshot(ctx context.Context, target string, grid boo
 		return nil, "", ScreenshotInfo{}, core.NewActionFailedError("failed to encode screenshot as PNG: " + err.Error())
 	}
 
-	m.shotMu.Lock()
-	m.lastShot = &info
-	m.shotMu.Unlock()
+	m.storeShot(ctx, info)
 	return buf.Bytes(), imageopt.MIMEPNG, info, nil
 }
 

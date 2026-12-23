@@ -93,7 +93,7 @@ func (t *DesktopScreenshotTool) Run(ctx context.Context, call ToolCall) (ToolRes
 		return desktopErrorResponse(err), nil
 	}
 
-	data, _, info, err := mgr.CaptureScreenshot(ctx, target, params.Grid)
+	data, _, info, err := mgr.CaptureScreenshot(desktopSessionContext(ctx), target, params.Grid)
 	if err != nil {
 		return desktopErrorResponse(err), nil
 	}
@@ -110,8 +110,12 @@ func (t *DesktopScreenshotTool) Run(ctx context.Context, call ToolCall) (ToolRes
 // desktopScreenshotCaption states the image size, captured screen size and
 // scale factor so the model knows which coordinate space it is looking at.
 func desktopScreenshotCaption(info uiauto.ScreenshotInfo) string {
+	backing := ""
+	if info.BackingScale > 1 {
+		backing = fmt.Sprintf("; display backing scale %.1fx (input coordinates are points = captured px / %.1f)", info.BackingScale, info.BackingScale)
+	}
 	return fmt.Sprintf(
-		"Screenshot: image %dx%d px; captured area %dx%d screen px at origin (%d,%d); scale factor %.4f (screen px = image px x scale). "+
+		"Screenshot: image %dx%d px; captured area %dx%d px at origin (%d,%d); scale factor %.4f (captured px = image px x scale)%s. "+
 			"desktop_click_at takes (x,y) in THIS image's pixel space by default; pass coordinate_space:\"screen\" for raw screen pixels.",
-		info.ImageW, info.ImageH, info.SourceW, info.SourceH, info.OriginX, info.OriginY, info.Scale)
+		info.ImageW, info.ImageH, info.SourceW, info.SourceH, info.OriginX, info.OriginY, info.Scale, backing)
 }

@@ -189,7 +189,7 @@ func (t *DesktopClickAtTool) Run(ctx context.Context, call ToolCall) (ToolRespon
 	}
 
 	plan, err := planDesktopClickAt(params, func(x, y int) (int, int, float64) {
-		sx, sy, info := mgr.ImageToScreen(x, y)
+		sx, sy, info := mgr.ImageToScreen(desktopSessionContext(ctx), x, y)
 		return sx, sy, info.Scale
 	})
 	if err != nil {

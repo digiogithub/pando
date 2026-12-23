@@ -85,15 +85,15 @@ func TestImageToScreenRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Centre of the image maps to the centre of the screen.
-	x, y, _ := mgr.ImageToScreen(784, 441)
+	x, y, _ := mgr.ImageToScreen(context.Background(), 784, 441)
 	if x < 1915 || x > 1925 || y < 1075 || y > 1085 {
 		t.Fatalf("centre maps to (%d,%d), want ~(1920,1080)", x, y)
 	}
 	// Round trip: screen -> image (by the scale) -> screen is within 1 scale step.
-	info, _ := mgr.LastScreenshot()
+	info, _ := mgr.LastScreenshot(context.Background())
 	for _, sx := range []int{0, 100, 2000, 3839} {
 		ix := int(float64(sx) / info.Scale)
-		bx, _, _ := mgr.ImageToScreen(ix, 0)
+		bx, _, _ := mgr.ImageToScreen(context.Background(), ix, 0)
 		if d := bx - sx; d < -3 || d > 3 {
 			t.Fatalf("round trip %d -> %d -> %d", sx, ix, bx)
 		}
@@ -102,7 +102,7 @@ func TestImageToScreenRoundTrip(t *testing.T) {
 
 func TestImageToScreenWithoutScreenshotUsesDisplayScale(t *testing.T) {
 	mgr := mouseManager(t, &fakePhysical{})
-	x, y, info := mgr.ImageToScreen(1568, 882)
+	x, y, info := mgr.ImageToScreen(context.Background(), 1568, 882)
 	if x < 3835 || y < 2155 || info.Scale < 2.4 {
 		t.Fatalf("got (%d,%d) scale %v", x, y, info.Scale)
 	}

@@ -23,6 +23,7 @@ var (
 	cgGetActiveDisplayList func(maxDisplays uint32, activeDisplays *uint32, displayCount *uint32) int32
 	cgDisplayCreateImage   func(displayID uint32) uintptr
 	cgDisplayBounds        func(displayID uint32) cgRect
+	cgDisplayPixelsWide    func(displayID uint32) uintptr
 	cgImageGetWidth        func(image uintptr) uintptr
 	cgImageGetHeight       func(image uintptr) uintptr
 	cgImageGetBytesPerRow  func(image uintptr) uintptr
@@ -53,6 +54,7 @@ func init() {
 	purego.RegisterLibFunc(&cgGetActiveDisplayList, cgHandle, "CGGetActiveDisplayList")
 	purego.RegisterLibFunc(&cgDisplayCreateImage, cgHandle, "CGDisplayCreateImage")
 	purego.RegisterLibFunc(&cgDisplayBounds, cgHandle, "CGDisplayBounds")
+	purego.RegisterLibFunc(&cgDisplayPixelsWide, cgHandle, "CGDisplayPixelsWide")
 	purego.RegisterLibFunc(&cgImageGetWidth, cgHandle, "CGImageGetWidth")
 	purego.RegisterLibFunc(&cgImageGetHeight, cgHandle, "CGImageGetHeight")
 	purego.RegisterLibFunc(&cgImageGetBytesPerRow, cgHandle, "CGImageGetBytesPerRow")
@@ -191,7 +193,12 @@ func Capture(ctx context.Context, target Target) (image.Image, error) {
 		if !ok {
 			return img, nil
 		}
-		bounds := image.Rect(r.X, r.Y, r.X+r.W, r.Y+r.H).Intersect(rgba.Bounds())
+		// Region is in points (global, like AX bounds and CGEvent
+		// positions); the image is in pixels, so rebase to the display
+		// origin and apply the backing scale.
+		b := cgDisplayBounds(ids[idx])
+		scale := backingScaleOf(ids[idx], b)
+		bounds := scaledRegion(*r, int(b.X), int(b.Y), scale).Intersect(rgba.Bounds())
 		return rgba.SubImage(bounds), nil
 	}
 	return img, nil
@@ -211,6 +218,7 @@ func Displays() ([]DisplayInfo, error) {
 	for i, id := range ids {
 		b := cgDisplayBounds(id)
 		out = append(out, DisplayInfo{
+			Scale: backingScaleOf(id, b),
 			Index: i,
 			Name:  fmt.Sprintf("display-%d", id),
 			Bounds: core.Bounds{
@@ -234,4 +242,16 @@ func Capabilities() core.Capabilities {
 		return core.Capabilities{}
 	}
 	return core.Capabilities{Screenshot: true}
+}
+
+// backingScaleOf returns captured pixels per point for displayID (2 on a
+// Retina display).
+func backingScaleOf(id uint32, b cgRect) float64 {
+	if cgDisplayPixelsWide == nil || b.W <= 0 {
+		return 1
+	}
+	if px := float64(cgDisplayPixelsWide(id)); px > 0 {
+		return px / b.W
+	}
+	return 1
 }

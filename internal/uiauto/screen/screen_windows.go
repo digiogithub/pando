@@ -192,3 +192,19 @@ func Displays() ([]DisplayInfo, error) {
 func Capabilities() core.Capabilities {
 	return core.Capabilities{Screenshot: true}
 }
+
+// procSetProcessDpiAwarenessContext makes coordinates physical pixels.
+// Without DPI awareness Windows virtualizes GetMonitorInfo/SetCursorPos
+// (and may bitmap-scale captures) on scaled monitors, so image, screen and
+// input coordinates would disagree with UI Automation bounds. Pando's
+// desktop shell may already have set an awareness (manifest/Wails), in
+// which case the call fails harmlessly with access denied and the existing
+// setting is kept. Unverified on real hardware (no Windows host).
+var procSetProcessDpiAwarenessContext = user32.NewProc("SetProcessDpiAwarenessContext")
+
+func init() {
+	if procSetProcessDpiAwarenessContext.Find() == nil {
+		const perMonitorAwareV2 = ^uintptr(3) // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 == (HANDLE)-4
+		procSetProcessDpiAwarenessContext.Call(perMonitorAwareV2)
+	}
+}

@@ -86,3 +86,10 @@ var desktopScopeProperties = map[string]any{
 		"description": "Window id to scope this to, as returned by desktop_apps (optional; defaults to the app's first/frontmost window)",
 	},
 }
+
+// desktopSessionContext tags ctx with the tool-call session id so the
+// desktop Manager keeps a last-screenshot geometry per session.
+func desktopSessionContext(ctx context.Context) context.Context {
+	sessionID, _ := GetContextValues(ctx)
+	return uiauto.WithSession(ctx, sessionID)
+}
