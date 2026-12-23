@@ -188,6 +188,30 @@ export default function GeneralSettings() {
           />
         </SettingsRow>
         <SettingsRow
+          label={t('settings.general.contextBudgetTokens')}
+          description={t('settings.general.contextBudgetTokensDescription')}
+          htmlFor="general-context-budget"
+        >
+          <Input
+            id="general-context-budget"
+            type="number"
+            min={0}
+            value={config.context_budget_tokens}
+            onChange={(e) => updateField('context_budget_tokens', Math.max(0, Number(e.target.value) || 0))}
+          />
+        </SettingsRow>
+        <SettingsRow
+          label={t('settings.general.toolResultClearing')}
+          description={t('settings.general.toolResultClearingDescription')}
+          htmlFor="general-tool-result-clearing"
+        >
+          <Switch
+            id="general-tool-result-clearing"
+            checked={config.tool_result_clearing}
+            onCheckedChange={(v) => updateField('tool_result_clearing', v)}
+          />
+        </SettingsRow>
+        <SettingsRow
           label={t('settings.general.showHiddenFiles')}
           description={t('settings.general.showHiddenFilesDescription')}
           htmlFor="general-hidden-files"

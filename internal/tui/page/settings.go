@@ -997,7 +997,7 @@ func buildSections(app *pandoapp.App) []settings.Section {
 		withGroup(buildMCPServersSection(cfg, uiPolicy(app)), ""),
 		withGroup(buildMCPGatewaySection(cfg), ""),
 		withGroup(buildLSPSection(app, cfg), ""),
-		withGroup(buildInternalToolsSection(cfg), ""),
+		withGroup(withNativeServerToolsFields(buildInternalToolsSection(cfg), cfg), ""),
 		withGroup(buildContainerRuntimeSection(cfg), ""),
 		withGroup(buildSandboxSection(cfg), ""),
 		withGroup(buildBashSection(cfg), ""),
@@ -4126,6 +4126,8 @@ func persistSetting(app *pandoapp.App, field settings.Field) error {
 		return saveSandbox(field)
 	case strings.HasPrefix(field.Key, "bash."):
 		return saveBash(field)
+	case strings.HasPrefix(field.Key, "nativeServerTools."):
+		return saveNativeServerTools(field)
 	case strings.HasPrefix(field.Key, "tokenOptimization."):
 		return saveTokenOptimization(field)
 	case strings.HasPrefix(field.Key, "caveman."):

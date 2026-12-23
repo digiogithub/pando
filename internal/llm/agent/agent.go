@@ -2195,7 +2195,7 @@ func (a *agent) streamAndHandleEvents(ctx context.Context, sessionID string, msg
 	// advertised list changes: dispatch below still resolves from the full
 	// session tool list, so hidden tools stay callable by name.
 	activeTools = AdvertisedToolsForModel(activeTools, requestProvider.Model())
-	activeTools = withoutNativeDuplicateTools(activeTools, string(a.agentName), requestProvider.Model())
+	activeTools = withoutNativeDuplicateTools(activeTools, string(a.agentName), requestProvider)
 
 	// Old large tool results are replaced by recovery placeholders in the
 	// outgoing request only; msgHistory and the stored messages stay intact.
@@ -2239,7 +2239,7 @@ func (a *agent) streamAndHandleEvents(ctx context.Context, sessionID string, msg
 
 	// Provider-executed server tools (native web search/fetch) already ran:
 	// report their results to the UI and execute only the client calls.
-	a.publishServerToolResults(sessionID, eventCh, &assistantMsg)
+	serverResults := a.publishServerToolResults(sessionID, eventCh, &assistantMsg)
 	toolCalls := provider.ClientToolCalls(assistantMsg.ToolCalls())
 	toolCtx := ctx
 	if len(toolCalls) > 0 {
@@ -2262,10 +2262,17 @@ func (a *agent) streamAndHandleEvents(ctx context.Context, sessionID string, msg
 	toolResults := a.executeToolCalls(ctx, toolCtx, sessionID, &assistantMsg, toolCalls, eventCh,
 		tokenBasePrompt, tokenBaseCompletion, tokenContextWindow)
 	logging.Debug("Tool calls processed", "sessionID", sessionID, "toolCallCount", len(toolCalls), "toolResultCount", len(toolResults))
-	if len(toolResults) == 0 {
+	if len(toolResults) == 0 && len(serverResults) == 0 {
 		return assistantMsg, nil, nil
 	}
-	parts := make([]message.ContentPart, 0)
+	// Server tool results are stored with the client results (first, in call
+	// order) so a reloaded session shows every call closed. They are
+	// display-only: converters skip them and replay the provider's own
+	// result from the assistant turn.
+	parts := make([]message.ContentPart, 0, len(serverResults)+len(toolResults))
+	for _, tr := range serverResults {
+		parts = append(parts, tr)
+	}
 	for _, tr := range toolResults {
 		parts = append(parts, tr)
 	}
@@ -2274,7 +2281,16 @@ func (a *agent) streamAndHandleEvents(ctx context.Context, sessionID string, msg
 		Parts: parts,
 	})
 	if err != nil {
+		if len(toolResults) == 0 {
+			logging.Warn("failed to persist server tool results", "sessionID", sessionID, "error", err)
+			return assistantMsg, nil, nil
+		}
 		return assistantMsg, nil, provider.MarkToolError(fmt.Errorf("failed to create cancelled tool message: %w", err))
+	}
+	if len(toolResults) == 0 {
+		// Only provider-executed calls: nothing for the model to read, so the
+		// run continues (or ends) exactly as without the stored results.
+		return assistantMsg, nil, nil
 	}
 
 	return assistantMsg, &msg, err
@@ -3173,7 +3189,8 @@ func summaryNeedsContinuationPrompt(msgs []message.Message) bool {
 	}
 	lastMsg := normalized[len(normalized)-1]
 	if lastMsg.Role == message.Tool && len(lastMsg.ToolResults()) > 0 {
-		return true
+		// Results of provider-executed calls only: the model already read them.
+		return !provider.IsServerOnlyToolMessage(lastMsg)
 	}
 	return lastMsg.Role == message.Assistant && len(provider.ClientToolCalls(lastMsg.ToolCalls())) > 0
 }

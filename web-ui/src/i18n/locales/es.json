@@ -405,7 +405,11 @@
       "contextStrategyDescription": "Cómo se condensa la conversación antigua cuando se llena el contexto. Lo configurado por agente (agents.<name>.contextStrategy) tiene prioridad.",
       "contextStrategyCompact": "compact - Resumir (por defecto): un resumen del LLM sustituye a los mensajes antiguos.",
       "contextStrategyRecall": "recall - Recuperar (experimental): punto de control determinista + mensajes recientes literales; los detalles antiguos se consultan con session_history.",
-      "contextStrategyHybrid": "hybrid - Híbrido: resumen corto del LLM + punto de control."
+      "contextStrategyHybrid": "hybrid - Híbrido: resumen corto del LLM + punto de control.",
+      "contextBudgetTokens": "Presupuesto de contexto (tokens)",
+      "contextBudgetTokensDescription": "Límite blando del contexto enviado al modelo; pasado el límite se limpian los resultados de herramientas antiguos. Por defecto 200000, 0 lo desactiva. Los overrides por agente (agents.<name>.contextBudgetTokens) tienen prioridad.",
+      "toolResultClearing": "Limpiar resultados de herramientas antiguos",
+      "toolResultClearingDescription": "Sustituye resultados de herramientas obsoletos por un resumen corto al superar el presupuesto. Recuperables con session_history."
     },
     "tokenOptimization": {
       "loading": "Cargando configuración de optimización de tokens…",

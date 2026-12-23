@@ -474,9 +474,10 @@ var nativeSearchDuplicates = map[string]bool{
 }
 
 // withoutNativeDuplicateTools drops Pando's search tools from the advertised
-// list when native web search is on for agentName and model.
-func withoutNativeDuplicateTools(list []tools.BaseTool, agentName string, model models.Model) []tools.BaseTool {
-	if !provider.NativeWebSearchActive(agentName, model) {
+// list when requests through p carry a provider-native web search (Anthropic
+// server tool, or OpenAI Responses built-in web_search) for agentName.
+func withoutNativeDuplicateTools(list []tools.BaseTool, agentName string, p provider.Provider) []tools.BaseTool {
+	if !provider.NativeWebSearchActiveFor(p, agentName) {
 		return list
 	}
 	out := make([]tools.BaseTool, 0, len(list))

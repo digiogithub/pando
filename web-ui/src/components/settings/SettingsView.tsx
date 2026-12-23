@@ -8,6 +8,7 @@ import MCPServersSettings from './MCPServersSettings'
 import MCPGatewaySettings from './MCPGatewaySettings'
 import LSPSettings from './LSPSettings'
 import InternalToolsSettings from './InternalToolsSettings'
+import NativeServerToolsSettings from './NativeServerToolsSettings'
 import BashSettings from './BashSettings'
 import SandboxSettings from './SandboxSettings'
 import TokenOptimizationSettings from './TokenOptimizationSettings'
@@ -129,7 +130,7 @@ const PANELS: Partial<Record<SettingsCategory, ReactNode>> = {
   'mcp-servers': <MCPServersSettings />,
   'mcp-gateway': <MCPGatewaySettings />,
   lsp: <LSPSettings />,
-  tools: <InternalToolsSettings />,
+  tools: <><InternalToolsSettings /><NativeServerToolsSettings /></>,
   'container-runtime': <ContainerRuntimeSettings />,
   sandbox: <SandboxSettings />,
   bash: <BashSettings />,

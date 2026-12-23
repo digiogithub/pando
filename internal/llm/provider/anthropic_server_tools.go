@@ -80,14 +80,59 @@ func anthropicServerToolsSupported(model models.Model) bool {
 }
 
 // NativeWebSearchActive reports whether agentName's requests to model carry
-// a provider-native web search tool, in which case Pando's own search tools
-// (brave/exa/perplexity) are not advertised: two search tools make the model
-// pick arbitrarily, double the cost, and the native one ranks better and
-// returns citations. Pando's fetch stays (it reaches any URL, including
-// local ones, which web_fetch refuses).
+// a provider-native web search tool, in which case Pando's own web_search is
+// not advertised: two search tools make the model pick arbitrarily, double
+// the cost, and the native one ranks better and returns citations. Pando's
+// fetch stays (it reaches any URL, including local ones, which web_fetch
+// refuses).
+//
+// It decides from the model alone: Anthropic Claude 4.x/5.x on the
+// first-party API, or an OpenAI model that uses the Responses API. Prefer
+// NativeWebSearchActiveFor when the provider instance is known: it also
+// sees the endpoint (a custom OpenAI base URL never gets the Responses API).
 func NativeWebSearchActive(agentName string, model models.Model) bool {
 	n := config.NativeServerToolsForAgent(config.AgentName(agentName))
-	return n.WebSearch && anthropicServerToolsSupported(model)
+	if !n.WebSearch {
+		return false
+	}
+	return anthropicServerToolsSupported(model) ||
+		(model.Provider == models.ProviderOpenAI && models.OpenAIModelUsesResponsesAPI(model.APIModel))
+}
+
+// nativeWebSearchReporter is implemented by provider clients (and the
+// wrappers around them) that know whether their next request carries a
+// provider-native web search tool.
+type nativeWebSearchReporter interface {
+	nativeWebSearchActive() bool
+}
+
+// NativeWebSearchActiveFor reports whether requests sent through p carry a
+// provider-native web search tool. It asks the client itself when it can
+// (Anthropic: first-party API + supported model; OpenAI: Responses API in use
+// for this endpoint), and falls back to NativeWebSearchActive otherwise.
+func NativeWebSearchActiveFor(p Provider, agentName string) bool {
+	if p == nil {
+		return false
+	}
+	if r, ok := p.(nativeWebSearchReporter); ok {
+		return r.nativeWebSearchActive()
+	}
+	return NativeWebSearchActive(agentName, p.Model())
+}
+
+func (p *baseProvider[C]) nativeWebSearchActive() bool {
+	if r, ok := any(p.client).(nativeWebSearchReporter); ok {
+		return r.nativeWebSearchActive()
+	}
+	return false
+}
+
+func (ip *instrumentedProvider) nativeWebSearchActive() bool {
+	return NativeWebSearchActiveFor(ip.inner, "")
+}
+
+func (a *anthropicClient) nativeWebSearchActive() bool {
+	return a.nativeTools().WebSearch
 }
 
 // nativeTools returns the native server tool settings that apply to this
@@ -559,6 +604,10 @@ func rawToParamsBeta(raw []json.RawMessage) []anthropic.BetaContentBlockParamUni
 // history then ends with the paused assistant message, which must be sent
 // unchanged with no extra user turn (server tools guide, pause_turn).
 func (plan serverReplayPlan) resumesPausedTurn(messages []message.Message) bool {
+	// Persisted server tool results are display-only and never sent.
+	for len(messages) > 0 && IsServerOnlyToolMessage(messages[len(messages)-1]) {
+		messages = messages[:len(messages)-1]
+	}
 	if !plan.native || len(messages) == 0 {
 		return false
 	}
@@ -650,4 +699,98 @@ func serverToolCallIDs(messages []message.Message) map[string]bool {
 		}
 	}
 	return ids
+}
+
+// ---- persisted results --------------------------------------------------------
+
+// ServerToolResultMetadata marks a persisted tool result whose call the
+// provider executed itself. Such results exist only for display (reload,
+// WebUI, TUI, ACP): every converter skips them, because the real result is
+// part of the provider's assistant turn and is replayed from there.
+const ServerToolResultMetadata = `{"server_tool":true}`
+
+// IsServerToolResult reports whether tr is a persisted server tool result.
+func IsServerToolResult(tr message.ToolResult) bool {
+	return tr.Metadata == ServerToolResultMetadata
+}
+
+// ServerToolResults returns one compact tool result per server call in calls
+// (search hits as title + url, the fetched url, or the error code), in call
+// order. It never contains the raw provider payload.
+func ServerToolResults(calls []message.ToolCall) []message.ToolResult {
+	var out []message.ToolResult
+	for _, tc := range calls {
+		if !IsServerToolCall(tc) {
+			continue
+		}
+		summary, isErr, ok := ServerToolResultSummary(calls, tc.ID)
+		if !ok {
+			summary, isErr = openAIServerCallSummary(tc)
+		}
+		out = append(out, message.ToolResult{
+			ToolCallID: tc.ID,
+			Name:       tc.Name,
+			Content:    summary,
+			IsError:    isErr,
+			Metadata:   ServerToolResultMetadata,
+			Input:      tc.Input,
+		})
+	}
+	return out
+}
+
+// IsServerOnlyToolMessage reports whether msg is a tool message that holds
+// only persisted server tool results (nothing the model still has to read).
+func IsServerOnlyToolMessage(msg message.Message) bool {
+	if msg.Role != message.Tool {
+		return false
+	}
+	results := msg.ToolResults()
+	if len(results) == 0 {
+		return false
+	}
+	for _, tr := range results {
+		if !IsServerToolResult(tr) {
+			return false
+		}
+	}
+	return true
+}
+
+// openAIServerCallSummary summarizes an OpenAI web_search_call from its
+// action (the Responses API returns no result payload for it).
+func openAIServerCallSummary(tc message.ToolCall) (string, bool) {
+	var action struct {
+		Type    string `json:"type"`
+		Query   string `json:"query"`
+		URL     string `json:"url"`
+		Pattern string `json:"pattern"`
+		Sources []struct {
+			URL string `json:"url"`
+		} `json:"sources"`
+	}
+	if json.Unmarshal([]byte(tc.Input), &action) != nil {
+		return "Executed by the model provider.", false
+	}
+	var sb strings.Builder
+	switch action.Type {
+	case "search":
+		if action.Query != "" {
+			fmt.Fprintf(&sb, "Searched the web for %q.", action.Query)
+		} else {
+			sb.WriteString("Searched the web.")
+		}
+		for _, s := range action.Sources {
+			if s.URL != "" {
+				fmt.Fprintf(&sb, "\n- %s", s.URL)
+			}
+		}
+	case "open_page":
+		sb.WriteString("Opened " + action.URL)
+	case "find_in_page", "find":
+		fmt.Fprintf(&sb, "Searched %s for %q", action.URL, action.Pattern)
+	default:
+		sb.WriteString("Executed by the model provider.")
+	}
+	return sb.String(), false
 }

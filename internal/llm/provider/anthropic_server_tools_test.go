@@ -146,8 +146,11 @@ func TestNativeWebSearchActive(t *testing.T) {
 	if NativeWebSearchActive("coder", models.Model{APIModel: "claude-opus-5-5", Provider: models.ProviderBedrock}) {
 		t.Fatal("bedrock must not be active")
 	}
-	if NativeWebSearchActive("coder", models.Model{APIModel: "gpt-5", Provider: models.ProviderOpenAI}) {
-		t.Fatal("openai must not hide Pando search tools")
+	if !NativeWebSearchActive("coder", models.Model{APIModel: "gpt-5", Provider: models.ProviderOpenAI}) {
+		t.Fatal("OpenAI Responses models run the built-in web_search")
+	}
+	if NativeWebSearchActive("coder", models.Model{APIModel: "gpt-4.1", Provider: models.ProviderOpenAI}) {
+		t.Fatal("Chat Completions models get no native search")
 	}
 }
 

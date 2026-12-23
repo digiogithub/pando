@@ -400,24 +400,18 @@ func (a *agent) executeToolCalls(
 
 // publishServerToolResults emits a tool result event for every call the
 // provider executed itself (provider.ServerToolCallType), so live UIs close
-// the call with a short summary (hits, fetched URL or error). Nothing is
-// persisted: the result lives in the provider's replayed assistant turn and
-// a stored tool message would trigger another request.
-func (a *agent) publishServerToolResults(sessionID string, eventCh chan<- AgentEvent, msg *message.Message) {
-	calls := msg.ToolCalls()
-	for _, tc := range calls {
-		if !provider.IsServerToolCall(tc) {
-			continue
-		}
-		summary, isErr, ok := provider.ServerToolResultSummary(calls, tc.ID)
-		if !ok {
-			summary = "Executed by the model provider."
-		}
-		tr := &message.ToolResult{ToolCallID: tc.ID, Name: tc.Name, Content: summary, IsError: isErr, Input: tc.Input}
+// the call with a short summary (hits, fetched URL or error), and returns the
+// results so the caller stores them (display-only: converters skip them, the
+// provider's own result is replayed from the assistant turn).
+func (a *agent) publishServerToolResults(sessionID string, eventCh chan<- AgentEvent, msg *message.Message) []message.ToolResult {
+	results := provider.ServerToolResults(msg.ToolCalls())
+	for i := range results {
+		tr := &results[i]
 		a.publishEvent(AgentEvent{Type: AgentEventTypeToolResult, SessionID: sessionID, ToolResult: tr})
 		select {
 		case eventCh <- AgentEvent{Type: AgentEventTypeToolResult, SessionID: sessionID, ToolResult: tr}:
 		default:
 		}
 	}
+	return results
 }

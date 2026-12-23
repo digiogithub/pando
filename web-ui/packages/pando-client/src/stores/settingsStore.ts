@@ -35,6 +35,8 @@ const DEFAULTS: SettingsConfig = {
   output_filter_enabled: true,
   caveman_default_mode: '',
   context_strategy: 'compact',
+  context_budget_tokens: 200000,
+  tool_result_clearing: true,
   telemetry_enabled: false,
   telemetry_debug_id: '',
   telemetry_min_level: 'info',

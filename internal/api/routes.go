@@ -108,6 +108,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/config/openlit", s.handleConfigOpenLit)
 	mux.HandleFunc("/api/v1/config/sandbox", s.handleConfigSandbox)
 	mux.HandleFunc("/api/v1/config/bash", s.handleConfigBash)
+	mux.HandleFunc("/api/v1/config/native-server-tools", s.handleConfigNativeServerTools)
 	mux.HandleFunc("/api/v1/config/token-optimization", s.handleConfigTokenOptimization)
 	mux.HandleFunc("/api/v1/savings", s.handleSavings)
 	mux.HandleFunc("/api/v1/config/extensions", s.handleConfigExtensions)

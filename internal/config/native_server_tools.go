@@ -1,5 +1,10 @@
 package config
 
+import (
+	"fmt"
+	"strings"
+)
+
 // NativeServerTools configures provider-executed ("server") tools: the model
 // provider runs them on its own infrastructure and returns the results in the
 // same response, so Pando never executes them. Everything is off by default.
@@ -53,4 +58,79 @@ func NativeServerToolsForAgent(agentName AgentName) NativeServerTools {
 		return NativeServerTools{}
 	}
 	return ResolveNativeServerTools(c.NativeServerTools, c.Agents[agentName])
+}
+
+// NormalizeNativeServerTools cleans user input: domains are trimmed, lower
+// cased, stripped of a scheme and trailing slash, and de-duplicated; MaxUses
+// is never negative. It fails when both domain lists are set (the providers
+// reject a request with both).
+func NormalizeNativeServerTools(n NativeServerTools) (NativeServerTools, error) {
+	if n.MaxUses < 0 {
+		n.MaxUses = 0
+	}
+	n.AllowedDomains = normalizeDomains(n.AllowedDomains)
+	n.BlockedDomains = normalizeDomains(n.BlockedDomains)
+	if len(n.AllowedDomains) > 0 && len(n.BlockedDomains) > 0 {
+		return n, fmt.Errorf("nativeServerTools: set allowedDomains or blockedDomains, not both")
+	}
+	return n, nil
+}
+
+func normalizeDomains(in []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, d := range in {
+		d = strings.ToLower(strings.TrimSpace(d))
+		d = strings.TrimPrefix(d, "https://")
+		d = strings.TrimPrefix(d, "http://")
+		d = strings.TrimSuffix(d, "/")
+		if d == "" || seen[d] {
+			continue
+		}
+		seen[d] = true
+		out = append(out, d)
+	}
+	return out
+}
+
+// isZero reports whether n holds nothing worth saving.
+func (n NativeServerTools) isZero() bool {
+	return !n.WebSearch && !n.WebFetch && n.MaxUses == 0 &&
+		len(n.AllowedDomains) == 0 && len(n.BlockedDomains) == 0
+}
+
+// UpdateNativeServerTools saves the global native server tool settings
+// (Config.NativeServerTools). An all-default value removes the block. Per-agent
+// blocks are left alone.
+func UpdateNativeServerTools(n NativeServerTools) error {
+	if cfg == nil {
+		return fmt.Errorf("config not loaded")
+	}
+	n, err := NormalizeNativeServerTools(n)
+	if err != nil {
+		return err
+	}
+	var next *NativeServerTools
+	if !n.isZero() {
+		next = &n
+	}
+	old := cfg.NativeServerTools
+	cfg.NativeServerTools = next
+	if err := updateCfgFile(func(c *Config) {
+		c.NativeServerTools = next
+	}); err != nil {
+		cfg.NativeServerTools = old
+		return err
+	}
+	return nil
+}
+
+// GlobalNativeServerTools returns the saved global settings (all off when
+// unset or no configuration is loaded).
+func GlobalNativeServerTools() NativeServerTools {
+	c := Get()
+	if c == nil || c.NativeServerTools == nil {
+		return NativeServerTools{}
+	}
+	return *c.NativeServerTools
 }

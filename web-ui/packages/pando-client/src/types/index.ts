@@ -849,6 +849,8 @@ export interface SettingsConfig {
   image_use_files_api: boolean
   output_filter_enabled: boolean        // RTK-style command-output compression (inverse of Bash.OutputFilterDisabled)
   context_strategy: string              // global compaction strategy: 'compact' | 'recall' | 'hybrid' (per-agent override wins)
+  context_budget_tokens: number         // soft context cap in tokens (0 disables)
+  tool_result_clearing: boolean         // clear stale tool results past the budget
   caveman_default_mode: string          // output brevity default: '' (off) | 'lite' | 'full' | 'ultra'
   // Remote telemetry: opt-in logs/diagnostics shipping to Better Stack. Off by
   // default and GLOBAL-only (see internal/config.TelemetryConfig).

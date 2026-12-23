@@ -320,7 +320,17 @@ func (o *openaiClient) buildResponsesBody(msgs []message.Message, tls []tools.Ba
 // has no equivalent for regular models, so it is only offered here. web_fetch
 // has no OpenAI counterpart.
 func (o *openaiClient) nativeWebSearchTool() map[string]any {
-	n := config.NativeServerToolsForAgent(config.AgentName(o.providerOptions.agent))
+	return nativeOpenAIWebSearchTool(config.NativeServerToolsForAgent(config.AgentName(o.providerOptions.agent)))
+}
+
+// nativeWebSearchActive reports whether this client's next request carries
+// the built-in web search: only through the Responses API, and only when the
+// agent enabled it (see nativeWebSearchReporter).
+func (o *openaiClient) nativeWebSearchActive() bool {
+	return o.useResponses() && o.nativeWebSearchTool() != nil
+}
+
+func nativeOpenAIWebSearchTool(n config.NativeServerTools) map[string]any {
 	if !n.WebSearch {
 		return nil
 	}
