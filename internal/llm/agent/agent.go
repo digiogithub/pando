@@ -30,7 +30,6 @@ import (
 	"github.com/digiogithub/pando/internal/luaengine"
 	"github.com/digiogithub/pando/internal/mesnada/acp"
 	"github.com/digiogithub/pando/internal/message"
-	"github.com/digiogithub/pando/internal/permission"
 	"github.com/digiogithub/pando/internal/ponytail"
 	"github.com/digiogithub/pando/internal/pubsub"
 	"github.com/digiogithub/pando/internal/rag"
@@ -2225,7 +2224,6 @@ func (a *agent) streamAndHandleEvents(ctx context.Context, sessionID string, msg
 		}
 	}
 
-	toolResults := make([]message.ToolResult, len(assistantMsg.ToolCalls()))
 	toolCalls := assistantMsg.ToolCalls()
 	toolCtx := ctx
 	if len(toolCalls) > 0 {
@@ -2243,181 +2241,10 @@ func (a *agent) streamAndHandleEvents(ctx context.Context, sessionID string, msg
 	if tokenContextWindow > 0 {
 		toolCtx = tools.WithRemainingContextBudget(toolCtx, max(0, tokenContextWindow-tokenBasePrompt-tokenBaseCompletion))
 	}
-	var estimatedToolTokens int64
-	for i, toolCall := range toolCalls {
-		select {
-		case <-toolCtx.Done():
-			a.finishMessage(context.Background(), &assistantMsg, message.FinishReasonCanceled)
-			// Make all future tool calls cancelled
-			for j := i; j < len(toolCalls); j++ {
-				toolResults[j] = message.ToolResult{
-					ToolCallID: toolCalls[j].ID,
-					Content:    "Tool execution canceled by user",
-					IsError:    true,
-				}
-			}
-			goto out
-		default:
-			// Continue processing
-			// The call is bracketed by a started/completed pair on the tool
-			// topic. Publishing is a non-blocking hand-off and costs one atomic
-			// load when no extension subscribes.
-			a.publishToolStarted(sessionID, toolCall)
-			toolStart := time.Now()
-			tool := findToolForCall(a.toolsForRun(ctx, sessionID), toolCall.Name)
-
-			// Tool not found
-			if tool == nil {
-				toolResults[i] = message.ToolResult{
-					ToolCallID: toolCall.ID,
-					Name:       toolCall.Name,
-					Content:    fmt.Sprintf("Tool not found: %s", toolCall.Name),
-					IsError:    true,
-					Input:      toolCall.Input,
-				}
-				a.publishToolCompleted(sessionID, toolCall, toolStart, fmt.Errorf("tool not found: %s", toolCall.Name))
-				a.publishEvent(AgentEvent{Type: AgentEventTypeToolResult, SessionID: sessionID, ToolResult: &toolResults[i]})
-				select {
-				case eventCh <- AgentEvent{Type: AgentEventTypeToolResult, SessionID: sessionID, ToolResult: &toolResults[i]}:
-				default:
-				}
-				continue
-			}
-			if ctx.Value(lastStepKey{}) != nil {
-				toolResults[i] = message.ToolResult{
-					ToolCallID: toolCall.ID,
-					Name:       toolCall.Name,
-					Content:    toolRefusedAtLastStep,
-					IsError:    true,
-					Input:      toolCall.Input,
-				}
-				a.publishToolCompleted(sessionID, toolCall, toolStart, errors.New("step limit reached"))
-				a.publishEvent(AgentEvent{Type: AgentEventTypeToolResult, SessionID: sessionID, ToolResult: &toolResults[i]})
-				select {
-				case eventCh <- AgentEvent{Type: AgentEventTypeToolResult, SessionID: sessionID, ToolResult: &toolResults[i]}:
-				default:
-				}
-				continue
-			}
-			waitVoiceBaseline(toolCtx)
-			// A panicking tool becomes an error tool result, not a crash.
-			toolResult, toolErr := runToolRecovered(toolCtx, tool, tools.ToolCall{
-				ID:    toolCall.ID,
-				Name:  toolCall.Name,
-				Input: toolCall.Input,
-			})
-			if toolErr != nil || toolResult.IsError {
-				completionErr := toolErr
-				if completionErr == nil {
-					completionErr = errToolReportedError
-				}
-				a.publishToolCompleted(sessionID, toolCall, toolStart, completionErr)
-			} else {
-				a.publishToolCompleted(sessionID, toolCall, toolStart, nil)
-			}
-			if toolErr != nil {
-				if errors.Is(toolErr, permission.ErrorPermissionDenied) {
-					toolResults[i] = message.ToolResult{
-						ToolCallID: toolCall.ID,
-						Name:       toolCall.Name,
-						Content:    "Permission denied",
-						IsError:    true,
-						Input:      toolCall.Input,
-					}
-					a.publishEvent(AgentEvent{Type: AgentEventTypeToolResult, SessionID: sessionID, ToolResult: &toolResults[i]})
-					select {
-					case eventCh <- AgentEvent{Type: AgentEventTypeToolResult, SessionID: sessionID, ToolResult: &toolResults[i]}:
-					default:
-					}
-					for j := i + 1; j < len(toolCalls); j++ {
-						toolResults[j] = message.ToolResult{
-							ToolCallID: toolCalls[j].ID,
-							Name:       toolCalls[j].Name,
-							Content:    "Tool execution canceled by user",
-							IsError:    true,
-							Input:      toolCalls[j].Input,
-						}
-						a.publishEvent(AgentEvent{Type: AgentEventTypeToolResult, SessionID: sessionID, ToolResult: &toolResults[j]})
-						select {
-						case eventCh <- AgentEvent{Type: AgentEventTypeToolResult, SessionID: sessionID, ToolResult: &toolResults[j]}:
-						default:
-						}
-					}
-					a.finishMessage(ctx, &assistantMsg, message.FinishReasonPermissionDenied)
-					break
-				}
-				toolResults[i] = message.ToolResult{
-					ToolCallID: toolCall.ID,
-					Name:       toolCall.Name,
-					Content:    toolErr.Error(),
-					IsError:    true,
-					Input:      toolCall.Input,
-				}
-				a.publishEvent(AgentEvent{Type: AgentEventTypeToolResult, SessionID: sessionID, ToolResult: &toolResults[i]})
-				select {
-				case eventCh <- AgentEvent{Type: AgentEventTypeToolResult, SessionID: sessionID, ToolResult: &toolResults[i]}:
-				default:
-				}
-				continue
-			}
-			if toolResult.Type == tools.ToolResponseTypeImage {
-				// Image tool responses (e.g. screenshots) are routed as real image
-				// blocks to the model; the base64 never enters the prompt text or
-				// the session cache.
-				toolResults[i] = buildImageToolResult(a.provider.Model(), toolCall, toolResult)
-			} else {
-				// Auto-cache large responses to reduce context token usage
-				if toolErr == nil {
-					if cache := tools.GetSessionCache(ctx); cache != nil {
-						toolResult = tools.InterceptToolResponse(cache, toolCall.ID, toolCall.Name, toolResult)
-					}
-				}
-				toolResults[i] = message.ToolResult{
-					ToolCallID: toolCall.ID,
-					Name:       toolCall.Name,
-					Content:    toolResult.Content,
-					Metadata:   toolResult.Metadata,
-					IsError:    toolResult.IsError,
-					Input:      toolCall.Input,
-				}
-			}
-			a.publishEvent(AgentEvent{Type: AgentEventTypeToolResult, SessionID: sessionID, ToolResult: &toolResults[i]})
-			select {
-			case eventCh <- AgentEvent{Type: AgentEventTypeToolResult, SessionID: sessionID, ToolResult: &toolResults[i]}:
-			default:
-			}
-
-			// Emit a live (estimated) context-window update so the TUI/WebUI counter
-			// grows as this tool result enters the conversation, before the next LLM
-			// request confirms the real usage.
-			estimatedToolTokens += estimateToolResultTokens(toolResults[i])
-			a.publishTokenUsage(sessionID, eventCh, TokenUsageInfo{
-				PromptTokens:     tokenBasePrompt + estimatedToolTokens,
-				CompletionTokens: tokenBaseCompletion,
-				ContextWindow:    tokenContextWindow,
-				Estimated:        true,
-			})
-
-			// Emit todos_updated event so TUI and WebUI can display the current plan.
-			if toolCall.Name == tools.TodoWriteToolName && !toolResult.IsError {
-				if currentTodos := tools.GetSessionTodos(sessionID); currentTodos != nil {
-					// The model wrote this list itself: it is not news to it.
-					sysUpdates.noteTodoWrite(sessionID, currentTodos)
-					todosEvent := AgentEvent{
-						Type:      AgentEventTypeTodosUpdated,
-						SessionID: sessionID,
-						Todos:     currentTodos,
-					}
-					a.publishEvent(todosEvent)
-					select {
-					case eventCh <- todosEvent:
-					default:
-					}
-				}
-			}
-		}
-	}
-out:
+	// Parallel-safe calls run concurrently; everything else is a barrier.
+	// Results keep the order the model emitted the calls in.
+	toolResults := a.executeToolCalls(ctx, toolCtx, sessionID, &assistantMsg, toolCalls, eventCh,
+		tokenBasePrompt, tokenBaseCompletion, tokenContextWindow)
 	logging.Debug("Tool calls processed", "sessionID", sessionID, "toolCallCount", len(toolCalls), "toolResultCount", len(toolResults))
 	if len(toolResults) == 0 {
 		return assistantMsg, nil, nil
