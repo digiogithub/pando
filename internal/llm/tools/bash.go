@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"fmt"
+	"path"
 	"strings"
 	"time"
 
@@ -148,37 +149,276 @@ func effectiveBannedCommands() []string {
 // bannedCommands is kept for backward compatibility with bashDescription.
 var bannedCommands = defaultBannedCommands
 
+// safeReadOnlyCommands are command prefixes that run without a permission
+// prompt when the whole command is one simple command (see isSimpleCommand),
+// writes no file through a redirection and passes safeReadOnlyArgs.
+//
+// Command wrappers (timeout, env, nice, nohup, xargs, sudo, command, exec,
+// time, stdbuf, ionice, watch) are never on this list: they run another
+// command. timeout, time and nice are unwrapped by unwrapReadOnlyCommand and
+// the wrapped command is judged instead; the others always ask.
 var safeReadOnlyCommands = []string{
-	"ls", "echo", "pwd", "date", "cal", "uptime", "whoami", "id", "groups", "env", "printenv", "set", "unset", "which", "type", "whereis",
-	"whatis", "uname", "hostname", "df", "du", "free", "top", "ps", "kill", "killall", "nice", "nohup", "time", "timeout",
+	"ls", "echo", "pwd", "date", "cal", "uptime", "whoami", "id", "groups", "printenv", "which", "type", "whereis",
+	"whatis", "uname", "hostname", "df", "du", "free", "top", "ps",
 
 	"git status", "git log", "git diff", "git show", "git branch", "git tag", "git remote", "git ls-files", "git ls-remote",
 	"git rev-parse", "git config --get", "git config --list", "git describe", "git blame", "git grep", "git shortlog",
 
-	"go version", "go help", "go list", "go env", "go doc", "go vet", "go fmt", "go mod", "go test", "go build", "go run", "go install", "go clean",
+	"go version", "go help", "go list", "go env", "go doc", "go vet", "go test", "go build",
+	"go mod graph", "go mod why", "go mod verify",
 }
 
 // isReadOnlyCommand reports whether command runs without a permission prompt:
-// one simple command that starts with an entry of safeReadOnlyCommands.
+// one simple command, with no output redirection to a file other than
+// /dev/null, that starts with an entry of safeReadOnlyCommands (possibly
+// behind timeout, time or nice) and has no argument that makes it write.
 func isReadOnlyCommand(command string) bool {
+	simple, writes := scanSimpleCommand(command)
+	if !simple || writes {
+		return false
+	}
+	return isReadOnlyWords(strings.TrimSpace(command), 0)
+}
+
+func isReadOnlyWords(command string, depth int) bool {
+	if depth > 4 || command == "" {
+		return false
+	}
+	if inner, wrapped := unwrapReadOnlyCommand(command); wrapped {
+		return isReadOnlyWords(inner, depth+1)
+	}
 	lower := strings.ToLower(command)
+	if lower == "env" {
+		return true // prints the environment; "env CMD" runs CMD and asks
+	}
 	for _, safe := range safeReadOnlyCommands {
-		if !strings.HasPrefix(lower, strings.ToLower(safe)) {
+		safe = strings.ToLower(safe)
+		if !strings.HasPrefix(lower, safe) {
 			continue
 		}
-		if len(lower) == len(safe) || lower[len(safe)] == ' ' || lower[len(safe)] == '-' {
-			return isSimpleCommand(command)
+		if len(lower) == len(safe) || lower[len(safe)] == ' ' || lower[len(safe)] == '\t' {
+			return safeReadOnlyArgs(safe, strings.Fields(command[len(safe):]))
 		}
 	}
 	return false
 }
 
+// nextShellWord splits off the first whitespace-separated word of s. ok is
+// false when the word carries quoting or expansions, which a plain split
+// cannot read with certainty.
+func nextShellWord(s string) (word, rest string, ok bool) {
+	s = strings.TrimLeft(s, " \t")
+	i := strings.IndexAny(s, " \t")
+	if i < 0 {
+		word, rest = s, ""
+	} else {
+		word, rest = s[:i], strings.TrimLeft(s[i:], " \t")
+	}
+	return word, rest, !strings.ContainsAny(word, "'\"\\$`")
+}
+
+// unwrapReadOnlyCommand strips a leading timeout, time or nice (with their
+// own options) and returns the wrapped command. wrapped is false when command
+// does not start with one of them. An option it cannot read returns an empty
+// inner command, which is never read-only.
+func unwrapReadOnlyCommand(command string) (inner string, wrapped bool) {
+	word, rest, ok := nextShellWord(command)
+	if !ok {
+		return "", false
+	}
+	switch strings.ToLower(word) {
+	case "time":
+		for {
+			w, r, ok := nextShellWord(rest)
+			if !ok {
+				return "", true
+			}
+			if w != "-p" {
+				return rest, true
+			}
+			rest = r
+		}
+	case "nice":
+		for {
+			w, r, ok := nextShellWord(rest)
+			if !ok {
+				return "", true
+			}
+			switch {
+			case w == "-n" || w == "--adjustment":
+				if _, r2, ok := nextShellWord(r); ok {
+					rest = r2
+					continue
+				}
+				return "", true
+			case strings.HasPrefix(w, "-n") || strings.HasPrefix(w, "--adjustment=") || isSignedNumber(w):
+				rest = r
+				continue
+			case strings.HasPrefix(w, "-"):
+				return "", true
+			}
+			return rest, true
+		}
+	case "timeout":
+		for {
+			w, r, ok := nextShellWord(rest)
+			if !ok {
+				return "", true
+			}
+			switch {
+			case w == "--preserve-status" || w == "--foreground" || w == "-v" || w == "--verbose" ||
+				strings.HasPrefix(w, "--signal=") || strings.HasPrefix(w, "--kill-after=") ||
+				(len(w) > 2 && (strings.HasPrefix(w, "-s") || strings.HasPrefix(w, "-k"))):
+				rest = r
+				continue
+			case w == "-s" || w == "-k" || w == "--signal" || w == "--kill-after":
+				if _, r2, ok := nextShellWord(r); ok {
+					rest = r2
+					continue
+				}
+				return "", true
+			case strings.HasPrefix(w, "-") || w == "":
+				return "", true
+			}
+			return r, true // w is the duration
+		}
+	}
+	return "", false
+}
+
+func isSignedNumber(s string) bool {
+	s = strings.TrimPrefix(strings.TrimPrefix(s, "-"), "+")
+	if s == "" {
+		return false
+	}
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// shellUnquote removes quotes and backslashes from a word, the way the shell
+// would before the command sees it, so a quoted flag is still recognised.
+func shellUnquote(word string) string {
+	return strings.NewReplacer(`"`, "", `'`, "", `\`, "").Replace(word)
+}
+
+// flagName returns the name of a long or single-dash flag without dashes and
+// without an "=value" part, or "" for a positional argument.
+func flagName(arg string) string {
+	if !strings.HasPrefix(arg, "-") || arg == "-" || arg == "--" {
+		return ""
+	}
+	name := strings.TrimLeft(arg, "-")
+	if i := strings.IndexByte(name, '='); i >= 0 {
+		name = name[:i]
+	}
+	return name
+}
+
+// shortCluster reports whether arg is a cluster of short flags ("-dr")
+// containing one of letters.
+func shortCluster(arg, letters string) bool {
+	return len(arg) > 1 && arg[0] == '-' && arg[1] != '-' && strings.ContainsAny(arg[1:], letters)
+}
+
+// safeReadOnlyArgs rejects the arguments that turn a listed read-only command
+// into one that writes, deletes or runs other programs.
+func safeReadOnlyArgs(safe string, rawArgs []string) bool {
+	args := make([]string, len(rawArgs))
+	positional := 0
+	for i, a := range rawArgs {
+		args[i] = shellUnquote(a)
+		if flagName(args[i]) == "" {
+			positional++
+		}
+	}
+	has := func(names ...string) bool {
+		for _, a := range args {
+			n := flagName(a)
+			for _, want := range names {
+				if a == want || (n != "" && n == strings.TrimLeft(want, "-") && strings.HasPrefix(want, "--")) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	anyCluster := func(letters string) bool {
+		for _, a := range args {
+			if shortCluster(a, letters) {
+				return true
+			}
+		}
+		return false
+	}
+	listing := func() bool {
+		return anyCluster("l") || has("--list", "--contains", "--no-contains", "--merged", "--no-merged", "--points-at")
+	}
+	switch safe {
+	case "git branch":
+		if anyCluster("dDmMcCfut") || has("--delete", "--move", "--copy", "--force", "--set-upstream-to", "--unset-upstream", "--edit-description", "--track", "--no-track", "--create-reflog", "--set-upstream") {
+			return false
+		}
+		return positional == 0 || listing()
+	case "git tag":
+		if anyCluster("dasufmFe") || has("--delete", "--annotate", "--sign", "--local-user", "--force", "--message", "--file", "--edit", "--create-reflog") {
+			return false
+		}
+		return positional == 0 || listing()
+	case "git remote":
+		for _, a := range args {
+			if n := flagName(a); n != "" {
+				if n != "v" && n != "verbose" {
+					return false
+				}
+				continue
+			}
+			return a == "show" || a == "get-url"
+		}
+		return true
+	case "git diff", "git log", "git show", "git shortlog", "git blame":
+		return !has("--output")
+	case "git grep":
+		return !has("--open-files-in-pager") && !anyCluster("O")
+	case "git config --get", "git config --list":
+		return !has("--add", "--unset", "--unset-all", "--replace-all", "--rename-section", "--remove-section", "--edit", "-e")
+	case "go test", "go build", "go vet", "go list":
+		for _, a := range args {
+			switch flagName(a) {
+			case "o", "exec", "toolexec", "vettool", "coverprofile", "cpuprofile", "memprofile", "blockprofile",
+				"mutexprofile", "trace", "outputdir", "overlay", "modfile":
+				return false
+			}
+		}
+		return true
+	case "go env":
+		return !has("-w", "-u")
+	case "date":
+		return !anyCluster("s") && !has("--set")
+	case "hostname":
+		return positional == 0 && !anyCluster("bF") && !has("--file", "--boot")
+	}
+	return true
+}
+
 // isSimpleCommand reports whether command is a single shell command: no
 // separators, pipes, background jobs, subshells or command substitutions
-// outside quotes. The scan is conservative: anything it cannot read with
-// certainty (unbalanced quotes, escapes inside single quotes, which $'...'
-// gives a meaning) counts as not simple. Redirections are allowed.
+// outside quotes. Redirections are allowed.
 func isSimpleCommand(command string) bool {
+	simple, _ := scanSimpleCommand(command)
+	return simple
+}
+
+// scanSimpleCommand reports whether command is a single shell command (see
+// isSimpleCommand) and whether one of its redirections writes a file: any
+// unquoted '>' whose target is not /dev/null or a file descriptor (2>&1).
+// The scan is conservative: anything it cannot read with certainty
+// (unbalanced quotes, escapes inside single quotes, which $'...' gives a
+// meaning) counts as not simple.
+func scanSimpleCommand(command string) (simple, writes bool) {
 	command = strings.TrimSpace(command)
 	at := func(i int) byte {
 		if i < 0 || i >= len(command) {
@@ -192,7 +432,7 @@ func isSimpleCommand(command string) bool {
 		c := command[i]
 		if quote == '\'' {
 			if c == '\\' {
-				return false
+				return false, writes
 			}
 			if c == '\'' {
 				quote = 0
@@ -203,17 +443,17 @@ func isSimpleCommand(command string) bool {
 		switch c {
 		case '\\':
 			if i+1 == len(command) {
-				return false
+				return false, writes
 			}
 			i++
 			continue
 		case '`':
-			return false
+			return false, writes
 		case '$':
 			if next := at(i + 1); next == '(' {
-				return false
+				return false, writes
 			} else if next == '{' && strings.IndexByte(" \t\n|", at(i+2)) >= 0 {
-				return false // ${ cmd; } and ${| cmd; }
+				return false, writes // ${ cmd; } and ${| cmd; }
 			}
 			continue
 		case '"':
@@ -231,18 +471,186 @@ func isSimpleCommand(command string) bool {
 		case '\'':
 			quote = '\''
 		case ';', '|', '\n', '\r', '(', ')':
-			return false
+			// '|' right after '>' is the ">|" clobber redirection.
+			if c == '|' && redirect >= 0 && redirect == i-1 && command[redirect] == '>' {
+				continue
+			}
+			return false, writes
 		case '&':
 			// Only as part of a redirection such as 2>&1 or <&3. "&>file" is
 			// left out: a POSIX sh reads it as a background job.
 			if redirect < 0 || redirect != i-1 {
-				return false
+				return false, writes
 			}
-		case '>', '<':
+		case '>':
+			if redirect != i-1 || command[redirect] != '>' { // the first '>' of ">>" judges the target
+				if redirectWritesFile(command, i) {
+					writes = true
+				}
+			}
+			redirect = i
+		case '<':
 			redirect = i
 		}
 	}
-	return quote == 0
+	return quote == 0, writes
+}
+
+// redirectWritesFile reports whether the output redirection whose '>' is at
+// command[i] writes a file: anything but /dev/null or a descriptor
+// duplication (>&2, >&-).
+func redirectWritesFile(command string, i int) bool {
+	j := i + 1
+	if j < len(command) && (command[j] == '>' || command[j] == '|') {
+		j++
+	}
+	if j < len(command) && command[j] == '&' {
+		j++
+		k := j
+		for k < len(command) && (command[k] >= '0' && command[k] <= '9' || command[k] == '-') {
+			k++
+		}
+		return k == j || (k < len(command) && strings.IndexByte(" \t", command[k]) < 0)
+	}
+	for j < len(command) && (command[j] == ' ' || command[j] == '\t') {
+		j++
+	}
+	k := j
+	for k < len(command) && strings.IndexByte(" \t;|&<>()", command[k]) < 0 {
+		k++
+	}
+	return command[j:k] != "/dev/null"
+}
+
+// commandSegments splits command at the points where a new command can
+// start: unquoted ; & | newline ( ), and command substitutions ($( and `)
+// outside single quotes. It is a best-effort split for the banned-command
+// check, not a shell parser.
+func commandSegments(command string) []string {
+	var segs []string
+	var quote byte
+	start := 0
+	cut := func(i, skip int) {
+		segs = append(segs, command[start:i])
+		start = i + skip
+	}
+	for i := 0; i < len(command); i++ {
+		c := command[i]
+		if quote == '\'' {
+			if c == '\'' {
+				quote = 0
+			}
+			continue
+		}
+		switch {
+		case c == '\\':
+			i++
+			continue
+		case c == '`':
+			cut(i, 1)
+			continue
+		case c == '$' && i+1 < len(command) && command[i+1] == '(':
+			cut(i, 2)
+			i++
+			continue
+		case c == '"':
+			if quote == '"' {
+				quote = 0
+			} else {
+				quote = '"'
+			}
+			continue
+		}
+		if quote == '"' {
+			continue
+		}
+		switch c {
+		case '\'':
+			quote = '\''
+		case ';', '&', '|', '\n', '\r', '(', ')', '{', '}':
+			cut(i, 1)
+		}
+	}
+	return append(segs, command[start:])
+}
+
+// wrapperArgFlags lists, per command wrapper, the short options that take a
+// separate argument, so the wrapped command can be found after them.
+var wrapperArgFlags = map[string]string{
+	"env": "uCS", "nohup": "", "command": "", "exec": "a", "sudo": "ugpChUrtD",
+	"xargs": "InLPsdEa", "stdbuf": "ioe", "ionice": "cnp", "watch": "nd", "doas": "uC",
+	"builtin": "", "chroot": "",
+}
+
+// commandWord returns the program a command segment runs, looking through
+// variable assignments (FOO=1 cmd) and command wrappers (timeout, time, nice,
+// env, sudo, xargs, nohup, ...), unquoted and reduced to its base name.
+func commandWord(segment string) string {
+	rest := strings.TrimSpace(segment)
+	for depth := 0; depth < 8 && rest != ""; depth++ {
+		if inner, wrapped := unwrapReadOnlyCommand(rest); wrapped {
+			if inner == "" {
+				// Options unwrapReadOnlyCommand cannot read: fall back to
+				// skipping the wrapper word and its flags.
+				_, r, _ := nextShellWord(rest)
+				inner = skipFlags(r, "")
+			}
+			rest = inner
+			continue
+		}
+		word, r, _ := nextShellWord(rest)
+		plain := shellUnquote(word)
+		if i := strings.IndexByte(plain, '='); i > 0 && !strings.HasPrefix(plain, "-") {
+			rest = r // FOO=1 cmd
+			continue
+		}
+		base := strings.ToLower(path.Base(plain))
+		if argFlags, ok := wrapperArgFlags[base]; ok {
+			rest = skipFlags(r, argFlags)
+			continue
+		}
+		return base
+	}
+	return ""
+}
+
+// skipFlags drops leading options (and the argument of a short option listed
+// in argFlags) and variable assignments from s.
+func skipFlags(s, argFlags string) string {
+	for {
+		w, r, _ := nextShellWord(s)
+		w = shellUnquote(w)
+		switch {
+		case w == "--":
+			return r
+		case strings.HasPrefix(w, "-") && len(w) > 1:
+			if len(w) == 2 && strings.IndexByte(argFlags, w[1]) >= 0 {
+				_, r, _ = nextShellWord(r)
+			}
+			s = r
+		case strings.IndexByte(w, '=') > 0:
+			s = r
+		default:
+			return s
+		}
+	}
+}
+
+// bannedCommandIn returns the first banned program that command runs in any
+// of its segments, also behind wrappers and assignments, or "".
+func bannedCommandIn(command string, banned []string) string {
+	for _, seg := range commandSegments(command) {
+		word := commandWord(seg)
+		if word == "" {
+			continue
+		}
+		for _, b := range banned {
+			if strings.EqualFold(word, b) {
+				return word
+			}
+		}
+	}
+	return ""
 }
 
 func bashDescription() string {
@@ -386,7 +794,7 @@ func (b *bashTool) Run(ctx context.Context, call ToolCall) (ToolResponse, error)
 		params.Timeout = DefaultTimeout
 	}
 
-	if params.Command == "" {
+	if strings.TrimSpace(params.Command) == "" {
 		return NewTextErrorResponse("missing command"), nil
 	}
 
@@ -406,11 +814,10 @@ func (b *bashTool) Run(ctx context.Context, call ToolCall) (ToolResponse, error)
 		return b.runWithACP(ctx, params, acpConn)
 	}
 
-	baseCmd := strings.Fields(params.Command)[0]
-	for _, banned := range effectiveBannedCommands() {
-		if strings.EqualFold(baseCmd, banned) {
-			return NewTextErrorResponse(fmt.Sprintf("command '%s' is not allowed", baseCmd)), nil
-		}
+	// The banned list applies to every command the line runs, also behind
+	// wrappers (timeout, env, nice, sudo, xargs, ...) and after ;, &&, |.
+	if banned := bannedCommandIn(params.Command, effectiveBannedCommands()); banned != "" {
+		return NewTextErrorResponse(fmt.Sprintf("command '%s' is not allowed", banned)), nil
 	}
 
 	isSafeReadOnly := isReadOnlyCommand(params.Command)
@@ -426,10 +833,10 @@ func (b *bashTool) Run(ctx context.Context, call ToolCall) (ToolResponse, error)
 		isDangerous = safety.IsDangerousShellCommand(params.Command, nil)
 	}
 	// A simple command on the read-only list can still match a configured
-	// dangerous pattern, such as "git branch -d". A session that asked for
-	// explicit approval gets its prompt anyway; without a permission service
-	// the request below denies it.
-	if isDangerous && (b.permissions == nil || b.permissions.IsExplicitApprovalSession(sessionID)) {
+	// dangerous pattern, such as "git branch -d". A dangerous command is never
+	// auto-approved by the read-only list, in any session mode: it always goes
+	// through the permission request below (which denies without a service).
+	if isDangerous {
 		isSafeReadOnly = false
 	}
 	// The persistent host shell is resolved before the permission check so

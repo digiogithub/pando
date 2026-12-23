@@ -2301,7 +2301,8 @@ func (a *agent) streamAndHandleEvents(ctx context.Context, sessionID string, msg
 				continue
 			}
 			waitVoiceBaseline(toolCtx)
-			toolResult, toolErr := tools.RunWithRepair(toolCtx, tool, tools.ToolCall{
+			// A panicking tool becomes an error tool result, not a crash.
+			toolResult, toolErr := runToolRecovered(toolCtx, tool, tools.ToolCall{
 				ID:    toolCall.ID,
 				Name:  toolCall.Name,
 				Input: toolCall.Input,
@@ -3346,6 +3347,10 @@ func (a *agent) compactContext(ctx context.Context, sessionID string) error {
 	if err != nil {
 		return fmt.Errorf("failed to generate compaction summary: %w", err)
 	}
+
+	// Earlier reads are no longer in the model's context: forget the view
+	// dedup windows so the next view delivers content instead of a stub.
+	tools.ResetReadWindows(sessionID)
 
 	logging.InfoPersist(fmt.Sprintf("Context compacted: %d messages summarized, SummaryMessageID: %s", len(msgs), result.message.ID))
 	return nil
