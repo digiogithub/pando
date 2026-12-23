@@ -158,6 +158,53 @@ type Agent struct {
 	// plus a verbatim tail, no summarizer call) or "hybrid" (lean LLM summary
 	// plus the checkpoint sections). Empty inherits Config.ContextStrategy.
 	ContextStrategy string `json:"contextStrategy,omitempty"`
+	// ContextBudgetTokens caps the working context in tokens: auto-compaction
+	// fires at min(autoCompactThreshold x window, budget). nil inherits
+	// Config.ContextBudgetTokens (default DefaultContextBudgetTokens); 0 or a
+	// negative value disables the cap (window fraction only).
+	ContextBudgetTokens *int64 `json:"contextBudgetTokens,omitempty"`
+	// ToolResultClearing replaces old, large tool results in the outgoing
+	// request with a short recovery placeholder once the context passes a
+	// fraction of the compaction trigger. nil inherits
+	// Config.ToolResultClearing (default on). Stored messages are never changed.
+	ToolResultClearing *bool `json:"toolResultClearing,omitempty"`
+}
+
+// DefaultContextBudgetTokens is the default absolute working-context cap.
+// 200k is the classic large window (Claude, GPT-4.1-class long-context
+// tiers): models are tuned and evaluated up to it, it keeps every step's input
+// bounded on 1M-token models (cost, latency, lost-in-the-middle) and it does
+// not change anything on windows up to ~235k, where 85% of the window is
+// already below it.
+const DefaultContextBudgetTokens int64 = 200_000
+
+// ResolveContextBudgetTokens returns the effective working-context cap in
+// tokens for an agent (agent value, then global, then the default), or 0 when
+// the cap is disabled.
+func ResolveContextBudgetTokens(global *int64, a Agent) int64 {
+	v := DefaultContextBudgetTokens
+	switch {
+	case a.ContextBudgetTokens != nil:
+		v = *a.ContextBudgetTokens
+	case global != nil:
+		v = *global
+	}
+	if v <= 0 {
+		return 0
+	}
+	return v
+}
+
+// ResolveToolResultClearing reports whether client-side tool-result clearing
+// is on for an agent (agent value, then global, default true).
+func ResolveToolResultClearing(global *bool, a Agent) bool {
+	switch {
+	case a.ToolResultClearing != nil:
+		return *a.ToolResultClearing
+	case global != nil:
+		return *global
+	}
+	return true
 }
 
 // ContextStrategy values.
@@ -1560,6 +1607,13 @@ type Config struct {
 	// ContextStrategy is the global default for agents.<name>.contextStrategy:
 	// compact (default), recall or hybrid.
 	ContextStrategy string `json:"contextStrategy,omitempty"`
+	// ContextBudgetTokens is the global default for
+	// agents.<name>.contextBudgetTokens: absolute working-context cap in tokens
+	// (nil = DefaultContextBudgetTokens, 0 = no cap).
+	ContextBudgetTokens *int64 `json:"contextBudgetTokens,omitempty"`
+	// ToolResultClearing is the global default for
+	// agents.<name>.toolResultClearing (nil = on).
+	ToolResultClearing *bool `json:"toolResultClearing,omitempty"`
 	// SessionCron gates the session-scoped scheduler (cron_create & co, /loop).
 	SessionCron SessionCronConfig `json:"sessionCron,omitempty" toml:"SessionCron"`
 	// Voice configures the "voice" chat request profile.
@@ -5478,6 +5532,46 @@ func UpdateContextStrategy(strategy string) error {
 	return nil
 }
 
+// UpdateContextBudgetTokens sets the global working-context cap in tokens
+// (0 disables the cap) and persists it. Per-agent overrides
+// (agents.<name>.contextBudgetTokens) still win.
+func UpdateContextBudgetTokens(tokens int64) error {
+	if cfg == nil {
+		return fmt.Errorf("config not loaded")
+	}
+	if tokens < 0 {
+		return fmt.Errorf("invalid context budget %d: must be 0 (no cap) or a positive token count", tokens)
+	}
+	v := tokens
+	old := cfg.ContextBudgetTokens
+	cfg.ContextBudgetTokens = &v
+	if err := updateCfgFile(func(config *Config) {
+		config.ContextBudgetTokens = &v
+	}); err != nil {
+		cfg.ContextBudgetTokens = old
+		return err
+	}
+	return nil
+}
+
+// UpdateToolResultClearing sets the global client-side tool-result clearing
+// switch and persists it. Per-agent overrides still win.
+func UpdateToolResultClearing(enabled bool) error {
+	if cfg == nil {
+		return fmt.Errorf("config not loaded")
+	}
+	v := enabled
+	old := cfg.ToolResultClearing
+	cfg.ToolResultClearing = &v
+	if err := updateCfgFile(func(config *Config) {
+		config.ToolResultClearing = &v
+	}); err != nil {
+		cfg.ToolResultClearing = old
+		return err
+	}
+	return nil
+}
+
 // UpdateLLMCache updates the LLM cache enabled flag and persists it to the config file.
 func UpdateLLMCache(enabled bool) error {
 	if cfg == nil {
@@ -6238,6 +6332,8 @@ func UpdateAgent(agentName AgentName, agent Agent) error {
 		agent.RunEndCompactThreshold = oldAgent.RunEndCompactThreshold
 		agent.ElapsedNoticeMinutes = oldAgent.ElapsedNoticeMinutes
 		agent.ContextStrategy = oldAgent.ContextStrategy
+		agent.ContextBudgetTokens = oldAgent.ContextBudgetTokens
+		agent.ToolResultClearing = oldAgent.ToolResultClearing
 	}
 	cfg.Agents[agentName] = agent
 

@@ -21,3 +21,38 @@ func TestResolveRunEndCompactThreshold(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveContextBudgetTokens(t *testing.T) {
+	i := func(v int64) *int64 { return &v }
+	tests := []struct {
+		name   string
+		global *int64
+		agent  *int64
+		want   int64
+	}{
+		{"default", nil, nil, DefaultContextBudgetTokens},
+		{"global", i(300_000), nil, 300_000},
+		{"global disables", i(0), nil, 0},
+		{"agent wins", i(300_000), i(100_000), 100_000},
+		{"agent disables", i(300_000), i(0), 0},
+		{"negative disables", nil, i(-1), 0},
+	}
+	for _, tt := range tests {
+		if got := ResolveContextBudgetTokens(tt.global, Agent{ContextBudgetTokens: tt.agent}); got != tt.want {
+			t.Errorf("%s: got %d, want %d", tt.name, got, tt.want)
+		}
+	}
+}
+
+func TestResolveToolResultClearing(t *testing.T) {
+	b := func(v bool) *bool { return &v }
+	if !ResolveToolResultClearing(nil, Agent{}) {
+		t.Error("default must be on")
+	}
+	if ResolveToolResultClearing(b(false), Agent{}) {
+		t.Error("global false must disable")
+	}
+	if !ResolveToolResultClearing(b(false), Agent{ToolResultClearing: b(true)}) {
+		t.Error("agent value must win")
+	}
+}

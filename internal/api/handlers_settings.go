@@ -26,10 +26,14 @@ type SettingsResponse struct {
 	AutoCompact      bool   `json:"auto_compact"`
 	// ContextStrategy is the global compaction strategy: compact | recall | hybrid.
 	ContextStrategy string `json:"context_strategy"`
-	SkillsEnabled   bool   `json:"skills_enabled"`
-	DataDirectory   string `json:"data_directory"`
-	ShowHiddenFiles bool   `json:"show_hidden_files"`
-	NerdFonts       bool   `json:"nerd_fonts"`
+	// ContextBudgetTokens is the absolute working-context cap (0 = no cap).
+	ContextBudgetTokens int64 `json:"context_budget_tokens"`
+	// ToolResultClearing replaces old tool results in requests with placeholders.
+	ToolResultClearing bool   `json:"tool_result_clearing"`
+	SkillsEnabled      bool   `json:"skills_enabled"`
+	DataDirectory      string `json:"data_directory"`
+	ShowHiddenFiles    bool   `json:"show_hidden_files"`
+	NerdFonts          bool   `json:"nerd_fonts"`
 	// DesktopTrayOnMinimizeClose sends the desktop window to the tray on
 	// minimise/close instead of the taskbar/Dock and quitting.
 	DesktopTrayOnMinimizeClose bool `json:"desktop_tray_on_minimize_close"`
@@ -115,6 +119,8 @@ type SettingsUpdateRequest struct {
 	Debug                      *bool   `json:"debug,omitempty"`
 	AutoCompact                *bool   `json:"auto_compact,omitempty"`
 	ContextStrategy            *string `json:"context_strategy,omitempty"`
+	ContextBudgetTokens        *int64  `json:"context_budget_tokens,omitempty"`
+	ToolResultClearing         *bool   `json:"tool_result_clearing,omitempty"`
 	SkillsEnabled              *bool   `json:"skills_enabled,omitempty"`
 	ShowHiddenFiles            *bool   `json:"show_hidden_files,omitempty"`
 	NerdFonts                  *bool   `json:"nerd_fonts,omitempty"`
@@ -219,6 +225,8 @@ func buildSettingsResponse() (*SettingsResponse, error) {
 		LogFile:                    cfg.LogFile,
 		AutoCompact:                cfg.AutoCompact,
 		ContextStrategy:            config.ResolveContextStrategy(cfg.ContextStrategy, config.Agent{}),
+		ContextBudgetTokens:        config.ResolveContextBudgetTokens(cfg.ContextBudgetTokens, config.Agent{}),
+		ToolResultClearing:         config.ResolveToolResultClearing(cfg.ToolResultClearing, config.Agent{}),
 		SkillsEnabled:              cfg.Skills.Enabled,
 		DataDirectory:              cfg.Data.Directory,
 		ShowHiddenFiles:            cfg.TUI.ShowHiddenFiles,
@@ -449,6 +457,24 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if err := config.UpdateContextStrategy(*req.ContextStrategy); err != nil {
 			writeConfigError(w, http.StatusInternalServerError, "failed to update context strategy", err)
+			return
+		}
+	}
+
+	if req.ContextBudgetTokens != nil {
+		if *req.ContextBudgetTokens < 0 {
+			writeError(w, http.StatusBadRequest, "invalid context_budget_tokens (expected 0 for no cap or a positive token count)")
+			return
+		}
+		if err := config.UpdateContextBudgetTokens(*req.ContextBudgetTokens); err != nil {
+			writeConfigError(w, http.StatusInternalServerError, "failed to update context budget", err)
+			return
+		}
+	}
+
+	if req.ToolResultClearing != nil {
+		if err := config.UpdateToolResultClearing(*req.ToolResultClearing); err != nil {
+			writeConfigError(w, http.StatusInternalServerError, "failed to update tool result clearing", err)
 			return
 		}
 	}

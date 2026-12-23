@@ -580,6 +580,15 @@ func generateSchema() map[string]any {
 					"enum":        []string{"compact", "recall", "hybrid"},
 					"default":     "compact",
 				},
+				"contextBudgetTokens": map[string]any{
+					"type":        "integer",
+					"description": "Absolute working-context cap in tokens: auto-compaction fires at min(autoCompactThreshold x window, this). Unset inherits the global contextBudgetTokens (default 200000); 0 disables the cap",
+					"minimum":     0,
+				},
+				"toolResultClearing": map[string]any{
+					"type":        "boolean",
+					"description": "Replace old, large tool results in outgoing requests with a recovery placeholder (session_history / cache_read) once the context passes 60% of the compaction trigger. Stored messages are not changed. Unset inherits the global toolResultClearing (default true)",
+				},
 			},
 			"required": []string{"model"},
 		},

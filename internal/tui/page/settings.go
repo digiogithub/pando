@@ -1292,6 +1292,20 @@ func buildGeneralSection(cfg *config.Config) settings.Section {
 				Hint:    "compact: LLM summary replaces older messages (default). recall (experimental): deterministic checkpoint + recent messages verbatim; older details via session_history. hybrid: short LLM summary + checkpoint. Per-agent overrides (agents.<name>.contextStrategy) still win.",
 			},
 			{
+				Label: "Context Budget (tokens)",
+				Key:   "contextBudgetTokens",
+				Value: strconv.FormatInt(config.ResolveContextBudgetTokens(cfg.ContextBudgetTokens, config.Agent{}), 10),
+				Type:  settings.FieldText,
+				Hint:  "Absolute working-context cap: compaction fires at min(85% of the window, this). Default 200000; 0 = no cap (window fraction only).",
+			},
+			{
+				Label: "Clear Old Tool Results",
+				Key:   "toolResultClearing",
+				Value: boolString(config.ResolveToolResultClearing(cfg.ToolResultClearing, config.Agent{})),
+				Type:  settings.FieldToggle,
+				Hint:  "Replace old large tool results in requests with a recovery placeholder (session_history / cache_read) before compaction is needed. Stored messages are not changed.",
+			},
+			{
 				Label: "LLM Prompt Cache",
 				Key:   "llmCache.enabled",
 				Value: boolString(cfg.LLMCache.Enabled),
@@ -4033,6 +4047,18 @@ func persistSetting(app *pandoapp.App, field settings.Field) error {
 		return config.UpdateAutoCompact(value)
 	case field.Key == "contextStrategy":
 		return config.UpdateContextStrategy(field.Value)
+	case field.Key == "contextBudgetTokens":
+		value, err := strconv.ParseInt(strings.TrimSpace(field.Value), 10, 64)
+		if err != nil {
+			return fmt.Errorf("invalid Context Budget value: %w", err)
+		}
+		return config.UpdateContextBudgetTokens(value)
+	case field.Key == "toolResultClearing":
+		value, err := parseBoolValue(field.Value)
+		if err != nil {
+			return fmt.Errorf("invalid Clear Old Tool Results value: %w", err)
+		}
+		return config.UpdateToolResultClearing(value)
 	case field.Key == "llmCache.enabled":
 		value, err := parseBoolValue(field.Value)
 		if err != nil {

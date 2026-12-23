@@ -18,7 +18,11 @@ import (
 
 // Defaults for the optional context_management (context editing) request
 // field. The feature is disabled unless a caller opts in via
-// WithAnthropicContextManagement.
+// WithAnthropicContextManagement. Keep it off: the agent's provider-agnostic
+// client-side tool-result clearing (internal/llm/agent/context_budget.go,
+// config toolResultClearing) supersedes it, works on every provider, clears in
+// prompt-cache-friendly batches and leaves a placeholder that points back to
+// session_history / cache_read. Enabling both is harmless but redundant.
 const (
 	defaultContextManagementTriggerFraction = 0.70
 	defaultContextManagementKeepToolUses    = 5

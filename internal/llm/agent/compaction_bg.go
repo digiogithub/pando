@@ -55,7 +55,15 @@ func (a *agent) shouldCompactAtRunEnd(sess session.Session) bool {
 	if available <= 0 {
 		return false
 	}
-	return float64(used) >= float64(available)*threshold
+	at := float64(available) * threshold
+	// Under an absolute working-context budget the run-end trigger keeps its
+	// ratio to the in-loop trigger (budget x runEnd / autoCompactThreshold).
+	if budget := a.contextBudgetTokens(); budget > 0 {
+		if capped := float64(budget) * threshold / autoCompactThresholdFor(agentCfg); capped < at {
+			at = capped
+		}
+	}
+	return float64(used) >= at
 }
 
 // startRunEndCompaction compacts the session in the background when usage is

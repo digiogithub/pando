@@ -120,6 +120,8 @@ func TestAgentStructAndKnownAgentNamesUnchangedByProfileStory(t *testing.T) {
 		// Harness knobs (step cap, completion check, run-end compaction, elapsed notice).
 		"MaxSteps", "CompletionCheck", "RunEndCompactThreshold", "ElapsedNoticeMinutes",
 		"ContextStrategy",
+		// Working-context budget and client-side tool-result clearing.
+		"ContextBudgetTokens", "ToolResultClearing",
 	}
 	typ := reflect.TypeOf(Agent{})
 	if typ.NumField() != len(wantAgentFields) {

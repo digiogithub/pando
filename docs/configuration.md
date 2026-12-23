@@ -104,6 +104,30 @@ The global `contextStrategy` (`compact` default, `recall`, `hybrid`) can be chan
 with `context_strategy`). It applies to new compactions without a restart; per-agent
 `agents.<name>.contextStrategy` overrides still win.
 
+## Working-context budget and tool-result clearing
+
+Auto-compaction fires at `autoCompactThreshold` (0.85) of the model window. On a 1M-token
+model that is ~850k tokens re-sent on every step, so an absolute cap applies on top:
+
+- `contextBudgetTokens` (top level, default `200000`; per agent `agents.<name>.contextBudgetTokens`):
+  compaction fires at `min(autoCompactThreshold x window, contextBudgetTokens)`. `0` disables the
+  cap. Windows up to ~235k are unaffected by the default. The run-end background compaction and
+  the `recall` verbatim tail scale with the capped value.
+- `toolResultClearing` (top level, default `true`; per agent `agents.<name>.toolResultClearing`):
+  once the estimated context passes 60% of that trigger, old tool results are replaced in the
+  outgoing request (never in the stored session) by
+  `[tool result cleared to save context — <tool> <args>; recover with session_history(message_id="…", full=true) or cache_read(cache_id="…")]`.
+  Clearing works on every provider and runs in batches: one pass clears the oldest results until
+  the context is at 40% of the trigger, then nothing changes until it grows past the trigger again,
+  so the prompt-cache prefix stays stable between batches. The 8 most recent results, the results
+  of the step the model has not answered yet, results under 2 KB and state tools (todos, memory,
+  plans) are never cleared.
+
+Both can be changed from **Settings > General** in the TUI or with `PUT /api/v1/settings`
+(`context_budget_tokens`, `tool_result_clearing`). Anthropic's server-side `clear_tool_uses`
+(`providerAccounts[].anthropicContextManagement`) stays off by default; client-side clearing
+supersedes it.
+
 ## Provider accounts
 
 `providerAccounts` (TOML: `[[providerAccounts]]`) declares named provider accounts. Each has an
@@ -167,6 +191,8 @@ Each entry under `agents` accepts these optional harness settings (JSON keys sho
 | `completionCheck` | `off` | `light` adds one reminder when a run ends with unfinished todo items. |
 | `runEndCompactThreshold` | 0.70 | Context usage fraction above which a finished run compacts in the background; negative disables. |
 | `elapsedNoticeMinutes` | 0 (off) | Adds a wall-time `<system-update>` notice to long runs every N minutes. |
+| `contextBudgetTokens` | 200000 (global) | Absolute working-context cap; compaction fires at min(`autoCompactThreshold` x window, this). 0 = no cap. Unset inherits the top-level value. |
+| `toolResultClearing` | `true` (global) | Clear old large tool results from outgoing requests with a recovery placeholder. Unset inherits the top-level value. |
 | `contextStrategy` | `compact` | How compaction builds the boundary. `compact`: LLM summary. `recall` (experimental): no summarizer call; a deterministic checkpoint (goal, todos, user requests, anchor index, edited files, last assistant text) plus a verbatim tail of recent messages. `hybrid`: a lean LLM summary plus the same checkpoint sections. Empty inherits the top-level `contextStrategy`. With the `session_history` tool available, summaries and checkpoints point the model at it to recover compacted details. |
 
 ## Decision model

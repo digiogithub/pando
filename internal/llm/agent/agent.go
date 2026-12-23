@@ -2193,7 +2193,16 @@ func (a *agent) streamAndHandleEvents(ctx context.Context, sessionID string, msg
 	// session tool list, so hidden tools stay callable by name.
 	activeTools = AdvertisedToolsForModel(activeTools, requestProvider.Model())
 
-	providerEventChan := requestProvider.StreamResponse(ctx, msgHistory, activeTools)
+	// Old large tool results are replaced by recovery placeholders in the
+	// outgoing request only; msgHistory and the stored messages stay intact.
+	var lastPrompt int64
+	if sess, sessErr := a.sessions.Get(ctx, sessionID); sessErr == nil {
+		lastPrompt = sess.PromptTokens
+	}
+	requestHistory := a.prepareRequestHistory(sessionID, msgHistory,
+		effectiveContextWindow(a.agentName, requestProvider.Model()), lastPrompt)
+
+	providerEventChan := requestProvider.StreamResponse(ctx, requestHistory, activeTools)
 
 	assistantMsg, err := a.messages.Create(ctx, sessionID, message.CreateMessageParams{
 		Role:  message.Assistant,
@@ -2745,7 +2754,8 @@ func (a *agent) compactionTrigger() (compactAt, contextWindow, reserved int64, t
 	if availableContext <= 0 {
 		availableContext = contextWindow
 	}
-	return int64(float64(availableContext) * threshold), contextWindow, reserved, threshold, true
+	// The absolute working-context budget caps the trigger on large windows.
+	return workingContextLimit(availableContext, threshold, a.contextBudgetTokens()), contextWindow, reserved, threshold, true
 }
 
 // shouldCompact returns true if the active session is close to exhausting the
@@ -2761,8 +2771,8 @@ func (a *agent) shouldCompact(sess session.Session) bool {
 	should := usedTokens >= compactAt
 	if should {
 		logging.InfoPersist(fmt.Sprintf(
-			"Auto-compact triggered: used=%d tokens (window=%d, reserved=%d), threshold=%.0f%% (%d tokens)",
-			usedTokens, contextWindow, reserved, threshold*100, compactAt,
+			"Auto-compact triggered: used=%d tokens (window=%d, reserved=%d), threshold=%.0f%%, budget=%d (trigger %d tokens)",
+			usedTokens, contextWindow, reserved, threshold*100, a.contextBudgetTokens(), compactAt,
 		))
 	}
 	return should
@@ -2806,7 +2816,7 @@ func (a *agent) generateAndPersistSummary(ctx context.Context, sessionID string,
 	)
 
 	if strategy == config.ContextStrategyRecall && a.provider != nil {
-		window := a.contextWindowTokens()
+		window := a.workingWindowTokens()
 		if cp, ok := buildRecallCheckpoint(active, skip, window, historyTool); ok {
 			summaryText, summary = cp.text, cp.text
 			model = a.provider.Model()
@@ -2895,6 +2905,7 @@ func (a *agent) generateAndPersistSummary(ctx context.Context, sessionID string,
 	// The summary replaces the history the frozen memory block was cached with;
 	// rebuild it on the next turn, as Grok Build re-injects memory after compaction.
 	invalidateSessionMemoryBlock(sessionID)
+	resetToolClearProgress(sessionID)
 	// The frozen system prompt (and the persona/policies captured with it) is
 	// rebuilt from the current state too: the notices that carried later
 	// switches are now behind the summary boundary.
