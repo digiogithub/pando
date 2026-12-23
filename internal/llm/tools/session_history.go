@@ -66,6 +66,9 @@ type SessionHistoryParams struct {
 	Limit     int      `json:"limit,omitempty"`
 	Roles     []string `json:"roles,omitempty"`
 	Full      bool     `json:"full,omitempty"`
+	Offset    int      `json:"offset,omitempty"`
+	Region    string   `json:"region,omitempty"`
+	ToolName  string   `json:"tool_name,omitempty"`
 }
 
 type sessionHistoryTool struct {
@@ -80,9 +83,11 @@ func NewSessionHistoryTool() BaseTool { return &sessionHistoryTool{} }
 func (t *sessionHistoryTool) Info() ToolInfo {
 	return ToolInfo{
 		Name: SessionHistoryToolName,
-		Description: `Searches and reads this session's full history, including messages that were compacted out of the active context; use it when a detail from earlier in the session is needed instead of guessing.
+		Description: `Searches, browses and reads this session's full history, including messages compacted out of your context ([compacted]). Use it to recover an earlier detail instead of guessing. Only the current session is covered.
 
-With "query" it returns the best matching messages with their message ids and a highlighted excerpt; matches marked [compacted] are no longer in your context. With "message_id" it returns that message and its neighbours in order, so a hit can be read in context. Only the current session is ever searched.`,
+- No query and no message_id: outline, one line per user turn (message_id, time, user request, tools used), oldest first, paged with offset (negative = from the end).
+- query: best matching messages with message ids and excerpts. If nothing matches in user/assistant messages, tool calls and results are searched automatically.
+- message_id: that message and its neighbours. A cut message reports where it stopped; continue with the same message_id and offset.`,
 		Parameters: map[string]any{
 			"query": map[string]any{
 				"type":        "string",
@@ -90,7 +95,7 @@ With "query" it returns the best matching messages with their message ids and a 
 			},
 			"message_id": map[string]any{
 				"type":        "string",
-				"description": "Read the messages around this exact message id (from a search hit).",
+				"description": "Read the messages around this exact message id (from a search hit or the outline).",
 			},
 			"direction": map[string]any{
 				"type":        "string",
@@ -99,16 +104,29 @@ With "query" it returns the best matching messages with their message ids and a 
 			},
 			"limit": map[string]any{
 				"type":        "integer",
-				"description": "Search: max hits (default 5, max 20). Read: max messages (default 7, max 30).",
+				"description": "Search: max hits (default 5, max 20). Read: max messages (default 7, max 30). Outline: turns per page (default 40, max 100).",
+			},
+			"offset": map[string]any{
+				"type":        "integer",
+				"description": "With message_id: char offset to continue reading that one message. Outline: first turn of the page; negative counts from the end.",
 			},
 			"roles": map[string]any{
 				"type":        "array",
 				"items":       map[string]any{"type": "string", "enum": []string{"user", "assistant", "tool"}},
-				"description": "Search only these roles. Default user and assistant; add tool to also search tool calls and results.",
+				"description": "Search only these roles. Default user and assistant, widened to tool when they find nothing.",
+			},
+			"region": map[string]any{
+				"type":        "string",
+				"enum":        []string{"all", "compacted", "active"},
+				"description": "Search/outline: compacted = only what is no longer in your context, active = only what still is. Default all.",
+			},
+			"tool_name": map[string]any{
+				"type":        "string",
+				"description": "Search/outline: only messages or turns that called this tool (e.g. bash, edit).",
 			},
 			"full": map[string]any{
 				"type":        "boolean",
-				"description": "With message_id: return up to 12000 chars per message instead of 2000 (the whole reply is capped to a share of the remaining context).",
+				"description": "With message_id: up to 12000 chars per message instead of 2000.",
 			},
 		},
 		Required: []string{},
@@ -122,13 +140,18 @@ func (t *sessionHistoryTool) Run(ctx context.Context, call ToolCall) (ToolRespon
 	}
 	p.Query = strings.TrimSpace(p.Query)
 	p.MessageID = strings.TrimSpace(p.MessageID)
-	if p.Query == "" && p.MessageID == "" {
-		return NewTextErrorResponse("provide either query (search) or message_id (read)"), nil
-	}
+	p.ToolName = strings.TrimSpace(p.ToolName)
+	p.Region = strings.ToLower(strings.TrimSpace(p.Region))
 	switch strings.ToLower(p.Direction) {
 	case "", "around", "before", "after":
 	default:
 		return NewTextErrorResponse(fmt.Sprintf("direction must be around, before or after, got %q", p.Direction)), nil
+	}
+	if !history.ValidRegion(p.Region) {
+		return NewTextErrorResponse(fmt.Sprintf("region must be all, compacted or active, got %q", p.Region)), nil
+	}
+	if p.MessageID != "" && p.Offset < 0 {
+		return NewTextErrorResponse("offset must be >= 0 when reading a message"), nil
 	}
 	for _, r := range p.Roles {
 		switch strings.ToLower(strings.TrimSpace(r)) {
@@ -150,37 +173,60 @@ func (t *sessionHistoryTool) Run(ctx context.Context, call ToolCall) (ToolRespon
 		return NewTextErrorResponse("no active session"), nil
 	}
 
-	if p.MessageID != "" {
-		ex, err := searcher.Read(ctx, sessionID, p.MessageID, history.ReadOptions{Direction: p.Direction, Limit: p.Limit, Full: p.Full})
+	switch {
+	case p.MessageID != "":
+		ex, err := searcher.Read(ctx, sessionID, p.MessageID, history.ReadOptions{Direction: p.Direction, Limit: p.Limit, Full: p.Full, Offset: p.Offset})
 		if err != nil {
 			return NewTextErrorResponse(err.Error()), nil
 		}
-		return NewTextResponse(capSessionHistoryOutput(ctx, formatExcerpts(p.MessageID, ex))), nil
+		return NewTextResponse(capSessionHistoryOutput(ctx, formatExcerpts(p.MessageID, p.Full, ex))), nil
+	case p.Query == "":
+		o, err := searcher.Outline(ctx, sessionID, history.OutlineOptions{Offset: p.Offset, Limit: p.Limit, Region: p.Region, ToolName: p.ToolName})
+		if err != nil {
+			return NewTextErrorResponse(err.Error()), nil
+		}
+		return NewTextResponse(capSessionHistoryOutput(ctx, formatOutline(o, p))), nil
 	}
-	hits, err := searcher.Search(ctx, sessionID, p.Query, history.SearchOptions{Limit: p.Limit, Roles: p.Roles})
+	hits, widened, err := history.SearchAutoWiden(ctx, searcher, sessionID, p.Query,
+		history.SearchOptions{Limit: p.Limit, Roles: p.Roles, Region: p.Region, ToolName: p.ToolName})
 	if err != nil {
 		return NewTextErrorResponse(err.Error()), nil
 	}
-	return NewTextResponse(capSessionHistoryOutput(ctx, formatHits(p.Query, hits))), nil
+	return NewTextResponse(capSessionHistoryOutput(ctx, formatHits(p.Query, hits, widened))), nil
 }
 
-func formatHits(query string, hits []history.Hit) string {
+const (
+	historyTimeFormat = "2006-01-02T15:04:05Z"
+	maxOutlineTools   = 5 // tool names listed per outline line
+)
+
+func formatHits(query string, hits []history.Hit, widened bool) string {
 	if len(hits) == 0 {
-		return fmt.Sprintf("No messages matched %q in this session. Try fewer or different words, or roles=[\"user\",\"assistant\",\"tool\"] to include tool calls and results.", query)
+		msg := fmt.Sprintf("No messages matched %q in this session", query)
+		if widened {
+			msg += " (user, assistant and tool messages were searched)"
+		}
+		return msg + ". Try fewer or different words, or browse the outline (no query)."
 	}
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "%d match(es) for %q, best first. [compacted] = no longer in your context. Read around a hit with message_id.\n", len(hits), query)
+	if widened {
+		sb.WriteString("Nothing matched in user/assistant messages; these hits come from tool calls and results.\n")
+	}
 	for i, h := range hits {
 		tag := ""
 		if h.BeforeBoundary {
 			tag = " [compacted]"
 		}
-		fmt.Fprintf(&sb, "\n%d. message_id=%s role=%s time=%s%s\n   %s\n", i+1, h.MessageID, h.Role, h.CreatedAt.UTC().Format("2006-01-02T15:04:05Z"), tag, h.Snippet)
+		if len(h.Tools) > 0 {
+			tag += " tool=" + strings.Join(h.Tools, ",")
+		}
+		fmt.Fprintf(&sb, "\n%d. message_id=%s role=%s time=%s%s\n   %s\n", i+1, h.MessageID, h.Role, h.CreatedAt.UTC().Format(historyTimeFormat), tag, h.Snippet)
 	}
 	return sb.String()
 }
 
-func formatExcerpts(anchor string, ex []history.Excerpt) string {
+func formatExcerpts(anchor string, full bool, ex []history.Excerpt) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "%d message(s) in order; the requested message is marked >>.\n", len(ex))
 	for _, e := range ex {
@@ -188,10 +234,79 @@ func formatExcerpts(anchor string, ex []history.Excerpt) string {
 		if e.MessageID == anchor {
 			mark = ">>>"
 		}
-		fmt.Fprintf(&sb, "\n%s message_id=%s role=%s time=%s\n%s\n", mark, e.MessageID, e.Role, e.CreatedAt.UTC().Format("2006-01-02T15:04:05Z"), e.Text)
-		if e.Truncated {
-			sb.WriteString("[truncated; call again with full=true for more]\n")
+		span := ""
+		if e.Offset > 0 || e.Truncated {
+			span = fmt.Sprintf(" chars=%d-%d of %d", e.Offset, e.Offset+len([]rune(e.Text)), e.Total)
 		}
+		fmt.Fprintf(&sb, "\n%s message_id=%s role=%s time=%s%s\n%s\n", mark, e.MessageID, e.Role, e.CreatedAt.UTC().Format(historyTimeFormat), span, e.Text)
+		if e.Truncated {
+			next := e.Offset + len([]rune(e.Text))
+			hint := fmt.Sprintf("continue with message_id=%s offset=%d", e.MessageID, next)
+			if !full && e.Offset == 0 {
+				hint += " (or full=true for 12000 chars)"
+			}
+			fmt.Fprintf(&sb, "[truncated at char %d of %d; %s]\n", next, e.Total, hint)
+		}
+	}
+	return sb.String()
+}
+
+func formatOutline(o history.Outline, p SessionHistoryParams) string {
+	var sb strings.Builder
+	filter := ""
+	if p.Region != "" && p.Region != history.RegionAll {
+		filter += " region=" + p.Region
+	}
+	if p.ToolName != "" {
+		filter += " tool_name=" + p.ToolName
+	}
+	if o.Total == 0 {
+		if filter != "" {
+			return "No turns match" + filter + "."
+		}
+		return "This session has no turns yet."
+	}
+	if len(o.Turns) == 0 {
+		return fmt.Sprintf("Offset %d is past the end: the outline has %d entries%s.", o.Offset, o.Total, filter)
+	}
+	fmt.Fprintf(&sb, "Session outline%s: entries %d-%d of %d, oldest first. [compacted] = no longer in your context. Read a turn with message_id.\n\n",
+		filter, o.Offset, o.Offset+len(o.Turns)-1, o.Total)
+	for _, t := range o.Turns {
+		fmt.Fprintf(&sb, "turn=%d message_id=%s time=%s", t.Index, t.MessageID, t.CreatedAt.UTC().Format(historyTimeFormat))
+		if t.BeforeBoundary {
+			sb.WriteString(" [compacted]")
+		}
+		if t.Summary {
+			fmt.Fprintf(&sb, " [summary] %q\n", t.AssistantGist)
+			continue
+		}
+		fmt.Fprintf(&sb, " msgs=%d", t.Messages)
+		if t.UserGist != "" {
+			fmt.Fprintf(&sb, " user: %q", t.UserGist)
+		}
+		if len(t.Tools) > 0 {
+			var parts []string
+			calls := 0
+			for i, tc := range t.Tools {
+				calls += tc.Count
+				if i < maxOutlineTools {
+					parts = append(parts, fmt.Sprintf("%s x%d", tc.Name, tc.Count))
+				}
+			}
+			if len(t.Tools) > maxOutlineTools {
+				parts = append(parts, "...")
+			}
+			fmt.Fprintf(&sb, " | %d tool calls (%s)", calls, strings.Join(parts, ", "))
+		}
+		if t.AssistantGist != "" {
+			fmt.Fprintf(&sb, " | assistant: %q", t.AssistantGist)
+		}
+		sb.WriteString("\n")
+	}
+	if o.NextOffset >= 0 {
+		fmt.Fprintf(&sb, "\nNext page: offset=%d\n", o.NextOffset)
+	} else {
+		sb.WriteString("\nEnd of outline.\n")
 	}
 	return sb.String()
 }

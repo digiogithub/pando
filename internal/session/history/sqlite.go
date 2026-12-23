@@ -227,9 +227,24 @@ func (s *SQLiteSearcher) Search(ctx context.Context, sessionID, query string, op
 	if limit > MaxSearchLimit {
 		limit = MaxSearchLimit
 	}
-	roles, withTools := normalizeRoles(opts.Roles)
+	region := opts.Region
+	if opts.BeforeBoundaryOnly {
+		region = RegionCompacted
+	}
+	if !ValidRegion(region) {
+		return nil, fmt.Errorf("region must be all, compacted or active, got %q", opts.Region)
+	}
+	toolName := strings.TrimSpace(opts.ToolName)
+	reqRoles := opts.Roles
+	if toolName != "" && len(reqRoles) == 0 {
+		reqRoles = []string{"user", "assistant", "tool"}
+	}
+	roles, withTools := normalizeRoles(reqRoles)
 	if len(roles) == 0 {
 		return nil, errors.New("roles must contain user, assistant or tool")
+	}
+	if toolName != "" {
+		withTools = true
 	}
 	if err := s.Sync(ctx, sessionID); err != nil {
 		return nil, fmt.Errorf("index session history: %w", err)
@@ -238,18 +253,29 @@ func (s *SQLiteSearcher) Search(ctx context.Context, sessionID, query string, op
 	if err != nil {
 		return nil, err
 	}
-	if opts.BeforeBoundaryOnly && !b.set {
+	if region == RegionCompacted && !b.set {
 		return nil, nil
 	}
 
 	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(roles)), ",")
 	sqlText := `SELECT d.message_id, d.role, d.created_at, d.seq,
-  snippet(message_search, -1, '[', ']', '...', 32), bm25(message_search)
+  snippet(message_search, -1, '[', ']', '...', 32), bm25(message_search),
+  COALESCE((SELECT group_concat(DISTINCT json_extract(j.value, '$.data.name'))
+    FROM messages m, json_each(m.parts) j
+    WHERE m.id = d.message_id AND json_extract(j.value, '$.type') IN ('tool_call', 'tool_result')), '')
 FROM message_search JOIN message_search_docs d ON d.id = message_search.rowid
 WHERE message_search MATCH ? AND d.session_id = ? AND d.role IN (` + placeholders + `)
   AND d.message_id <> COALESCE((SELECT summary_message_id FROM sessions WHERE id = d.session_id), '')`
-	if opts.BeforeBoundaryOnly {
+	switch {
+	case region == RegionCompacted:
 		sqlText += ` AND (d.created_at < ? OR (d.created_at = ? AND d.seq < ?))`
+	case region == RegionActive && b.set:
+		sqlText += ` AND (d.created_at > ? OR (d.created_at = ? AND d.seq >= ?))`
+	}
+	if toolName != "" {
+		sqlText += ` AND EXISTS (SELECT 1 FROM messages m, json_each(m.parts) j
+  WHERE m.id = d.message_id AND json_extract(j.value, '$.type') IN ('tool_call', 'tool_result')
+    AND lower(json_extract(j.value, '$.data.name')) = lower(?))`
 	}
 	sqlText += ` ORDER BY bm25(message_search) LIMIT ?`
 
@@ -262,8 +288,11 @@ WHERE message_search MATCH ? AND d.session_id = ? AND d.role IN (` + placeholder
 		for _, r := range roles {
 			args = append(args, r)
 		}
-		if opts.BeforeBoundaryOnly {
+		if region == RegionCompacted || (region == RegionActive && b.set) {
 			args = append(args, b.created, b.created, b.seq)
+		}
+		if toolName != "" {
+			args = append(args, toolName)
 		}
 		args = append(args, limit)
 		hits, err := s.runSearch(ctx, sqlText, args, b)
@@ -286,11 +315,11 @@ func (s *SQLiteSearcher) runSearch(ctx context.Context, q string, args []any, b 
 	var hits []Hit
 	for rows.Next() {
 		var (
-			id, role, snip string
-			created, seq   int64
-			rank           float64
+			id, role, snip, tools string
+			created, seq          int64
+			rank                  float64
 		)
-		if err := rows.Scan(&id, &role, &created, &seq, &snip, &rank); err != nil {
+		if err := rows.Scan(&id, &role, &created, &seq, &snip, &rank, &tools); err != nil {
 			return nil, err
 		}
 		snip = strings.Join(strings.Fields(snip), " ")
@@ -305,6 +334,7 @@ func (s *SQLiteSearcher) runSearch(ctx context.Context, q string, args []any, b 
 			Snippet:        snip,
 			Score:          -rank,
 			BeforeBoundary: b.before(created, seq),
+			Tools:          splitNames(tools),
 		})
 	}
 	return hits, rows.Err()
@@ -322,6 +352,27 @@ func (s *SQLiteSearcher) Read(ctx context.Context, sessionID, messageID string, 
 	}
 	if limit > MaxReadLimit {
 		limit = MaxReadLimit
+	}
+	if opts.Offset < 0 {
+		return nil, errors.New("offset must be >= 0")
+	}
+	if opts.Offset > 0 {
+		// Continuation of one long message: the anchor only, full cap.
+		var role, parts string
+		var c int64
+		err := s.conn.QueryRowContext(ctx, `SELECT role, parts, created_at FROM messages WHERE id = ? AND session_id = ?`,
+			messageID, sessionID).Scan(&role, &parts, &c)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, fmt.Errorf("message %q not found in this session", messageID)
+		}
+		if err != nil {
+			return nil, err
+		}
+		ex := excerptAt(messageID, role, parts, c, opts.Offset, FullExcerptCap)
+		if opts.Offset >= ex.Total {
+			return nil, fmt.Errorf("offset %d is past the end of message %q (%d chars)", opts.Offset, messageID, ex.Total)
+		}
+		return []Excerpt{ex}, nil
 	}
 	var created, seq int64
 	err := s.conn.QueryRowContext(ctx, `SELECT created_at, rowid FROM messages WHERE id = ? AND session_id = ?`,
@@ -405,6 +456,36 @@ func excerptFor(id, role, parts string, created int64, full bool) Excerpt {
 	if full {
 		limit = FullExcerptCap
 	}
-	text, cut := capRunes(renderParts(parts).full, limit)
-	return Excerpt{MessageID: id, Role: role, CreatedAt: time.Unix(created, 0).UTC(), Text: text, Truncated: cut}
+	return excerptAt(id, role, parts, created, 0, limit)
+}
+
+// excerptAt renders the message and returns at most limit runes starting at
+// rune offset off.
+func excerptAt(id, role, parts string, created int64, off, limit int) Excerpt {
+	r := []rune(renderParts(parts).full)
+	ex := Excerpt{MessageID: id, Role: role, CreatedAt: time.Unix(created, 0).UTC(), Offset: off, Total: len(r)}
+	if off >= len(r) {
+		return ex
+	}
+	end := off + limit
+	if end >= len(r) {
+		end = len(r)
+	} else {
+		ex.Truncated = true
+	}
+	ex.Text = string(r[off:end])
+	return ex
+}
+
+func splitNames(s string) []string {
+	if s == "" {
+		return nil
+	}
+	var out []string
+	for _, n := range strings.Split(s, ",") {
+		if n = strings.TrimSpace(n); n != "" {
+			out = append(out, n)
+		}
+	}
+	return out
 }
