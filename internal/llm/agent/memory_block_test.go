@@ -45,6 +45,7 @@ func installCountingMemoryInjector(t *testing.T) *countingMemoryInjector {
 	prevBlocks := frozenMemoryBlocks.bySession
 	frozenMemoryBlocks.bySession = make(map[string]string)
 	frozenMemoryBlocks.Unlock()
+	resetFrozenSystemPrompts(t)
 	t.Cleanup(func() {
 		SetMemoryInjector(prev)
 		frozenMemoryBlocks.Lock()
@@ -145,8 +146,10 @@ func TestSystemPromptIsByteStableAcrossTurns(t *testing.T) {
 	if first != second {
 		t.Fatalf("system prompt changed between turns of one session:\n--- first\n%s\n--- second\n%s", first, second)
 	}
-	if !strings.HasPrefix(first, "<memories>build 1</memories>") {
-		t.Fatalf("frozen memory block not prepended: %.80q", first)
+	// The memory block is session-specific, so it follows the static content
+	// (it used to be prepended, which broke cross-session prefix caching).
+	if !strings.HasSuffix(first, "\n\n<memories>build 1</memories>") {
+		t.Fatalf("frozen memory block not appended after the static prompt: %.80q", first[max(0, len(first)-80):])
 	}
 }
 

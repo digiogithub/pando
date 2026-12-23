@@ -179,14 +179,10 @@ func SetNonInteractiveMode(enabled bool) {
 // nonInteractiveInstructions are appended to the system prompt when running in non-interactive mode.
 const nonInteractiveInstructions = `
 # Non-Interactive Mode
-You are running in non-interactive mode (prompt supplied via -p flag or stdin). There is NO user present to answer questions or provide feedback during execution.
-
-Rules you MUST follow:
-- Complete the requested task autonomously without asking for clarification or confirmation.
-- Make reasonable assumptions when information is ambiguous; document your assumptions in the output.
-- NEVER pause, prompt, or wait for user input at any point.
-- Exception — stop and report (do NOT proceed) only if the task explicitly or implicitly requires a DESTRUCTIVE action (permanent deletion of files/data, formatting/wiping storage, dropping databases) that is NOT clearly described or implied in the original prompt. In that case, explain what you cannot do safely and exit.
-- Once the task is complete, produce a concise summary of what was done and terminate.`
+This run is non-interactive (the prompt came from the -p flag or stdin). Nobody is present to answer questions or give feedback in this run, so do not ask for clarification or confirmation and do not wait for input; complete the task on your own.
+- Make reasonable assumptions where the request is ambiguous, and state them in the output.
+- If the task needs a destructive action the prompt did not ask for (deleting files or data, wiping storage, dropping a database), do not do it; explain why and stop.
+- Finish with a short summary of what was done.`
 
 type AgentEventType string
 
@@ -1567,9 +1563,12 @@ func (a *agent) processGeneration(ctx context.Context, sessionID, content string
 
 	// Harness notices due at turn start go right before the new user message
 	// (append-only: they are persisted and never moved afterwards).
+	// Auto-activated skills travel in the same notice, once per session (until
+	// a compaction), instead of entering the system prompt.
 	runUpdates := runUpdateContext{start: time.Now()}
 	sysUpdates.resetRun(sessionID)
-	msgs = a.appendSystemUpdates(ctx, sessionID, msgs, runUpdates, true)
+	msgs = a.appendSystemUpdates(ctx, sessionID, msgs, runUpdates, true,
+		a.autoSkillNotices(promptCtx, sessionID, content, msgs)...)
 
 	userMsg, err := a.createUserMessageOpts(ctx, sessionID, content, attachmentParts, harnessNotice)
 	if err != nil {
@@ -3069,6 +3068,10 @@ func (a *agent) generateAndPersistSummary(ctx context.Context, sessionID string,
 	// The summary replaces the history the frozen memory block was cached with;
 	// rebuild it on the next turn, as Grok Build re-injects memory after compaction.
 	invalidateSessionMemoryBlock(sessionID)
+	// The frozen system prompt (and the persona/policies captured with it) is
+	// rebuilt from the current state too: the notices that carried later
+	// switches are now behind the summary boundary.
+	invalidateSessionSystemPrompt(sessionID)
 	if mode == summaryModeCompaction {
 		// Goal, todo list and running subagents right after the boundary,
 		// created in the same operation (the history stays append-only).
@@ -3362,40 +3365,27 @@ func (a *agent) prepareProvider(ctx context.Context, userPrompt string, personaC
 		return createAgentProvider(ctx, a.agentName, nil, nil, nil, "")
 	}
 
-	// When there is no skill manager, no persona and no active session policy, use
-	// the pre-built provider as-is. Ponytail and Superpowers must still be honored
-	// here because they inject per-turn even without a skill manager.
+	// The system prompt is session-stable (system_prompt_freeze.go): persona and
+	// session policies are the ones the session started with; later switches
+	// reach the model as <system-update> notices. Auto-activated skills never
+	// enter the system prompt (they are delivered by autoSkillNotices), so the
+	// user prompt no longer influences the build.
+	_ = userPrompt
+	personaContent, policies := sessionStartPromptInputs(ctx, personaContent)
+
+	// When there is no skill manager, no persona and no session policy, use the
+	// pre-built provider as-is.
 	// A per-session model override also has to leave this fast path: a.provider was
 	// built for the agent's configured model, so returning it would silently answer
 	// on the wrong model.
 	// Session MCP tools also leave the fast path: the pre-built provider's
 	// system prompt does not name them.
-	if a.skillManager == nil && personaContent == "" && !sessionPolicyActive(ctx) &&
+	if a.skillManager == nil && personaContent == "" && len(policies) == 0 &&
 		sessionLLMOverridesForContext(ctx).Model == "" && len(SessionTools(sessionIDFromContext(ctx))) == 0 {
 		return a.provider, nil
 	}
 
-	var activeSkillInstructions []string
-	if a.contextManager != nil {
-		for _, skillName := range a.contextManager.ShouldActivate(userPrompt) {
-			instructions, err := a.contextManager.ActivateSkill(skillName)
-			if err != nil {
-				return nil, fmt.Errorf("activate skill %q: %w", skillName, err)
-			}
-			if injected := prompt.InjectSkillInstructions(skillName, instructions); injected != "" {
-				activeSkillInstructions = append(activeSkillInstructions, injected)
-				// Published here rather than in the skill manager: this is the
-				// point at which the skill actually takes effect on a run, and
-				// it is the only point that knows which session it affects.
-				extevents.SkillActivated(sessionIDFromContext(ctx), skillName, string(a.agentName), skills.SourceAuto)
-				skills.RecordActivation(ctx, currentSkillUsageRecorder(), sessionIDFromContext(ctx), skillName, skills.SourceAuto)
-			}
-		}
-	}
-
-	activeSkillInstructions = append(activeSkillInstructions, sessionPolicyInstructions(ctx)...)
-
-	return createAgentProvider(ctx, a.agentName, a.toolsForSession(sessionIDFromContext(ctx)), a.skillManager, activeSkillInstructions, personaContent)
+	return createAgentProvider(ctx, a.agentName, a.toolsForSession(sessionIDFromContext(ctx)), a.skillManager, policies, personaContent)
 }
 
 // sessionPolicyActive reports whether any per-session prompt policy (Ponytail,
@@ -3598,6 +3588,9 @@ func createAgentProvider(ctx context.Context, agentName config.AgentName, agentT
 	if anthOpts := anthropicAccountOptions(acc); len(anthOpts) > 0 && model.Provider == models.ProviderAnthropic {
 		extraOpts = append(extraOpts, provider.WithAnthropicOptions(anthOpts...))
 	}
+	// Route the configured effort to OpenRouter, xAI, Groq, openai-compatible
+	// and Gemini / Vertex AI, which otherwise always ran at the provider default.
+	extraOpts = append(extraOpts, provider.ReasoningEffortOptions(model, effectiveReasoningEffort(model, agentConfig, sessionOverrides))...)
 	agentProvider, err := provider.NewProviderFromAccount(*acc, model, maxTokens, systemMessage, extraOpts...)
 	if err != nil {
 		return nil, fmt.Errorf("could not create provider: %w", err)
@@ -3689,7 +3682,25 @@ func buildSystemMessage(
 	if cfg == nil {
 		return prompt.GetAgentPrompt(agentName, modelProvider, globalLuaManager)
 	}
+	// Built once per session and key, then reused verbatim: see
+	// system_prompt_freeze.go for why the bytes must not move between turns.
+	key := systemPromptKey(ctx, agentName, modelProvider, modelAPIID, agentTools, activeSkillInstructions, personaContent)
+	return frozenSystemPrompt(ctx, key, func() string {
+		return buildSystemMessageUncached(ctx, cfg, agentName, modelProvider, modelAPIID, agentTools, skillManager, activeSkillInstructions, personaContent)
+	})
+}
 
+func buildSystemMessageUncached(
+	ctx context.Context,
+	cfg *config.Config,
+	agentName config.AgentName,
+	modelProvider models.ModelProvider,
+	modelAPIID string,
+	agentTools []tools.BaseTool,
+	skillManager *skills.SkillManager,
+	activeSkillInstructions []string,
+	personaContent string,
+) string {
 	skillsMetadata := ""
 	if skillManager != nil && (agentName == config.AgentCoder || agentName == config.AgentTask) {
 		skillsMetadata = prompt.InjectSkillsMetadata(skillManager.GetAllMetadata())
@@ -3708,9 +3719,8 @@ func buildSystemMessage(
 		systemMessage = composeOverrideSystemPrompt(override, skillsMetadata, activeSkillInstructions)
 	} else {
 		systemMessage, err = prompt.BuildPrompt(buildCtx, agentName, modelProvider, globalLuaManager,
-			// Date only: the system prompt is rebuilt every turn, and a clock
-			// value in it would change the prompt prefix on every turn and defeat
-			// the provider's prompt cache for the whole history.
+			// Date only: the prompt is frozen per session, but a rebuild (model
+			// switch, compaction, restart) must not differ by a clock value.
 			prompt.WithEnvironment(cfg.WorkingDir, isGitRepo(cfg.WorkingDir), goruntime.GOOS, time.Now().Format("2006-01-02")),
 			prompt.WithGitInfo(getGitBranch(cfg.WorkingDir), "", ""),
 			prompt.WithMCPServers(promptMCPServerNames(cfg)),
@@ -3733,28 +3743,28 @@ func buildSystemMessage(
 		)
 	}
 
-	sections := make([]string, 0, 2)
-
-	// Persona instructions are appended to the system prompt so they take effect
-	// without polluting the user message. They are added last so they can override
-	// or extend the base identity/workflow instructions.
-	if personaContent != "" {
-		sections = append(sections, personaContent)
-	}
+	sections := make([]string, 0, 3)
 
 	// Non-interactive mode: instruct agents to act autonomously without user feedback.
 	if globalNonInteractive {
 		sections = append(sections, nonInteractiveInstructions)
 	}
 
-	// Memories block is prepended before the main system prompt so the model treats
-	// stored memories as pre-loaded knowledge rather than appended context.
-	// The block is frozen per session (see sessionMemoryBlock) so it does not
-	// change the prompt prefix between turns.
-	finalPrompt := systemMessage
-	if memBlock := sessionMemoryBlock(ctx); memBlock != "" {
-		finalPrompt = memBlock + "\n\n" + finalPrompt
+	// Persona instructions are appended to the system prompt so they take effect
+	// without polluting the user message. They come after the base
+	// identity/workflow instructions so they can override or extend them.
+	if personaContent != "" {
+		sections = append(sections, personaContent)
 	}
+
+	// The memories block goes last: it is session-specific, so placing it after
+	// the static content keeps the static prefix shareable across sessions. It
+	// is frozen per session (see sessionMemoryBlock) like the rest of the prompt.
+	if memBlock := sessionMemoryBlock(ctx); memBlock != "" {
+		sections = append(sections, memBlock)
+	}
+
+	finalPrompt := systemMessage
 	if len(sections) > 0 {
 		finalPrompt += "\n\n" + strings.Join(sections, "\n\n")
 	}

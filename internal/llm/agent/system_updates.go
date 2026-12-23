@@ -127,6 +127,10 @@ func modeInstructions(name, variant string) string {
 		return caveman.Instructions(caveman.Mode(variant))
 	case "ponytail":
 		return ponytail.Instructions(ponytail.Mode(variant))
+	case "persona":
+		// The system prompt keeps the persona the session started with, so a
+		// switch has to carry the new persona's instructions itself.
+		return personaContentOf(personaManager(), variant)
 	}
 	return ""
 }
