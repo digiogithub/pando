@@ -1,8 +1,10 @@
 package prompt
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/digiogithub/pando/internal/config"
@@ -95,7 +97,7 @@ func TestInjectSkillsMetadata(t *testing.T) {
 		},
 	})
 
-	want := "## Available Skills\n- **sql**: Tune SQL queries safely. (use when: postgres tuning, slow queries)\n- **docs**: Write concise release notes.\n\nLoad a skill's full instructions with the `skill` tool before doing a task its description covers."
+	want := "## Available Skills\n- **docs**: Write concise release notes.\n- **sql**: Tune SQL queries safely. (use when: postgres tuning, slow queries)\n\nLoad a skill's full instructions with the `skill` tool before doing a task its description covers."
 	assert.Equal(t, want, got)
 }
 
@@ -138,4 +140,34 @@ func createTestFiles(t *testing.T, tmpDir string, testFiles []string) {
 }
 
 func resetContextCache() {
+}
+
+func TestInjectSkillsMetadataCapsAndIsDeterministic(t *testing.T) {
+	t.Parallel()
+
+	long := strings.Repeat("word ", 200)
+	var in []skills.SkillMetadata
+	for i := 0; i < 80; i++ {
+		in = append(in, skills.SkillMetadata{Name: fmt.Sprintf("skill-%03d", i), Description: long, WhenToUse: "when " + long})
+	}
+	got := InjectSkillsMetadata(in)
+
+	// Shuffled input yields the same output.
+	rev := make([]skills.SkillMetadata, len(in))
+	for i := range in {
+		rev[len(in)-1-i] = in[i]
+	}
+	assert.Equal(t, got, InjectSkillsMetadata(rev))
+
+	assert.LessOrEqual(t, len(got), skillListingBudget+2048)
+	for _, line := range strings.Split(got, "\n") {
+		if strings.HasPrefix(line, "- **") {
+			assert.LessOrEqual(t, len([]rune(line)), skillEntryMaxChars+40, line)
+		}
+	}
+	assert.Contains(t, got, "More skills (names only")
+	assert.Contains(t, got, "skill-079")
+	assert.Contains(t, got, "**skill-000**")
+	assert.Contains(t, got, "…")
+	assert.Contains(t, got, "(use when: when")
 }

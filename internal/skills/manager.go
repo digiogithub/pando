@@ -15,7 +15,13 @@ type SkillManager struct {
 	loadOrder    []string
 	maxCacheSize int
 	mu           sync.RWMutex
+
+	discoveryPaths []string
+	lastScan       time.Time
 }
+
+// rescanInterval throttles the directory re-scan done by RefreshIfChanged.
+const rescanInterval = 5 * time.Second
 
 func NewSkillManager(maxCache int) *SkillManager {
 	return &SkillManager{
@@ -44,6 +50,7 @@ func (m *SkillManager) LoadAll(paths []string) error {
 		skill.Instructions = ""
 		skill.Resources = nil
 		skill.LoadedLevel = LevelMetadata
+		skill.ModTime, skill.Size = statSkill(skill.SourcePath)
 		loaded[skill.Metadata.Name] = skill
 	}
 
@@ -64,6 +71,11 @@ func (m *SkillManager) LoadAll(paths []string) error {
 }
 
 func (m *SkillManager) GetAllMetadata() []SkillMetadata {
+	// Cheap per-call freshness check: a stat per known SKILL.md plus a
+	// throttled re-scan. The system prompt is built once per session, so new
+	// or changed skills show up in new sessions.
+	m.RefreshIfChanged()
+
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
@@ -167,7 +179,7 @@ func (m *SkillManager) GetInstructions(name string) (string, error) {
 		m.mu.Unlock()
 		return "", fmt.Errorf("skill %q not found", name)
 	}
-	if skill.LoadedLevel >= LevelInstructions && skill.Instructions != "" {
+	if skill.LoadedLevel >= LevelInstructions && skill.Instructions != "" && !skillFileChanged(skill) {
 		skill.LastAccessed = time.Now()
 		m.touchLRULocked(name)
 		instructions := skill.Instructions
@@ -192,6 +204,8 @@ func (m *SkillManager) GetInstructions(name string) (string, error) {
 
 	skill.Metadata = parsed.Metadata
 	skill.Instructions = parsed.Instructions
+	skill.Resources = nil
+	skill.ModTime, skill.Size = statSkill(sourcePath)
 	if skill.LoadedLevel < LevelInstructions {
 		skill.LoadedLevel = LevelInstructions
 	}
@@ -353,4 +367,151 @@ func resolveResourceLocation(skillPath, resourcePath string) (string, string, er
 	}
 
 	return fullPath, relPath, nil
+}
+
+func statSkill(path string) (time.Time, int64) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return time.Time{}, 0
+	}
+	return info.ModTime(), info.Size()
+}
+
+// skillFileChanged reports whether SKILL.md differs from what was parsed.
+func skillFileChanged(s *Skill) bool {
+	mt, size := statSkill(s.SourcePath)
+	return !mt.Equal(s.ModTime) || size != s.Size
+}
+
+// SetDiscoveryPaths records the search paths RefreshIfChanged re-scans to pick
+// up skills created after startup.
+func (m *SkillManager) SetDiscoveryPaths(paths []string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.discoveryPaths = append([]string(nil), paths...)
+}
+
+// RefreshIfChanged re-reads skills whose SKILL.md changed on disk, drops the
+// ones that disappeared and, at most every few seconds, scans the discovery
+// paths for new skills. It reports whether anything changed.
+func (m *SkillManager) RefreshIfChanged() bool {
+	return m.refresh(false)
+}
+
+// Reload forces a full refresh, ignoring the re-scan throttle. Call it after
+// applying or rolling back a skill patch in the same process.
+func (m *SkillManager) Reload() bool {
+	return m.refresh(true)
+}
+
+func (m *SkillManager) refresh(force bool) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	changed := false
+	for name, skill := range m.skills {
+		if _, err := os.Stat(skill.SourcePath); err != nil {
+			delete(m.skills, name)
+			m.dropLoadOrderLocked(name)
+			changed = true
+			continue
+		}
+		if !skillFileChanged(skill) {
+			continue
+		}
+		parsed, err := ParseSkillFile(skill.SourcePath)
+		if err != nil {
+			continue // keep the last good version
+		}
+		m.adoptLocked(skill, parsed)
+		changed = true
+	}
+
+	if len(m.discoveryPaths) > 0 && (force || time.Since(m.lastScan) >= rescanInterval) {
+		m.lastScan = time.Now()
+		if found, err := DiscoverSkills(m.discoveryPaths); err == nil {
+			for _, d := range found {
+				name := d.Metadata.Name
+				existing, ok := m.skills[name]
+				switch {
+				case !ok:
+					m.skills[name] = m.newMetadataSkill(d)
+					changed = true
+				case existing.SourcePath != d.SourcePath:
+					m.adoptLocked(existing, d)
+					changed = true
+				}
+			}
+		}
+	}
+	return changed
+}
+
+func (m *SkillManager) newMetadataSkill(d *Skill) *Skill {
+	s := &Skill{}
+	m.adoptLocked(s, d)
+	return s
+}
+
+// adoptLocked replaces s with the freshly parsed skill, as metadata only.
+func (m *SkillManager) adoptLocked(s *Skill, parsed *Skill) {
+	s.Metadata = parsed.Metadata
+	s.SourcePath = parsed.SourcePath
+	s.Instructions = ""
+	s.Resources = nil
+	s.LoadedLevel = LevelMetadata
+	s.ModTime, s.Size = statSkill(parsed.SourcePath)
+	m.dropLoadOrderLocked(parsed.Metadata.Name)
+}
+
+func (m *SkillManager) dropLoadOrderLocked(name string) {
+	for i, existing := range m.loadOrder {
+		if existing == name {
+			m.loadOrder = append(m.loadOrder[:i], m.loadOrder[i+1:]...)
+			return
+		}
+	}
+}
+
+// BaseDir returns the directory holding the skill's SKILL.md ("" if unknown).
+func (m *SkillManager) BaseDir(name string) string {
+	if p := m.SourcePath(name); p != "" {
+		return filepath.Dir(p)
+	}
+	return ""
+}
+
+// ListResources lists the skill's bundled files (relative, slash-separated,
+// sorted, SKILL.md and hidden entries excluded). At most max are returned; the
+// second value is how many more exist.
+func (m *SkillManager) ListResources(name string, max int) ([]string, int) {
+	dir := m.BaseDir(name)
+	if dir == "" {
+		return nil, 0
+	}
+	var all []string
+	_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		base := d.Name()
+		if path != dir && (strings.HasPrefix(base, ".") || base == "node_modules" || base == "__pycache__") {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() || !d.Type().IsRegular() || (base == SkillFileName && filepath.Dir(path) == dir) {
+			return nil
+		}
+		if rel, err := filepath.Rel(dir, path); err == nil {
+			all = append(all, filepath.ToSlash(rel))
+		}
+		return nil
+	})
+	sort.Strings(all)
+	if max > 0 && len(all) > max {
+		return all[:max], len(all) - max
+	}
+	return all, 0
 }

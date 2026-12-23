@@ -95,6 +95,20 @@ type DoctorSkills struct {
 	Rejected  int    `json:"rejected"`
 }
 
+// DoctorProposal is one pending SKILL.md patch proposal.
+type DoctorProposal struct {
+	ID    string `json:"id"`
+	Skill string `json:"skill"`
+	// Created is the proposal creation time (unix seconds).
+	Created int64 `json:"created"`
+}
+
+// DoctorProposals counts the SKILL.md patch proposals waiting for review.
+type DoctorProposals struct {
+	Pending int              `json:"pending"`
+	Items   []DoctorProposal `json:"items,omitempty"`
+}
+
 // DoctorSkillUsage summarises SKILL.md usage (skill_stats).
 type DoctorSkillUsage struct {
 	Discovered int      `json:"discovered"`
@@ -139,6 +153,7 @@ type Report struct {
 	Variants          DoctorVariants   `json:"variants"`
 	Skills            DoctorSkills     `json:"skills"`
 	SkillUsage        DoctorSkillUsage `json:"skill_usage"`
+	Proposals         DoctorProposals  `json:"skill_proposals"`
 	ContextTrimmer    bool             `json:"context_trimmer"`
 	Background        DoctorBackground `json:"background"`
 	PatternIssues     []PatternIssue   `json:"pattern_issues,omitempty"`
@@ -158,6 +173,8 @@ type DiagnoseOptions struct {
 	Service *EvaluatorService
 	// WorkDir is the project directory (variants, learned skills).
 	WorkDir string
+	// Home overrides the user home for the global skill proposals (tests).
+	Home string
 	// Now overrides the clock (tests).
 	Now time.Time
 }
@@ -274,6 +291,7 @@ func Diagnose(ctx context.Context, opts DiagnoseOptions) (*Report, error) {
 	r.Variants = diagnoseVariants(cfg, opts.WorkDir)
 	r.Skills = diagnoseSkills(opts.WorkDir, collect)
 	r.SkillUsage = diagnoseSkillUsage(ctx, opts, now, collect)
+	r.Proposals = diagnoseProposals(opts, collect)
 	r.Warnings = append(r.Warnings, diagnoseWarnings(r, cfg)...)
 	return r, nil
 }
@@ -378,6 +396,24 @@ func diagnoseSkills(workDir string, collect func(string, error)) DoctorSkills {
 	return sk
 }
 
+// diagnoseProposals lists the pending SKILL.md patch proposals.
+func diagnoseProposals(opts DiagnoseOptions, collect func(string, error)) DoctorProposals {
+	var out DoctorProposals
+	if opts.WorkDir == "" {
+		return out
+	}
+	list, err := skills.NewProposalManager(opts.WorkDir, opts.Home).List(skills.ProposalPending)
+	if err != nil {
+		collect("skill proposals", err)
+		return out
+	}
+	out.Pending = len(list)
+	for _, p := range list {
+		out.Items = append(out.Items, DoctorProposal{ID: p.ID, Skill: p.Skill, Created: p.Created.Unix()})
+	}
+	return out
+}
+
 // diagnoseSkillUsage counts the discovered SKILL.md skills with no activation
 // in the last 30 days.
 func diagnoseSkillUsage(ctx context.Context, opts DiagnoseOptions, now time.Time, collect func(string, error)) DoctorSkillUsage {
@@ -420,7 +456,7 @@ func diagnoseWarnings(r *Report, cfg config.EvaluatorConfig) []string {
 		return w
 	}
 	if n := len(r.PatternIssues); n > 0 {
-		w = append(w, fmt.Sprintf("%d pattern issue(s), see Pattern lint above: patterns with a literal double backslash never match what was meant", n))
+		w = append(w, fmt.Sprintf("%d pattern issue(s), see Pattern lint below: patterns with a literal double backslash never match what was meant", n))
 	}
 	if r.RecentWindow > 0 && r.RecentEvaluated == 0 {
 		w = append(w, fmt.Sprintf("nothing evaluated among the last %d eligible sessions: check that triggers fire (session switch, idle sweeper, backfill) and the last evaluation error", r.RecentWindow))
@@ -436,6 +472,9 @@ func diagnoseWarnings(r *Report, cfg config.EvaluatorConfig) []string {
 	}
 	if r.Skills.Pending > 0 {
 		w = append(w, fmt.Sprintf("%d learned skill(s) waiting for review (pando skills list --status pending)", r.Skills.Pending))
+	}
+	if r.Proposals.Pending > 0 {
+		w = append(w, fmt.Sprintf("%d SKILL.md patch proposal(s) waiting for review (pando skills proposals; apply or reject by id)", r.Proposals.Pending))
 	}
 	return w
 }
@@ -607,6 +646,13 @@ func (r *Report) Text() string {
 	line("")
 	line("Learned skills (%s)", r.Skills.Directory)
 	line("  pending %d, approved %d, rejected %d", r.Skills.Pending, r.Skills.Approved, r.Skills.Rejected)
+
+	line("")
+	line("SKILL.md patch proposals")
+	line("  pending %d", r.Proposals.Pending)
+	for _, p := range r.Proposals.Items {
+		line("  - %s  skill %s  (%s)", p.ID, p.Skill, ts(p.Created))
+	}
 
 	line("")
 	line("SKILL.md usage")

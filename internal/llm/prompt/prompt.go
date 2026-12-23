@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 
@@ -87,18 +88,50 @@ func FormatMCPToolsForPrompt(toolNames []string) string {
 	return strings.TrimRight(builder.String(), "\n")
 }
 
+const (
+	// skillEntryMaxChars caps one listed skill's description (+ when-to-use).
+	skillEntryMaxChars = 250
+	// skillWhenToUseMaxChars is the share of an entry reserved for when-to-use,
+	// which routes better than the description.
+	skillWhenToUseMaxChars = 150
+	// skillListingBudget caps the whole listing; the system prompt is frozen
+	// per session so this is paid on every turn.
+	skillListingBudget = 8 * 1024
+)
+
+// truncateRunes shortens text to at most max runes, ending in an ellipsis.
+func truncateRunes(text string, max int) string {
+	r := []rune(text)
+	if len(r) <= max {
+		return text
+	}
+	if max <= 1 {
+		return string(r[:max])
+	}
+	return strings.TrimSpace(string(r[:max-1])) + "…"
+}
+
+// InjectSkillsMetadata renders the skills listing. Output is deterministic
+// (sorted by name) and bounded: entries are truncated and, once the budget is
+// spent, remaining skills are listed by name only.
 func InjectSkillsMetadata(availableSkills []skills.SkillMetadata) string {
 	if len(availableSkills) == 0 {
 		return ""
 	}
 
+	sorted := make([]skills.SkillMetadata, len(availableSkills))
+	copy(sorted, availableSkills)
+	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Name < sorted[j].Name })
+
+	const footer = "\n\nLoad a skill's full instructions with the `skill` tool before doing a task its description covers."
 	var (
 		builder   strings.Builder
 		lineCount int
+		overflow  []string
 	)
 
 	builder.WriteString("## Available Skills\n")
-	for _, skill := range availableSkills {
+	for _, skill := range sorted {
 		if skill.DisableModelInvocation {
 			continue
 		}
@@ -107,34 +140,45 @@ func InjectSkillsMetadata(availableSkills []skills.SkillMetadata) string {
 			continue
 		}
 
-		builder.WriteString("- **")
-		builder.WriteString(name)
-		builder.WriteString("**")
-
+		line := "- **" + name + "**"
 		description := compactPromptText(skill.Description)
 		whenToUse := compactPromptText(skill.WhenToUse)
-
+		if whenToUse != "" {
+			whenToUse = truncateRunes(whenToUse, skillWhenToUseMaxChars)
+			remaining := skillEntryMaxChars - len([]rune(whenToUse)) - len(" (use when: )")
+			if remaining < 40 {
+				remaining = 40
+			}
+			description = truncateRunes(description, remaining)
+		} else {
+			description = truncateRunes(description, skillEntryMaxChars)
+		}
 		if description != "" {
-			builder.WriteString(": ")
-			builder.WriteString(description)
+			line += ": " + description
 		}
 		if whenToUse != "" {
-			builder.WriteString(" (use when: ")
-			builder.WriteString(whenToUse)
-			builder.WriteString(")")
+			line += " (use when: " + whenToUse + ")"
 		}
+		line += "\n"
 
-		builder.WriteByte('\n')
+		if len(overflow) > 0 || builder.Len()+len(line) > skillListingBudget {
+			overflow = append(overflow, name)
+			continue
+		}
+		builder.WriteString(line)
 		lineCount++
 	}
 
-	if lineCount == 0 {
+	if lineCount == 0 && len(overflow) == 0 {
 		return ""
 	}
+	if len(overflow) > 0 {
+		builder.WriteString("\nMore skills (names only; load any by name with the `skill` tool to read its description and instructions): ")
+		builder.WriteString(strings.Join(overflow, ", "))
+		builder.WriteByte('\n')
+	}
 
-	builder.WriteString("\nLoad a skill's full instructions with the `skill` tool before doing a task its description covers.")
-
-	return strings.TrimRight(builder.String(), "\n")
+	return strings.TrimRight(builder.String(), "\n") + footer
 }
 
 func InjectSkillInstructions(name string, instructions string) string {

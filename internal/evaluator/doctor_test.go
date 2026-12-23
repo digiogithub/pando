@@ -10,12 +10,13 @@ import (
 
 	"github.com/digiogithub/pando/internal/config"
 	"github.com/digiogithub/pando/internal/evaluator"
+	"github.com/digiogithub/pando/internal/skills"
 )
 
 func TestLintPatterns_DoubleBackslashAndCompileError(t *testing.T) {
 	cfg := config.EvaluatorConfig{
 		CorrectionsPatterns: []string{
-			`(?i)\bwrong\b`,      // fine
+			`(?i)\bwrong\b`,       // fine
 			`(?i)\\bincorrect\\b`, // TOML single-quoted '\\b': literal double backslash
 			`(unclosed`,           // does not compile
 		},
@@ -125,5 +126,37 @@ func TestDiagnose_DisabledExplainsWhy(t *testing.T) {
 	}
 	if rep.HasProblem() {
 		t.Errorf("a disabled evaluator must not raise the banner")
+	}
+}
+
+func TestDiagnoseCountsPendingSkillProposals(t *testing.T) {
+	wd := t.TempDir()
+	home := t.TempDir()
+	skillDir := filepath.Join(wd, ".pando", "skills", "demo")
+	if err := os.MkdirAll(skillDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(skillDir, "SKILL.md")
+	if err := os.WriteFile(path, []byte("---\nname: demo\ndescription: d\n---\n# Demo\n\nRun tests.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pm := skills.NewProposalManager(wd, home)
+	if _, err := pm.Propose(skills.PatchRequest{Skill: "demo", SkillPath: path, OldString: "Run tests.\n", NewString: "Run tests.\nQuote output.\n", Origin: skills.OriginJudge, Confidence: 0.9}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := defaultEvalConfig()
+	cfg.CorrectionsPatterns = []string{`(?i)\\bno\\b`}
+	rep, err := evaluator.Diagnose(context.Background(), evaluator.DiagnoseOptions{Config: cfg, WorkDir: wd, Home: home})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Proposals.Pending != 1 || len(rep.Proposals.Items) != 1 || rep.Proposals.Items[0].Skill != "demo" {
+		t.Fatalf("proposals = %+v", rep.Proposals)
+	}
+	text := rep.Text()
+	for _, want := range []string{"SKILL.md patch proposals", "pending 1", "double_backslash", "patch proposal(s) waiting for review"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("report missing %q:\n%s", want, text)
+		}
 	}
 }

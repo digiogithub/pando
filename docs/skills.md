@@ -61,3 +61,17 @@ Rules enforced on propose and again on apply:
 
 An unusable patch is dropped (debug log) and the judge's `new_skill`, if any, becomes a learned
 rule as before (`pando skills list`).
+
+## Listing budget, resources and reloading
+
+- The "Available Skills" listing in the system prompt is sorted by name and capped: each entry is at most
+  250 characters (when-to-use is kept preferentially, up to 150), and the whole listing is about 8 KB. Skills
+  beyond the budget are listed by name only; the `skill` tool can load any skill by name.
+- The `skill` tool appends the skill's base directory and up to 50 bundled files (relative paths) after the
+  SKILL.md body, so referenced scripts and assets can be read with the `resource` parameter.
+- The skill manager re-reads a SKILL.md whenever its mtime or size changes and re-scans the discovery paths at
+  most every 5 seconds when the listing is built. Applied or rolled-back patches therefore reach new sessions
+  without a restart; the system prompt stays frozen inside a running session, but the `skill` tool always serves
+  the current body.
+- `pando evaluator doctor` reports pending SKILL.md patch proposals next to the learned-skill counts, and
+  warns about correction patterns with a literal double backslash.

@@ -112,3 +112,28 @@ func TestSkillToolTruncatesLargeBodies(t *testing.T) {
 		t.Fatalf("not truncated: len=%d", len(r.Content))
 	}
 }
+
+type listingLoader struct{ fakeSkillLoader }
+
+func (listingLoader) BaseDir(string) string { return "/skills/demo" }
+func (listingLoader) ListResources(string, int) ([]string, int) {
+	return []string{"scripts/run.sh", "references/api.md"}, 3
+}
+
+func TestSkillToolAppendsBaseDirAndResources(t *testing.T) {
+	l := &listingLoader{fakeSkillLoader{bodies: map[string]string{"demo": "BODY"}}}
+	resp := runSkill(t, NewSkillTool(l, nil), `{"name":"demo"}`)
+	for _, want := range []string{"BODY", "Skill base directory: /skills/demo", "- scripts/run.sh", "- references/api.md", "and 3 more"} {
+		if !strings.Contains(resp.Content, want) {
+			t.Errorf("missing %q in %q", want, resp.Content)
+		}
+	}
+	if !strings.HasPrefix(resp.Content, "BODY") {
+		t.Errorf("body must stay first: %q", resp.Content)
+	}
+	// A resource read is returned as is, without the footer.
+	l.resources = map[string]string{"demo/a.md": "RES"}
+	if r := runSkill(t, NewSkillTool(l, nil), `{"name":"demo","resource":"a.md"}`); r.Content != "RES" {
+		t.Errorf("resource read = %q", r.Content)
+	}
+}

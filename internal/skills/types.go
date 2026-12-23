@@ -43,6 +43,10 @@ type Skill struct {
 	SourcePath   string
 	LoadedLevel  SkillLevel
 	LastAccessed time.Time
+	// ModTime and Size describe SKILL.md as last parsed; a change means the
+	// cached metadata and instructions are stale.
+	ModTime time.Time
+	Size    int64
 }
 
 type SkillResource struct {

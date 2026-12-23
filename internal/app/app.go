@@ -1537,6 +1537,7 @@ func newSkillManager(cfg *config.Config) (*skills.SkillManager, error) {
 	}
 
 	skillManager := skills.NewSkillManager(20)
+	skillManager.SetDiscoveryPaths(discoveryPaths)
 	if len(discoveredSkills) > 0 {
 		skillPaths := make([]string, 0, len(discoveredSkills))
 		for _, skill := range discoveredSkills {

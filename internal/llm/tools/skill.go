@@ -38,6 +38,16 @@ type SkillLoader interface {
 	GetResource(name, path string) ([]byte, error)
 }
 
+// SkillResourceLister is optionally implemented by a SkillLoader so the skill
+// tool can tell the model where the skill lives and which files it bundles.
+type SkillResourceLister interface {
+	BaseDir(name string) string
+	// ListResources returns at most max relative paths and how many more exist.
+	ListResources(name string, max int) ([]string, int)
+}
+
+const skillToolMaxResources = 50
+
 // SkillUsageRecorder persists skill activations. Implementations must be safe
 // for concurrent use and must never fail the tool call.
 type SkillUsageRecorder interface {
@@ -96,6 +106,7 @@ func (t *skillTool) Run(ctx context.Context, call ToolCall) (ToolResponse, error
 	}
 
 	var content string
+	footer := ""
 	if res := strings.TrimSpace(params.Resource); res != "" {
 		data, err := t.loader.GetResource(name, res)
 		if err != nil {
@@ -108,13 +119,14 @@ func (t *skillTool) Run(ctx context.Context, call ToolCall) (ToolResponse, error
 			return NewTextErrorResponse(fmt.Sprintf("cannot load skill %q: %s", name, err)), nil
 		}
 		content = body
+		footer = skillResourceFooter(t.loader, name)
 	}
 
 	if t.recorder != nil {
 		sessionID, _ := GetContextValues(ctx)
 		t.recorder.RecordActivation(ctx, sessionID, name, SkillSourceTool)
 	}
-	return NewTextResponse(truncateSkillContent(content)), nil
+	return NewTextResponse(truncateSkillContent(content) + footer), nil
 }
 
 func truncateSkillContent(s string) string {
@@ -197,4 +209,32 @@ func minInt3(a, b, c int) int {
 		m = c
 	}
 	return m
+}
+
+// skillResourceFooter names the skill's base directory and bundled files so
+// the model can read referenced scripts and assets.
+func skillResourceFooter(loader SkillLoader, name string) string {
+	l, ok := loader.(SkillResourceLister)
+	if !ok {
+		return ""
+	}
+	dir := l.BaseDir(name)
+	if dir == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n\n---\nSkill base directory: " + dir + "\n")
+	files, more := l.ListResources(name, skillToolMaxResources)
+	if len(files) == 0 {
+		b.WriteString("Resource files: none\n")
+		return b.String()
+	}
+	b.WriteString("Resource files (relative to the base directory; read one with the `resource` parameter or the read tool):\n")
+	for _, f := range files {
+		b.WriteString("- " + f + "\n")
+	}
+	if more > 0 {
+		fmt.Fprintf(&b, "... and %d more\n", more)
+	}
+	return b.String()
 }
