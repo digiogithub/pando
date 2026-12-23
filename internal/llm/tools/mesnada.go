@@ -607,10 +607,35 @@ func (t *MesnadaListTasksTool) Run(ctx context.Context, params ToolCall) (ToolRe
 	})
 }
 
+const (
+	defaultWaitTaskTimeout = 10 * time.Minute
+	maxWaitTaskTimeout     = 60 * time.Minute
+)
+
+// resolveWaitTimeout parses the optional timeout, applying the default when empty
+// or non-positive and capping it at maxWaitTaskTimeout.
+func resolveWaitTimeout(raw string) (time.Duration, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return defaultWaitTaskTimeout, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil {
+		return 0, fmt.Errorf("invalid timeout: %v", err)
+	}
+	if d <= 0 {
+		return defaultWaitTaskTimeout, nil
+	}
+	if d > maxWaitTaskTimeout {
+		d = maxWaitTaskTimeout
+	}
+	return d, nil
+}
+
 func (t *MesnadaWaitTaskTool) Info() ToolInfo {
 	return ToolInfo{
 		Name:        mesnadaWaitTaskToolName,
-		Description: "Waits for a Mesnada task to finish or until the timeout expires.",
+		Description: "Blocks until a Mesnada task finishes or the timeout expires (default 10m, max 60m); on timeout returns the task as still running. Prefer mesnada_await for long background work.",
 		Parameters: map[string]any{
 			"task_id": map[string]any{
 				"type":        "string",
@@ -618,7 +643,7 @@ func (t *MesnadaWaitTaskTool) Info() ToolInfo {
 			},
 			"timeout": map[string]any{
 				"type":        "string",
-				"description": "Optional timeout duration such as 5m or 1h.",
+				"description": "Optional timeout such as 5m or 1h. Default 10m, capped at 60m.",
 			},
 		},
 		Required: []string{"task_id"},
@@ -638,13 +663,9 @@ func (t *MesnadaWaitTaskTool) Run(ctx context.Context, params ToolCall) (ToolRes
 	}
 
 	logging.Debug("mesnada wait task", "taskID", req.TaskID, "timeout", req.Timeout)
-	var timeout time.Duration
-	if req.Timeout != "" {
-		var err error
-		timeout, err = time.ParseDuration(req.Timeout)
-		if err != nil {
-			return NewTextErrorResponse(fmt.Sprintf("invalid timeout: %v", err)), nil
-		}
+	timeout, err := resolveWaitTimeout(req.Timeout)
+	if err != nil {
+		return NewTextErrorResponse(err.Error()), nil
 	}
 
 	task, err := t.orchestrator.Wait(ctx, req.TaskID, timeout)
@@ -652,7 +673,8 @@ func (t *MesnadaWaitTaskTool) Run(ctx context.Context, params ToolCall) (ToolRes
 		if task != nil {
 			return encodeMesnadaResult(map[string]any{
 				"task":    task,
-				"error":   err.Error(),
+				"status":  "still_running",
+				"message": fmt.Sprintf("Task did not finish within %s (%v). It keeps running; call mesnada_wait_task again, or use mesnada_await to be resumed when it finishes.", timeout, err),
 				"timeout": true,
 			})
 		}

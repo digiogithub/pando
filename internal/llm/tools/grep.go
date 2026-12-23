@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/digiogithub/pando/internal/config"
 	"github.com/digiogithub/pando/internal/logging"
@@ -44,49 +45,11 @@ type grepTool struct{}
 
 const (
 	GrepToolName    = "grep"
-	grepDescription = `Fast content search tool that finds files containing specific text or patterns.
+	grepDescription = `Regex content search (ripgrep-style semantics, Go regexp syntax), recursive from path. Skips binary and hidden files.
 
-WHEN TO USE THIS TOOL:
-- Use when you need to find files containing specific text or patterns
-- Great for searching codebases for function names, variable declarations, or error messages
-- Useful for finding all files that use a particular API or pattern
-
-HOW TO USE:
-- Provide a regex pattern to search for within file contents
-- Set literal_text=true to search for exact text with special characters escaped
-- Use output_mode to control what is returned:
-  - "files_with_matches" (default): returns file paths sorted by modification time (newest first)
-  - "content": returns matching lines with optional context lines around them
-  - "count": returns the number of matching lines per file
-- Use type to restrict to a specific language/file type (e.g. "go", "ts", "py", "rust")
-- Use context (or before/after) to show surrounding lines with output_mode=content
-- Use head_limit and offset for pagination of large result sets
-
-REGEX PATTERN SYNTAX (when literal_text=false):
-- 'function' searches for the literal text "function"
-- 'log\..*Error' finds text starting with "log." and ending with "Error"
-- 'import\s+.*\s+from' finds import statements in JavaScript/TypeScript
-
-COMMON TYPE VALUES:
-- go, js, ts, py, rust, c, cpp, java, json, yaml, toml, md, sh, sql, html, css, docker
-
-COMMON INCLUDE PATTERN EXAMPLES (alternative to type):
-- '*.js' - Only search JavaScript files
-- '*.{ts,tsx}' - Only search TypeScript files
-- '*.go' - Only search Go files
-
-LIMITATIONS:
-- Results are limited to 100 by default (use head_limit to change)
-- Binary files are automatically skipped
-- Hidden files and directories (starting with '.') are skipped
-
-TIPS:
-- For faster, more targeted searches, first use Glob to find relevant files, then use Grep
-- Use output_mode=content with context=3 to get surrounding code for better understanding
-- Use output_mode=count to quickly gauge how widespread a pattern is
-- Use type instead of include when searching by language for cleaner syntax
-- Responses with more than 300 lines are automatically cached in session memory
-- Use cache_read with the returned cache_id to access additional pages of cached results`
+output_mode: "files_with_matches" (default; file paths, newest first), "content" (matching lines, with context/before/after), "count" (matches per file).
+Filter files with include (glob such as "*.go" or "*.{ts,tsx}") or type (go, js, ts, py, rust, ...; takes precedence over include). Set literal_text=true to search plain text. multiline=true lets patterns span lines.
+Output is capped at head_limit results (default 100; paginate with offset); matched lines longer than 500 characters are truncated; responses over 300 lines are cached, read further pages with cache_read.`
 )
 
 func NewGrepTool() BaseTool {
@@ -316,9 +279,9 @@ func formatGrepOutput(fileMatches []search.FileMatch, mode search.OutputMode, tr
 			sb.WriteString(fmt.Sprintf("%s:\n", fm.Path))
 			for _, lm := range fm.Lines {
 				if lm.IsContext {
-					sb.WriteString(fmt.Sprintf("  %d-  %s\n", lm.LineNum, lm.Text))
+					sb.WriteString(fmt.Sprintf("  %d-  %s\n", lm.LineNum, truncateGrepLine(lm.Text)))
 				} else {
-					sb.WriteString(fmt.Sprintf("  %d: >%s\n", lm.LineNum, lm.Text))
+					sb.WriteString(fmt.Sprintf("  %d: >%s\n", lm.LineNum, truncateGrepLine(lm.Text)))
 				}
 			}
 			sb.WriteString("\n")
@@ -335,13 +298,7 @@ func formatGrepOutput(fileMatches []search.FileMatch, mode search.OutputMode, tr
 	default: // OutputModeFiles
 		sb.WriteString(fmt.Sprintf("Found %d file(s) with matches\n", len(fileMatches)))
 		for _, fm := range fileMatches {
-			if len(fm.Lines) > 0 {
-				for _, lm := range fm.Lines {
-					sb.WriteString(fmt.Sprintf("%s:%d:%s\n", fm.Path, lm.LineNum, lm.Text))
-				}
-			} else {
-				sb.WriteString(fmt.Sprintf("%s\n", fm.Path))
-			}
+			sb.WriteString(fm.Path + "\n")
 		}
 	}
 
@@ -350,4 +307,18 @@ func formatGrepOutput(fileMatches []search.FileMatch, mode search.OutputMode, tr
 	}
 
 	return sb.String()
+}
+
+// maxGrepLineChars caps each matched line shown in content mode.
+const maxGrepLineChars = 500
+
+func truncateGrepLine(line string) string {
+	if len(line) <= maxGrepLineChars {
+		return line
+	}
+	cut := maxGrepLineChars
+	for cut > 0 && !utf8.RuneStart(line[cut]) {
+		cut--
+	}
+	return fmt.Sprintf("%s... [line truncated, %d chars total]", line[:cut], len(line))
 }

@@ -18,6 +18,8 @@ type EditParams struct {
 	FilePath  string `json:"file_path"`
 	OldString string `json:"old_string"`
 	NewString string `json:"new_string"`
+	// ReplaceAll replaces every exact occurrence of OldString instead of requiring a unique match.
+	ReplaceAll bool `json:"replace_all,omitempty"`
 }
 
 type EditPermissionsParams struct {
@@ -45,10 +47,11 @@ Parameters:
 - file_path: absolute path of the file to modify.
 - old_string: the text to replace. It must match the file contents exactly, including whitespace and indentation, and must identify exactly one location in the file. The call fails if it matches zero or several locations, so include enough surrounding lines to make it unique.
 - new_string: the replacement text.
+- replace_all (optional, default false): replace every exact occurrence of old_string (exact match only), e.g. to rename a symbol. The reply reports the count.
 
 To create a new file, give file_path and new_string and leave old_string empty (missing parent directories are created). To delete content, give old_string and leave new_string empty.
 
-Each call replaces one occurrence. For several changes to the same file, send several calls in one message, each with its own unique old_string. Read the file with the view tool before editing it, and leave the code in a correct state after each edit.`
+Without replace_all each call replaces one occurrence. For several changes to the same file, send several calls in one message, each with its own unique old_string. Read the file with the view tool before editing it, and leave the code in a correct state after each edit.`
 )
 
 func NewEditTool(lspProvider LSPProvider, permissions permission.Service, files history.Service) BaseTool {
@@ -75,6 +78,10 @@ func (e *editTool) Info() ToolInfo {
 			"new_string": map[string]any{
 				"type":        "string",
 				"description": "The text to replace it with",
+			},
+			"replace_all": map[string]any{
+				"type":        "boolean",
+				"description": "Replace every exact occurrence of old_string instead of requiring a unique match (default false)",
 			},
 		},
 		Required: []string{"file_path", "old_string", "new_string"},
@@ -103,9 +110,9 @@ func (e *editTool) Run(ctx context.Context, call ToolCall) (ToolResponse, error)
 	case params.OldString == "":
 		response, err = e.createNewFile(ctx, params.FilePath, params.NewString)
 	case params.NewString == "":
-		response, err = e.deleteContent(ctx, params.FilePath, params.OldString)
+		response, err = e.deleteContent(ctx, params.FilePath, params.OldString, params.ReplaceAll)
 	default:
-		response, err = e.replaceContent(ctx, params.FilePath, params.OldString, params.NewString)
+		response, err = e.replaceContent(ctx, params.FilePath, params.OldString, params.NewString, params.ReplaceAll)
 	}
 	if err != nil {
 		return response, err
@@ -209,7 +216,7 @@ func (e *editTool) createNewFile(ctx context.Context, filePath, content string) 
 	), nil
 }
 
-func (e *editTool) deleteContent(ctx context.Context, filePath, oldString string) (ToolResponse, error) {
+func (e *editTool) deleteContent(ctx context.Context, filePath, oldString string, replaceAll bool) (ToolResponse, error) {
 	logging.Debug("edit deleting content", "filePath", filePath, "oldStringLen", len(oldString))
 	workspaceFS := getWorkspaceFS(ctx)
 	fileInfo, err := workspaceFS.Stat(ctx, filePath)
@@ -244,7 +251,7 @@ func (e *editTool) deleteContent(ctx context.Context, filePath, oldString string
 
 	oldContent := string(content)
 
-	newContent, errResp, failed := resolveEditMatch(oldContent, oldString, "", filePath)
+	newContent, errResp, failed := resolveEditMatch(oldContent, oldString, "", filePath, replaceAll)
 	if failed {
 		return errResp, nil
 	}
@@ -314,7 +321,7 @@ func (e *editTool) deleteContent(ctx context.Context, filePath, oldString string
 	}
 
 	return WithResponseMetadata(
-		NewTextResponse("Content deleted from file: "+filePath),
+		NewTextResponse(editCountMessage("Content deleted from file: "+filePath, oldContent, oldString, replaceAll)),
 		EditResponseMetadata{
 			Diff:      diff,
 			Additions: additions,
@@ -323,7 +330,7 @@ func (e *editTool) deleteContent(ctx context.Context, filePath, oldString string
 	), nil
 }
 
-func (e *editTool) replaceContent(ctx context.Context, filePath, oldString, newString string) (ToolResponse, error) {
+func (e *editTool) replaceContent(ctx context.Context, filePath, oldString, newString string, replaceAll bool) (ToolResponse, error) {
 	logging.Debug("edit replacing content", "filePath", filePath, "oldStringLen", len(oldString), "newStringLen", len(newString))
 	workspaceFS := getWorkspaceFS(ctx)
 	fileInfo, err := workspaceFS.Stat(ctx, filePath)
@@ -358,7 +365,7 @@ func (e *editTool) replaceContent(ctx context.Context, filePath, oldString, newS
 
 	oldContent := string(content)
 
-	newContent, errResp, failed := resolveEditMatch(oldContent, oldString, newString, filePath)
+	newContent, errResp, failed := resolveEditMatch(oldContent, oldString, newString, filePath, replaceAll)
 	if failed {
 		return errResp, nil
 	}
@@ -430,7 +437,7 @@ func (e *editTool) replaceContent(ctx context.Context, filePath, oldString, newS
 
 	logging.Debug("edit content replaced", "filePath", filePath, "additions", additions, "removals", removals)
 	return WithResponseMetadata(
-		NewTextResponse("Content replaced in file: "+filePath),
+		NewTextResponse(editCountMessage("Content replaced in file: "+filePath, oldContent, oldString, replaceAll)),
 		EditResponseMetadata{
 			Diff:      diff,
 			Additions: additions,
@@ -441,7 +448,15 @@ func (e *editTool) replaceContent(ctx context.Context, filePath, oldString, newS
 // resolveEditMatch locates oldString in content and returns the edited
 // content. On failure it returns the error response to send to the model and
 // failed=true: "not found" and "ambiguous" are reported distinctly.
-func resolveEditMatch(content, oldString, newString, filePath string) (string, ToolResponse, bool) {
+func resolveEditMatch(content, oldString, newString, filePath string, replaceAll bool) (string, ToolResponse, bool) {
+	if replaceAll {
+		// Exact matches only: fuzzy strategies are not applied to bulk replacement.
+		n := strings.Count(content, oldString)
+		if n == 0 {
+			return "", NewTextErrorResponse("old_string not found in file (replace_all requires an exact match, including whitespace and line breaks)."), true
+		}
+		return strings.ReplaceAll(content, oldString, newString), ToolResponse{}, false
+	}
 	m := matchAndReplace(content, oldString, newString)
 	switch {
 	case m.count == 0:
@@ -453,4 +468,12 @@ func resolveEditMatch(content, oldString, newString, filePath string) (string, T
 		logging.Debug("edit used fuzzy strategy", "strategy", m.strategy, "file", filePath)
 	}
 	return m.content, ToolResponse{}, false
+}
+
+// editCountMessage appends the number of replaced occurrences for replace_all edits.
+func editCountMessage(msg, oldContent, oldString string, replaceAll bool) string {
+	if !replaceAll {
+		return msg
+	}
+	return fmt.Sprintf("%s (%d occurrences)", msg, strings.Count(oldContent, oldString))
 }

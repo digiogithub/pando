@@ -1,7 +1,6 @@
 package search
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"os"
@@ -78,8 +77,7 @@ func searchLineByLine(ctx context.Context, path string, opts SearchOptions) ([]L
 	afterRemaining := 0
 	lineNum := 0
 
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 64*1024), 64*1024)
+	scanner := NewLineScanner(f, MaxScanLineBytes)
 
 	for scanner.Scan() {
 		if ctx.Err() != nil {
@@ -150,8 +148,7 @@ func CountMatches(path string, pattern *regexp.Regexp) (int, error) {
 	}
 	defer f.Close()
 	count := 0
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 64*1024), 64*1024)
+	scanner := NewLineScanner(f, MaxScanLineBytes)
 	for scanner.Scan() {
 		if pattern.MatchString(scanner.Text()) {
 			count++

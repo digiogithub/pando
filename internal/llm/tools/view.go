@@ -16,6 +16,7 @@ import (
 	"github.com/digiogithub/pando/internal/logging"
 	"github.com/digiogithub/pando/internal/mesnada/acp"
 	"github.com/digiogithub/pando/internal/savings"
+	"github.com/digiogithub/pando/internal/search"
 )
 
 type ViewParams struct {
@@ -469,12 +470,12 @@ func min(a, b int) int {
 }
 
 type LineScanner struct {
-	scanner *bufio.Scanner
+	scanner *bufio.Scanner // splits on newlines; over-long lines are truncated, never an error
 }
 
 func NewLineScanner(r io.Reader) *LineScanner {
 	return &LineScanner{
-		scanner: bufio.NewScanner(r),
+		scanner: search.NewLineScanner(r, 1<<20),
 	}
 }
 

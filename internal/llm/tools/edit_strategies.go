@@ -86,7 +86,7 @@ func ambiguousMatchMessage(m editMatch) string {
 	for i, l := range lines {
 		parts[i] = fmt.Sprint(l)
 	}
-	return fmt.Sprintf("old_string is ambiguous: it matches %d locations in the file (lines %s%s). Include more surrounding context in old_string so it matches exactly one location.",
+	return fmt.Sprintf("old_string is ambiguous: it matches %d locations in the file (lines %s%s). Include more surrounding context in old_string so it matches exactly one location, or set replace_all=true to replace every occurrence.",
 		m.count, strings.Join(parts, ", "), suffix)
 }
 
