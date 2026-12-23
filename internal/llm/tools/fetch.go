@@ -8,11 +8,13 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	md "github.com/JohannesKaufmann/html-to-markdown"
 	"github.com/PuerkitoBio/goquery"
 	"github.com/digiogithub/pando/internal/config"
+	"github.com/digiogithub/pando/internal/convert"
 	"github.com/digiogithub/pando/internal/logging"
 	"github.com/digiogithub/pando/internal/permission"
 )
@@ -35,7 +37,13 @@ type FetchPermissionsParams struct {
 type fetchTool struct {
 	client      *http.Client
 	permissions permission.Service
+	cache       *fetchCache
+	// newBrowser resolves a browser backend by name ("auto" picks the first
+	// available). Overridable in tests.
+	newBrowser func(name string) (fetchBrowser, error)
 }
+
+const fetchUserAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
 const (
 	FetchToolName        = "fetch"
@@ -56,8 +64,10 @@ HOW TO USE:
 FEATURES:
 - Supports five output formats: text, markdown, html, json, and auto
 - Browser backends: Chrome/Chromium headless, Firefox headless, curl, or plain HTTP
-- Auto browser mode tries Chrome -> Firefox -> curl -> http in order
-- Browser mode renders JavaScript and removes scripts, ads, nav, and styles
+- Auto browser mode fetches with plain HTTP first and only falls back to a headless browser (Chrome -> Firefox -> curl) when the page looks JavaScript-rendered or the request is blocked (403/429/503)
+- Browser mode renders JavaScript and removes scripts, nav, footers, and styles
+- JSON, plain text, XML and source files are returned raw; PDF/Office documents are converted to Markdown; other binary content is reported, not dumped
+- Results are cached in memory for 15 minutes per URL and format
 - Automatically handles HTTP redirects
 - Sets reasonable timeouts to prevent hanging
 - Validates input parameters before making requests
@@ -71,7 +81,7 @@ LIMITATIONS:
 - Some websites may still block automated requests even in headless mode
 
 TIPS:
-- Use browser=auto (default) to automatically pick the best available fetcher
+- Use browser=auto (default): fast plain HTTP, with automatic browser fallback for SPAs and blocked pages
 - Use browser=chrome or browser=firefox for JavaScript-heavy or SPA pages
 - Use browser=http for simple APIs and static pages (fastest, no binary needed)
 - Use text format for plain text content or simple API responses
@@ -88,6 +98,13 @@ func NewFetchTool(permissions permission.Service) BaseTool {
 			Timeout: 30 * time.Second,
 		},
 		permissions: permissions,
+		cache:       newFetchCache(),
+		newBrowser: func(name string) (fetchBrowser, error) {
+			if name == "auto" {
+				return getDefaultFetchBrowser()
+			}
+			return newFetchBrowser(name)
+		},
 	}
 }
 
@@ -111,7 +128,7 @@ func (t *fetchTool) Info() ToolInfo {
 			},
 			"browser": map[string]any{
 				"type":        "string",
-				"description": "Browser backend to use for fetching (auto, http, chrome, firefox, curl). Default is auto, which tries Chrome -> Firefox -> curl -> http.",
+				"description": "Browser backend to use for fetching (auto, http, chrome, firefox, curl). Default is auto: plain HTTP first, headless browser only for JS-rendered or blocked pages.",
 				"enum":        []string{"auto", "http", "chrome", "firefox", "curl"},
 			},
 			"max_length": map[string]any{
@@ -187,83 +204,315 @@ func (t *fetchTool) Run(ctx context.Context, call ToolCall) (ToolResponse, error
 	if cfg := config.Get(); cfg != nil && cfg.InternalTools.FetchMaxSizeMB > 0 {
 		maxSizeMB = cfg.InternalTools.FetchMaxSizeMB
 	}
+	maxSize := int64(maxSizeMB) * 1024 * 1024
 
-	// ── Browser-based fetch ────────────────────────────────────────────────
-	if browserMode != "http" {
-		var browser fetchBrowser
-		var browserErr error
+	cacheKey := params.URL + "\x00" + format + "\x00" + browserMode
+	if resp, ok := t.cache.get(cacheKey); ok {
+		logging.Debug("fetch cache hit", "url", params.URL)
+		return applyFetchMaxLength(resp, params.MaxLength), nil
+	}
 
-		if browserMode == "auto" {
-			browser, browserErr = getDefaultFetchBrowser()
-		} else {
-			browser, browserErr = newFetchBrowser(browserMode)
+	resp, err := t.fetchOnce(ctx, params.URL, format, browserMode, reqTimeout, maxSize)
+	if err != nil {
+		return ToolResponse{}, err
+	}
+	if !resp.IsError {
+		t.cache.put(cacheKey, resp)
+	}
+	return applyFetchMaxLength(resp, params.MaxLength), nil
+}
+
+// fetchOnce performs the fetch with the requested backend. In auto mode plain
+// HTTP goes first and a headless browser is only used when the response looks
+// JS-rendered or blocked.
+func (t *fetchTool) fetchOnce(ctx context.Context, url, format, browserMode string, timeout time.Duration, maxSize int64) (ToolResponse, error) {
+	browserFetch := func(b fetchBrowser) (ToolResponse, error) {
+		logging.Debug("fetch tool using browser", "url", url, "browser", b.Name())
+		body, err := fetchWithBrowser(ctx, b, url, timeout)
+		if err != nil {
+			return ToolResponse{}, err
 		}
+		if int64(len(body)) > maxSize {
+			body = body[:maxSize]
+		}
+		return processFetchedBody(body, sniffContentType(body), format)
+	}
 
-		if browserErr == nil {
-			logging.Debug("fetch tool using browser", "url", params.URL, "browser", browser.Name())
-			body, err := fetchWithBrowser(browser, params.URL, reqTimeout)
-			if err != nil {
-				// In auto mode fall through to plain HTTP; in explicit mode return error.
-				if browserMode != "auto" {
-					return NewTextErrorResponse(fmt.Sprintf("Browser fetch failed: %v", err)), nil
-				}
-				logging.Debug("browser fetch failed, falling back to http", "error", err)
-			} else {
-				maxSize := int64(maxSizeMB * 1024 * 1024)
-				if int64(len(body)) > maxSize {
-					body = body[:maxSize]
-				}
-				logging.Debug("browser fetch completed", "url", params.URL, "browser", browser.Name(), "bytes", len(body))
-				toolResp, fetchErr := processFetchedBody(body, "text/html", format)
-				if fetchErr != nil {
-					return toolResp, fetchErr
-				}
-				return applyFetchMaxLength(toolResp, params.MaxLength), nil
+	if browserMode != "http" && browserMode != "auto" {
+		b, err := t.newBrowser(browserMode)
+		if err != nil {
+			return NewTextErrorResponse(fmt.Sprintf("Browser %q not available: %v", browserMode, err)), nil
+		}
+		resp, err := browserFetch(b)
+		if err != nil {
+			if ctx.Err() != nil {
+				return ToolResponse{}, ctx.Err()
 			}
-		} else if browserMode != "auto" {
-			return NewTextErrorResponse(fmt.Sprintf("Browser %q not available: %v", browserMode, browserErr)), nil
+			return NewTextErrorResponse(fmt.Sprintf("Browser fetch failed: %v", err)), nil
 		}
-		// auto mode: no browser available, fall through to plain HTTP
-		logging.Debug("no browser available, falling back to http", "error", browserErr)
+		return resp, nil
 	}
 
-	// ── Plain HTTP fetch ───────────────────────────────────────────────────
-	client := t.client
-	if params.Timeout > 0 {
-		client = &http.Client{Timeout: reqTimeout}
-	}
-
-	req, err := http.NewRequestWithContext(ctx, "GET", params.URL, nil)
+	// Plain HTTP first (also the only path for browser=http).
+	page, err := t.httpFetch(ctx, url, timeout, maxSize)
 	if err != nil {
-		return ToolResponse{}, fmt.Errorf("failed to create request: %w", err)
-	}
-
-	req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
-
-	httpResp, err := client.Do(req)
-	if err != nil {
+		if ctx.Err() != nil {
+			return ToolResponse{}, ctx.Err()
+		}
+		if browserMode == "auto" {
+			if b, berr := t.newBrowser("auto"); berr == nil {
+				if resp, berr := browserFetch(b); berr == nil {
+					return resp, nil
+				}
+			}
+		}
 		return ToolResponse{}, fmt.Errorf("failed to fetch URL: %w", err)
 	}
-	defer httpResp.Body.Close()
 
-	if httpResp.StatusCode != http.StatusOK {
-		return NewTextErrorResponse(fmt.Sprintf("Request failed with status code: %d", httpResp.StatusCode)), nil
+	needBrowser := false
+	if browserMode == "auto" {
+		switch page.status {
+		case http.StatusForbidden, http.StatusTooManyRequests, http.StatusServiceUnavailable, http.StatusUnauthorized:
+			needBrowser = true
+		case http.StatusOK:
+			if kind, _ := classifyContent(page.contentType, page.body); kind == contentHTML && looksJSRendered(page.body) {
+				needBrowser = true
+			}
+		}
+	}
+	if needBrowser {
+		if b, berr := t.newBrowser("auto"); berr == nil {
+			if resp, berr := browserFetch(b); berr == nil && !resp.IsError {
+				return resp, nil
+			} else if berr != nil {
+				logging.Debug("browser fallback failed, using plain http result", "error", berr)
+			}
+		}
 	}
 
-	maxSize := int64(maxSizeMB * 1024 * 1024)
-	body, err := io.ReadAll(io.LimitReader(httpResp.Body, maxSize))
+	logging.Debug("fetch completed", "url", url, "statusCode", page.status, "contentLength", len(page.body), "contentType", page.contentType)
+	if page.status < 200 || page.status > 299 {
+		return NewTextErrorResponse(fmt.Sprintf("Request failed with status code: %d%s", page.status, errorExcerpt(page))), nil
+	}
+	return processFetchedBody(page.body, page.contentType, format)
+}
+
+type fetchedPage struct {
+	body        []byte
+	contentType string
+	status      int
+}
+
+func (t *fetchTool) httpFetch(ctx context.Context, url string, timeout time.Duration, maxSize int64) (*fetchedPage, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
-		return NewTextErrorResponse("Failed to read response body: " + err.Error()), nil
+		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
+	req.Header.Set("User-Agent", fetchUserAgent)
+	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/json;q=0.9,text/plain;q=0.9,*/*;q=0.8")
 
-	contentType := httpResp.Header.Get("Content-Type")
-	logging.Debug("fetch completed", "url", params.URL, "statusCode", httpResp.StatusCode, "contentLength", len(body), "contentType", contentType)
-
-	toolResp, fetchErr := processFetchedBody(body, contentType, format)
-	if fetchErr != nil {
-		return toolResp, fetchErr
+	// No explicit Accept-Encoding: net/http negotiates gzip and decodes it.
+	resp, err := t.client.Do(req)
+	if err != nil {
+		return nil, err
 	}
-	return applyFetchMaxLength(toolResp, params.MaxLength), nil
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxSize))
+	if err != nil {
+		return nil, fmt.Errorf("failed to read response body: %w", err)
+	}
+	return &fetchedPage{body: body, contentType: resp.Header.Get("Content-Type"), status: resp.StatusCode}, nil
+}
+
+func errorExcerpt(p *fetchedPage) string {
+	kind, _ := classifyContent(p.contentType, p.body)
+	if kind != contentHTML && kind != contentText && kind != contentJSON {
+		return ""
+	}
+	s := string(p.body)
+	if kind == contentHTML {
+		if txt, err := extractTextFromHTML(s); err == nil {
+			s = txt
+		}
+	}
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	return "\n\n" + truncateUTF8(s, 500)
+}
+
+// ─── Content classification ────────────────────────────────────────────────
+
+type contentKind int
+
+const (
+	contentText contentKind = iota
+	contentHTML
+	contentJSON
+	contentBinary
+)
+
+// sniffContentType guesses the content type of a body without header info.
+func sniffContentType(body []byte) string {
+	if isJSONContent(body) {
+		return "application/json"
+	}
+	return http.DetectContentType(body)
+}
+
+// classifyContent decides how a body must be handled from its Content-Type,
+// sniffing the bytes when the header is missing or generic.
+func classifyContent(contentType string, body []byte) (contentKind, string) {
+	mt := strings.ToLower(strings.TrimSpace(strings.SplitN(contentType, ";", 2)[0]))
+	if mt == "" || mt == "application/octet-stream" || mt == "binary/octet-stream" {
+		if isJSONContent(body) && json.Valid(body) {
+			return contentJSON, "application/json"
+		}
+		mt = strings.ToLower(strings.SplitN(http.DetectContentType(body), ";", 2)[0])
+	}
+	switch {
+	case mt == "application/json" || strings.HasSuffix(mt, "+json"):
+		return contentJSON, mt
+	case mt == "text/html" || mt == "application/xhtml+xml":
+		return contentHTML, mt
+	case strings.HasPrefix(mt, "text/"),
+		strings.HasSuffix(mt, "+xml"),
+		mt == "application/xml",
+		mt == "application/javascript",
+		mt == "application/x-javascript",
+		mt == "application/yaml", mt == "application/x-yaml",
+		mt == "application/toml",
+		mt == "application/x-sh",
+		mt == "application/x-ndjson":
+		return contentText, mt
+	}
+	return contentBinary, mt
+}
+
+var convertibleMIMEExt = map[string]string{
+	"application/pdf": ".pdf",
+	"application/vnd.openxmlformats-officedocument.wordprocessingml.document":   ".docx",
+	"application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
+	"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":         ".xlsx",
+}
+
+// processFetchedBody converts the raw body into the requested format.
+// JSON, plain text, XML and source files are returned raw (JSON pretty
+// printed); HTML is converted per format; binary content is summarised or
+// converted when a document converter supports it.
+func processFetchedBody(body []byte, contentType, format string) (ToolResponse, error) {
+	kind, mt := classifyContent(contentType, body)
+	content := string(body)
+
+	switch kind {
+	case contentBinary:
+		if ext, ok := convertibleMIMEExt[mt]; ok {
+			md, err := convert.New().ConvertReader(bytes.NewReader(body), "document"+ext)
+			if err != nil {
+				return NewTextErrorResponse(fmt.Sprintf("Could not convert %s content (%d bytes): %v", mt, len(body), err)), nil
+			}
+			return NewTextResponse(md), nil
+		}
+		return NewTextResponse(fmt.Sprintf("[Binary content not shown: %s, %d bytes. Download it with a shell command if you need it.]", mt, len(body))), nil
+
+	case contentJSON:
+		if format == "html" || format == "text" {
+			return NewTextResponse(content), nil
+		}
+		resp, _ := formatJSONResponse(body)
+		if resp.IsError {
+			return NewTextResponse(content), nil // invalid JSON: return as is
+		}
+		return resp, nil
+
+	case contentHTML:
+		switch format {
+		case "html":
+			return NewTextResponse(content), nil
+		case "text":
+			text, err := extractTextFromHTML(string(cleanHTMLContent(body, defaultHTMLCleaningOptions())))
+			if err != nil {
+				return NewTextErrorResponse("Failed to extract text from HTML: " + err.Error()), nil
+			}
+			return NewTextResponse(text), nil
+		default: // markdown, auto, json
+			markdown, err := convertHTMLToMarkdown(string(cleanHTMLContent(body, defaultHTMLCleaningOptions())))
+			if err != nil {
+				return NewTextErrorResponse("Failed to convert HTML to Markdown: " + err.Error()), nil
+			}
+			return NewTextResponse(markdown), nil
+		}
+
+	default: // contentText
+		if format == "json" && json.Valid(body) {
+			return formatJSONResponse(body)
+		}
+		return NewTextResponse(content), nil
+	}
+}
+
+// ─── In-memory cache ───────────────────────────────────────────────────────
+
+const (
+	fetchCacheTTL     = 15 * time.Minute
+	fetchCacheMaxSize = 64
+)
+
+type fetchCacheEntry struct {
+	resp    ToolResponse
+	expires time.Time
+}
+
+type fetchCache struct {
+	mu      sync.Mutex
+	entries map[string]fetchCacheEntry
+	now     func() time.Time
+}
+
+func newFetchCache() *fetchCache {
+	return &fetchCache{entries: map[string]fetchCacheEntry{}, now: time.Now}
+}
+
+func (c *fetchCache) get(key string) (ToolResponse, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.entries[key]
+	if !ok {
+		return ToolResponse{}, false
+	}
+	if !c.now().Before(e.expires) {
+		delete(c.entries, key)
+		return ToolResponse{}, false
+	}
+	return e.resp, true
+}
+
+func (c *fetchCache) put(key string, resp ToolResponse) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := c.now()
+	if len(c.entries) >= fetchCacheMaxSize {
+		var oldestKey string
+		var oldest time.Time
+		for k, e := range c.entries {
+			if !now.Before(e.expires) {
+				delete(c.entries, k)
+				continue
+			}
+			if oldestKey == "" || e.expires.Before(oldest) {
+				oldestKey, oldest = k, e.expires
+			}
+		}
+		if len(c.entries) >= fetchCacheMaxSize && oldestKey != "" {
+			delete(c.entries, oldestKey)
+		}
+	}
+	c.entries[key] = fetchCacheEntry{resp: resp, expires: now.Add(fetchCacheTTL)}
 }
 
 // DefaultFetchMaxLength is the character cap applied when max_length is omitted (0).
@@ -279,64 +528,6 @@ func applyFetchMaxLength(resp ToolResponse, maxLength int) ToolResponse {
 		resp.Content = truncateUTF8(resp.Content, maxLength) + fmt.Sprintf("\n\n... [content truncated at %d chars, %d more chars available] ...", maxLength, len(resp.Content)-maxLength)
 	}
 	return resp
-}
-
-// processFetchedBody converts the raw body into the requested format.
-func processFetchedBody(body []byte, contentType, format string) (ToolResponse, error) {
-	content := string(body)
-
-	switch format {
-	case "text":
-		if strings.Contains(contentType, "text/html") {
-			text, err := extractTextFromHTML(content)
-			if err != nil {
-				return NewTextErrorResponse("Failed to extract text from HTML: " + err.Error()), nil
-			}
-			return NewTextResponse(text), nil
-		}
-		return NewTextResponse(content), nil
-
-	case "markdown":
-		// Check for JSON content first (API responses are often JSON)
-		if strings.Contains(contentType, "application/json") ||
-			strings.Contains(contentType, "application/ld+json") ||
-			isJSONContent(body) {
-			return formatJSONResponse(body)
-		}
-		if strings.Contains(contentType, "text/html") {
-			markdown, err := convertHTMLToMarkdown(content)
-			if err != nil {
-				return NewTextErrorResponse("Failed to convert HTML to Markdown: " + err.Error()), nil
-			}
-			return NewTextResponse(markdown), nil
-		}
-		return NewTextResponse("```\n" + content + "\n```"), nil
-
-	case "json":
-		return formatJSONResponse(body)
-
-	case "auto":
-		isJSON := strings.Contains(contentType, "application/json") ||
-			strings.Contains(contentType, "application/ld+json") ||
-			isJSONContent(body)
-		if isJSON {
-			return formatJSONResponse(body)
-		}
-		if strings.Contains(contentType, "text/html") {
-			markdown, err := convertHTMLToMarkdown(content)
-			if err != nil {
-				return NewTextErrorResponse("Failed to convert HTML to Markdown: " + err.Error()), nil
-			}
-			return NewTextResponse(markdown), nil
-		}
-		return NewTextResponse(content), nil
-
-	case "html":
-		return NewTextResponse(content), nil
-
-	default:
-		return NewTextResponse(content), nil
-	}
 }
 
 func extractTextFromHTML(html string) (string, error) {

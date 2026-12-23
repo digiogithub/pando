@@ -2,20 +2,22 @@ package tools
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"os/exec"
-	"regexp"
 	"strings"
+	"syscall"
 	"time"
 
+	"github.com/digiogithub/pando/internal/procgroup"
 	"golang.org/x/net/html"
 )
 
 // fetchBrowser is an interface for browser-based URL fetching.
 type fetchBrowser interface {
 	Name() string
-	Fetch(url string) ([]byte, error)
+	Fetch(ctx context.Context, url string) ([]byte, error)
 }
 
 // htmlCleaningOptions configures what elements to remove from fetched HTML.
@@ -35,6 +37,31 @@ func defaultHTMLCleaningOptions() *htmlCleaningOptions {
 		KeepStyles:   false,
 		KeepComments: false,
 	}
+}
+
+// runBrowserCmd runs a browser/curl process bound to ctx: cancelling ctx (tool
+// cancel or timeout) kills the whole process group, not just the launcher.
+func runBrowserCmd(ctx context.Context, path string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, path, args...)
+	procgroup.Ensure(cmd)
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		if !procgroup.Kill(cmd.Process.Pid, syscall.SIGKILL) {
+			return cmd.Process.Kill()
+		}
+		return nil
+	}
+	cmd.WaitDelay = 2 * time.Second
+	out, err := cmd.Output()
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, err
+	}
+	return out, nil
 }
 
 // executableFinder locates a binary on PATH, trying each name in order.
@@ -72,8 +99,8 @@ func newChromeBrowser() (*chromeBrowser, error) {
 
 func (c *chromeBrowser) Name() string { return "Chrome/Chromium" }
 
-func (c *chromeBrowser) Fetch(url string) ([]byte, error) {
-	cmd := exec.Command(c.execPath,
+func (c *chromeBrowser) Fetch(ctx context.Context, url string) ([]byte, error) {
+	output, err := runBrowserCmd(ctx, c.execPath,
 		"--headless",
 		"--disable-gpu",
 		"--no-sandbox",
@@ -82,11 +109,10 @@ func (c *chromeBrowser) Fetch(url string) ([]byte, error) {
 		"--dump-dom",
 		url,
 	)
-	output, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("chrome execution error: %v", err)
 	}
-	return cleanHTMLContent(output, c.cleaningOpts), nil
+	return cleanBrowserOutput(output, c.cleaningOpts), nil
 }
 
 // ─── Firefox ───────────────────────────────────────────────────────────────
@@ -107,19 +133,18 @@ func newFirefoxBrowser() (*firefoxBrowser, error) {
 
 func (f *firefoxBrowser) Name() string { return "Firefox" }
 
-func (f *firefoxBrowser) Fetch(url string) ([]byte, error) {
-	cmd := exec.Command(f.execPath,
+func (f *firefoxBrowser) Fetch(ctx context.Context, url string) ([]byte, error) {
+	output, err := runBrowserCmd(ctx, f.execPath,
 		"--headless",
 		"--enable-automation",
 		"--wait-for-browser",
 		"--dump-dom",
 		url,
 	)
-	output, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("firefox execution error: %v", err)
 	}
-	return cleanHTMLContent(output, f.cleaningOpts), nil
+	return cleanBrowserOutput(output, f.cleaningOpts), nil
 }
 
 // ─── Curl ──────────────────────────────────────────────────────────────────
@@ -140,19 +165,18 @@ func newCurlBrowser() (*curlBrowser, error) {
 
 func (c *curlBrowser) Name() string { return "Curl" }
 
-func (c *curlBrowser) Fetch(url string) ([]byte, error) {
-	cmd := exec.Command(c.execPath,
+func (c *curlBrowser) Fetch(ctx context.Context, url string) ([]byte, error) {
+	output, err := runBrowserCmd(ctx, c.execPath,
 		"-L", // follow redirects
 		"-s", // silent
 		"-A", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
 		"--max-time", "30",
 		url,
 	)
-	output, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("curl execution error: %v", err)
 	}
-	return cleanHTMLContent(output, c.cleaningOpts), nil
+	return cleanBrowserOutput(output, c.cleaningOpts), nil
 }
 
 // ─── Browser factory ───────────────────────────────────────────────────────
@@ -189,46 +213,22 @@ func getDefaultFetchBrowser() (fetchBrowser, error) {
 
 // ─── HTML cleaner ──────────────────────────────────────────────────────────
 
-// cleanHTMLContent strips scripts, ads, inline JS, navigation, and other
-// noise from raw HTML, mirroring the md-fetch approach.
+// cleanBrowserOutput cleans browser output only when it is HTML; other
+// payloads (curl on a JSON API, plain text) pass through untouched.
+func cleanBrowserOutput(out []byte, opts *htmlCleaningOptions) []byte {
+	kind, _ := classifyContent("", out)
+	if kind != contentHTML {
+		return out
+	}
+	return cleanHTMLContent(out, opts)
+}
+
+// cleanHTMLContent parses the HTML and drops script, style, noscript, nav and
+// footer elements (and comments, inline event handlers and unsafe hrefs) as
+// elements only. Text, including code samples in <pre>/<code>, is never
+// rewritten. A <header> is dropped only when it holds no heading.
 func cleanHTMLContent(content []byte, opts *htmlCleaningOptions) []byte {
-	contentStr := string(content)
-
-	// Remove <script> tags
-	scriptPattern := regexp.MustCompile(`(?is)<script.*?>.*?</script>`)
-	contentStr = scriptPattern.ReplaceAllString(contentStr, "")
-
-	// Remove <style> tags unless kept
-	if !opts.KeepStyles {
-		stylePattern := regexp.MustCompile(`(?is)<style.*?>.*?</style>`)
-		contentStr = stylePattern.ReplaceAllString(contentStr, "")
-	}
-
-	// Remove HTML comments unless kept
-	if !opts.KeepComments {
-		commentPattern := regexp.MustCompile(`(?is)<!--.*?-->`)
-		contentStr = commentPattern.ReplaceAllString(contentStr, "")
-	}
-
-	// Remove inline JS event attributes
-	jsAttrPattern := regexp.MustCompile(`(?i)(on\w+)="[^"]*"`)
-	contentStr = jsAttrPattern.ReplaceAllString(contentStr, "")
-
-	// Strip remaining JS patterns
-	jsPatterns := []*regexp.Regexp{
-		regexp.MustCompile(`(?s)var\s+_g\s*=\s*\{\s*kEI\s*:[^}]*\}\s*;`),
-		regexp.MustCompile(`(?s)var\s+google\s*=\s*\{\s*[^}]*\}\s*;`),
-		regexp.MustCompile(`(?m)^[ \t]*window\.[a-zA-Z_$][0-9a-zA-Z_$]*\s*=\s*[^;]*;`),
-		regexp.MustCompile(`(?m)^[ \t]*var\s+[a-zA-Z_$][0-9a-zA-Z_$]*\s*=[^;]*;`),
-		regexp.MustCompile(`(?s)\(\s*function\s*\([^)]*\)\s*\{[^}]*\}\s*\)\s*\([^)]*\)\s*;?`),
-		regexp.MustCompile(`(?s)\(\s*function\s*\(\)\s*\{\s*var\s+[a-zA-Z_$][0-9a-zA-Z_$]*\s*=\s*\{[^}]*\}\s*;[^}]*\}\s*\)\s*\(\s*\)\s*;`),
-		regexp.MustCompile(`(?s)document\.[a-zA-Z_$][0-9a-zA-Z_$]*\.addEventListener\s*\([^)]*\)\s*;`),
-	}
-	for _, p := range jsPatterns {
-		contentStr = p.ReplaceAllString(contentStr, "")
-	}
-
-	doc, err := html.Parse(strings.NewReader(contentStr))
+	doc, err := html.Parse(bytes.NewReader(content))
 	if err != nil {
 		return content // return original if parsing fails
 	}
@@ -250,6 +250,7 @@ func walkHTMLNode(w io.Writer, n *html.Node, opts *htmlCleaningOptions) bool {
 		if skipHTMLNode(n, opts) {
 			return false
 		}
+		removeEventAttributes(n)
 		if !opts.KeepStyles {
 			removeStyleAttribute(n)
 		}
@@ -286,14 +287,102 @@ func walkHTMLNode(w io.Writer, n *html.Node, opts *htmlCleaningOptions) bool {
 
 func skipHTMLNode(n *html.Node, opts *htmlCleaningOptions) bool {
 	switch n.Data {
+	case "script", "noscript", "template":
+		return true
 	case "header":
-		return !opts.KeepHeader
+		return !opts.KeepHeader && !containsHeading(n)
 	case "footer":
 		return !opts.KeepFooter
 	case "nav":
 		return !opts.KeepNav
 	case "style":
 		return !opts.KeepStyles
+	}
+	return false
+}
+
+func containsHeading(n *html.Node) bool {
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if c.Type == html.ElementNode {
+			switch c.Data {
+			case "h1", "h2", "h3", "h4", "h5", "h6":
+				return true
+			}
+		}
+		if containsHeading(c) {
+			return true
+		}
+	}
+	return false
+}
+
+// removeEventAttributes drops inline JS handlers (onclick=...) by attribute
+// name only; attribute values and text are untouched.
+func removeEventAttributes(n *html.Node) {
+	kept := n.Attr[:0]
+	for _, a := range n.Attr {
+		k := strings.ToLower(a.Key)
+		if len(k) > 2 && strings.HasPrefix(k, "on") {
+			continue
+		}
+		kept = append(kept, a)
+	}
+	n.Attr = kept
+}
+
+// looksJSRendered reports whether an HTML page is probably an empty shell that
+// needs JavaScript to produce its content.
+func looksJSRendered(body []byte) bool {
+	doc, err := html.Parse(bytes.NewReader(body))
+	if err != nil {
+		return false
+	}
+	var textLen, scripts int
+	var noscriptJS, spaRoot bool
+	var walk func(n *html.Node, inNoscript bool)
+	walk = func(n *html.Node, inNoscript bool) {
+		switch n.Type {
+		case html.ElementNode:
+			switch n.Data {
+			case "script":
+				scripts++
+				return
+			case "style", "template":
+				return
+			case "noscript":
+				inNoscript = true
+			}
+			for _, a := range n.Attr {
+				switch {
+				case a.Key == "id" && (a.Val == "root" || a.Val == "app" || a.Val == "__next" || a.Val == "__nuxt" || a.Val == "svelte"):
+					spaRoot = true
+				case a.Key == "ng-app" || a.Key == "data-reactroot":
+					spaRoot = true
+				}
+			}
+		case html.TextNode:
+			t := strings.TrimSpace(n.Data)
+			if inNoscript {
+				if strings.Contains(strings.ToLower(t), "javascript") {
+					noscriptJS = true
+				}
+			} else {
+				textLen += len(strings.Join(strings.Fields(t), " "))
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c, inNoscript)
+		}
+	}
+	walk(doc, false)
+
+	switch {
+	case textLen < 100 && scripts > 0:
+		return true
+	case textLen < 300 && noscriptJS:
+		return true
+	case textLen < 500 && spaRoot && scripts > 0:
+		return true
 	}
 	return false
 }
@@ -346,26 +435,20 @@ func hasUnsafeScheme(href string) bool {
 
 // ─── Browser fetch with timeout ────────────────────────────────────────────
 
-// fetchWithBrowser runs the browser fetch in a goroutine with a timeout.
-func fetchWithBrowser(b fetchBrowser, url string, timeout time.Duration) ([]byte, error) {
+// fetchWithBrowser runs the browser fetch bound to ctx plus a timeout. The
+// backend kills its process (group) when the context ends.
+func fetchWithBrowser(ctx context.Context, b fetchBrowser, url string, timeout time.Duration) ([]byte, error) {
 	if timeout <= 0 {
 		timeout = 30 * time.Second
 	}
-
-	type result struct {
-		data []byte
-		err  error
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	data, err := b.Fetch(ctx, url)
+	if err != nil {
+		if ctx.Err() == context.DeadlineExceeded {
+			return nil, fmt.Errorf("browser fetch timed out after %v", timeout)
+		}
+		return nil, err
 	}
-	ch := make(chan result, 1)
-	go func() {
-		data, err := b.Fetch(url)
-		ch <- result{data, err}
-	}()
-
-	select {
-	case r := <-ch:
-		return r.data, r.err
-	case <-time.After(timeout):
-		return nil, fmt.Errorf("browser fetch timed out after %v", timeout)
-	}
+	return data, nil
 }
