@@ -59,7 +59,9 @@ type browserSession struct {
 	// Console and network event buffers (used by devtools tools), bounded.
 	consoleLogs ringBuffer[BrowserConsoleEntry]
 	networkLog  ringBuffer[BrowserNetworkEntry]
-	mu          sync.Mutex
+	// snap holds the latest accessibility snapshot refs (browser_snapshot.go).
+	snap *browserSnapshotStore
+	mu   sync.Mutex
 }
 
 // ringBuffer keeps the newest max entries and counts the ones it dropped.
