@@ -195,6 +195,37 @@ Each entry under `agents` accepts these optional harness settings (JSON keys sho
 | `toolResultClearing` | `true` (global) | Clear old large tool results from outgoing requests with a recovery placeholder. Unset inherits the top-level value. |
 | `contextStrategy` | `compact` | How compaction builds the boundary. `compact`: LLM summary. `recall` (experimental): no summarizer call; a deterministic checkpoint (goal, todos, user requests, anchor index, edited files, last assistant text) plus a verbatim tail of recent messages. `hybrid`: a lean LLM summary plus the same checkpoint sections. Empty inherits the top-level `contextStrategy`. With the `session_history` tool available, summaries and checkpoints point the model at it to recover compacted details. |
 
+## Web search (`web_search`)
+
+Pando exposes one web search tool, `web_search`. Brave, Exa and Perplexity are
+its engines; each is configured with the existing `internalTools` keys
+(`braveSearchEnabled`/`braveApiKey`, `exaSearchEnabled`/`exaApiKey`,
+`perplexitySearchEnabled`/`perplexityApiKey`, or the `BRAVE_API_KEY`,
+`EXA_API_KEY`, `PERPLEXITY_API_KEY` environment variables). The tool is
+registered when at least one engine is enabled and has a key.
+
+Parameters: `query` (required), `max_results` (default 8, max 20), `recency`
+(`day`/`week`/`month`/`year`), `domains` (restrict to these sites), `mode`
+(`links`/`answer`, only shown when Perplexity is configured) and `engine`
+(`auto` plus the configured engines, only shown when two or more are configured).
+
+Routing (`engine: auto`):
+
+- `mode: answer` → Perplexity (synthesized answer + citations), else links.
+- links → Brave, then Exa, then Perplexity.
+- An explicit `engine` is tried first; the others stay as fallbacks.
+- When an engine fails, the next configured one is tried and the result says so.
+
+Output is compact: numbered results with title, URL, date and a snippet of at
+most 300 characters (Exa highlights are requested at 1,000 characters). Every
+call asks for permission (`web_search`), as the old per-engine tools did.
+
+The old tool names `brave_search`, `exa_search` and `perplexity_search`
+(Pando <= v1.15) are aliases of `web_search`: old sessions and models that still
+call them keep working, and such a call prefers the engine its name refers to
+(`perplexity_search` keeps answer mode). Their legacy parameters (`count`,
+`num_results`, `freshness`, `search_recency_filter`) are accepted.
+
 ## Provider-native web tools (`nativeServerTools`)
 
 Off by default. When on, the model provider runs web search / web fetch on its
@@ -223,10 +254,10 @@ these calls. Set it at the top level or per agent
   both are set only `allowedDomains` is sent.
 - Anthropic `web_fetch` only fetches URLs already present in the conversation
   and refuses private addresses; Pando's own `fetch` tool stays available.
-- With native web search on for an Anthropic model, Pando's `brave_search`,
-  `exa_search` and `perplexity_search` are not advertised to that agent (one
-  search tool avoids arbitrary picks and double cost; native search ranks better
-  and returns citations). They remain callable by name.
+- With native web search on for an Anthropic model, Pando's own `web_search`
+  tool is not advertised to that agent (one search tool avoids arbitrary picks
+  and double cost; native search ranks better and returns citations). It remains
+  callable by name.
 - Server calls appear in the session as tool calls with a short result summary.
   Turns containing them are stored verbatim (search results carry
   `encrypted_content`, citations carry `encrypted_index`) and replayed unchanged.

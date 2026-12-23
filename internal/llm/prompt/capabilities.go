@@ -121,10 +121,16 @@ func (d *CapabilityDetector) Detect() map[string]bool {
 	return caps
 }
 
-// DetectWebSearchDetails returns detailed web search provider availability.
+// DetectWebSearchDetails returns which web search engines are reachable. The
+// unified web_search tool routes to the engines enabled in config; legacy
+// per-engine tool names (e.g. from an MCP server) still count on their own.
 func (d *CapabilityDetector) DetectWebSearchDetails() (brave, perplexity, exa bool) {
+	hasWebSearch := false
 	for _, tool := range d.tools {
 		lower := strings.ToLower(tool)
+		if lower == "web_search" {
+			hasWebSearch = true
+		}
 		if strings.Contains(lower, "brave_search") {
 			brave = true
 		}
@@ -133,6 +139,18 @@ func (d *CapabilityDetector) DetectWebSearchDetails() (brave, perplexity, exa bo
 		}
 		if strings.Contains(lower, "exa_search") {
 			exa = true
+		}
+	}
+	if hasWebSearch && d.config != nil {
+		for _, e := range d.config.InternalTools.WebSearchEngines() {
+			switch e {
+			case config.WebSearchEngineBrave:
+				brave = true
+			case config.WebSearchEnginePerplexity:
+				perplexity = true
+			case config.WebSearchEngineExa:
+				exa = true
+			}
 		}
 	}
 	return

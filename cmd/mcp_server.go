@@ -358,14 +358,8 @@ func buildMCPServerTools(ctx context.Context, appSvc *app.App) []llmtools.BaseTo
 		if it.FetchEnabled {
 			tools = append(tools, llmtools.NewFetchTool(appSvc.Permissions))
 		}
-		if it.BraveSearchEnabled && strings.TrimSpace(it.BraveAPIKey) != "" {
-			tools = append(tools, llmtools.NewBraveSearchTool(appSvc.Permissions))
-		}
-		if it.PerplexitySearchEnabled && strings.TrimSpace(it.PerplexityAPIKey) != "" {
-			tools = append(tools, llmtools.NewPerplexitySearchTool(appSvc.Permissions))
-		}
-		if it.ExaSearchEnabled && strings.TrimSpace(it.ExaAPIKey) != "" {
-			tools = append(tools, llmtools.NewExaSearchTool(appSvc.Permissions))
+		if len(it.WebSearchEngines()) > 0 {
+			tools = append(tools, llmtools.NewWebSearchTool(appSvc.Permissions))
 		}
 		if it.BrowserEnabled {
 			tools = append(tools,

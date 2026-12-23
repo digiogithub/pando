@@ -67,10 +67,10 @@ func MapToolKind(toolName string) ToolKind {
 	case "read", "view", "ls":
 		return ToolKindRead
 	case "glob", "grep",
-		"c7_resolve_library_id", "c7_get_library_docs",
-		"brave_search", "perplexity_search", "exa_search":
+		"c7_resolve_library_id", "c7_get_library_docs":
 		return ToolKindSearch
-	case "web_search", "web_fetch", "fetch":
+	case "web_search", "web_fetch", "fetch",
+		"brave_search", "perplexity_search", "exa_search": // legacy web_search names
 		return ToolKindFetch
 	case "agent", "task", "todowrite":
 		return ToolKindThink
@@ -128,7 +128,7 @@ func DisplayTitle(toolName string, rawInput interface{}, cwd string) string {
 			return "Fetch " + url
 		}
 		return "Fetch"
-	case "web_search":
+	case "web_search", "brave_search", "perplexity_search", "exa_search":
 		if query := InputString(rawInput, "query"); query != "" {
 			return fmt.Sprintf("%q", query)
 		}

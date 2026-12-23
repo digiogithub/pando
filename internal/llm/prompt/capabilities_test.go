@@ -167,3 +167,20 @@ func TestDetectWebSearchDetailsNone(t *testing.T) {
 	assert.False(t, brave)
 	assert.False(t, perplexity)
 }
+
+func TestDetectWebSearchDetailsUnifiedTool(t *testing.T) {
+	t.Parallel()
+	cfg := &config.Config{InternalTools: config.InternalToolsConfig{
+		BraveSearchEnabled: true, BraveAPIKey: "b",
+		PerplexitySearchEnabled: true, PerplexityAPIKey: "p",
+		ExaSearchEnabled: true, // no key: not configured
+	}}
+	brave, perplexity, exa := NewCapabilityDetector(cfg, nil, []string{"web_search"}).DetectWebSearchDetails()
+	assert.True(t, brave)
+	assert.True(t, perplexity)
+	assert.False(t, exa)
+
+	// Without the web_search tool, config alone does not enable anything.
+	brave, perplexity, exa = NewCapabilityDetector(cfg, nil, []string{"view"}).DetectWebSearchDetails()
+	assert.False(t, brave || perplexity || exa)
+}

@@ -122,10 +122,10 @@ func mapToolKind(toolName string) acpsdk.ToolKind {
 	case "read", "view", "ls":
 		return acpsdk.ToolKindRead
 	case "glob", "grep",
-		"c7_resolve_library_id", "c7_get_library_docs",
-		"brave_search", "perplexity_search", "exa_search":
+		"c7_resolve_library_id", "c7_get_library_docs":
 		return acpsdk.ToolKindSearch
-	case "web_search", "web_fetch", "fetch":
+	case "web_search", "web_fetch", "fetch",
+		"brave_search", "perplexity_search", "exa_search": // legacy web_search names
 		return acpsdk.ToolKindFetch
 	case "agent", "task", "todowrite":
 		return acpsdk.ToolKindThink
@@ -252,7 +252,7 @@ func toolDisplayTitle(toolName string, rawInput interface{}, cwd string) string 
 			return "Fetch " + url
 		}
 		return "Fetch"
-	case "web_search":
+	case "web_search", "brave_search", "perplexity_search", "exa_search":
 		if query := toolInputString(rawInput, "query"); query != "" {
 			return fmt.Sprintf("%q", query)
 		}

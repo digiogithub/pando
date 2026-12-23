@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"strings"
 
 	"github.com/digiogithub/pando/internal/config"
 	"github.com/digiogithub/pando/internal/history"
@@ -154,14 +153,8 @@ func CoderAgentTools(
 		if it.FetchEnabled {
 			otherTools = append(otherTools, tools.NewFetchTool(permissions))
 		}
-		if it.BraveSearchEnabled && strings.TrimSpace(it.BraveAPIKey) != "" {
-			otherTools = append(otherTools, tools.NewBraveSearchTool(permissions))
-		}
-		if it.PerplexitySearchEnabled && strings.TrimSpace(it.PerplexityAPIKey) != "" {
-			otherTools = append(otherTools, tools.NewPerplexitySearchTool(permissions))
-		}
-		if it.ExaSearchEnabled && strings.TrimSpace(it.ExaAPIKey) != "" {
-			otherTools = append(otherTools, tools.NewExaSearchTool(permissions))
+		if len(it.WebSearchEngines()) > 0 {
+			otherTools = append(otherTools, tools.NewWebSearchTool(permissions))
 		}
 		if it.SourcegraphEnabled {
 			otherTools = append(otherTools, tools.NewSourcegraphTool())
@@ -277,7 +270,7 @@ func CoderAgentToolsWithMesnada(
 		}
 	} else {
 		// CoderAgentTools already includes MCP server tools and internal tools
-		// (Google/Brave/Perplexity/Context7/Browser), so we skip adding them again below.
+		// (web_search/Context7/Browser), so we skip adding them again below.
 		baseTools = CoderAgentTools(
 			permissions,
 			history,
@@ -295,14 +288,8 @@ func CoderAgentToolsWithMesnada(
 			if it.FetchEnabled {
 				baseTools = append(baseTools, tools.NewFetchTool(permissions))
 			}
-			if it.BraveSearchEnabled && strings.TrimSpace(it.BraveAPIKey) != "" {
-				baseTools = append(baseTools, tools.NewBraveSearchTool(permissions))
-			}
-			if it.PerplexitySearchEnabled && strings.TrimSpace(it.PerplexityAPIKey) != "" {
-				baseTools = append(baseTools, tools.NewPerplexitySearchTool(permissions))
-			}
-			if it.ExaSearchEnabled && strings.TrimSpace(it.ExaAPIKey) != "" {
-				baseTools = append(baseTools, tools.NewExaSearchTool(permissions))
+			if len(it.WebSearchEngines()) > 0 {
+				baseTools = append(baseTools, tools.NewWebSearchTool(permissions))
 			}
 			if it.SourcegraphEnabled {
 				baseTools = append(baseTools, tools.NewSourcegraphTool())
@@ -483,9 +470,7 @@ func DesignTools(permissions permission.Service) []tools.BaseTool {
 // advertised when the agent's model runs a provider-native web search (see
 // provider.NativeWebSearchActive); dispatch still finds them by name.
 var nativeSearchDuplicates = map[string]bool{
-	tools.BraveSearchToolName:      true,
-	tools.ExaSearchToolName:        true,
-	tools.PerplexitySearchToolName: true,
+	tools.WebSearchToolName: true,
 }
 
 // withoutNativeDuplicateTools drops Pando's search tools from the advertised

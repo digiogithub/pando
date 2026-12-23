@@ -8,224 +8,99 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
-
-	"github.com/digiogithub/pando/internal/config"
-	"github.com/digiogithub/pando/internal/logging"
-	"github.com/digiogithub/pando/internal/permission"
 )
 
-const (
-	BraveSearchToolName        = "brave_search"
-	braveSearchAPIURL          = "https://api.search.brave.com/res/v1/web/search"
-	braveSearchToolDescription = `Search the web using Brave Search API.
+// braveSearchAPIURL is a variable so tests can point the backend at a fake.
+var braveSearchAPIURL = "https://api.search.brave.com/res/v1/web/search"
 
-WHEN TO USE THIS TOOL:
-- Use when you need up-to-date web search results
-- Good alternative to Google Search with privacy-focused results
-- Includes community discussions (Reddit, forums) in results
+// braveFreshness maps web_search recency values onto Brave's freshness codes.
+var braveFreshness = map[string]string{"day": "pd", "week": "pw", "month": "pm", "year": "py"}
 
-HOW TO USE:
-- Provide a search query
-- Use 'freshness' to filter by date (pd=past day, pw=past week, pm=past month, py=past year)
-- Use 'count' to control number of results (1-20)
-- Use 'country' for region-specific results
-
-REQUIREMENTS:
-- Requires BRAVE_API_KEY to be configured
-- Set via env var or in the internalTools section of config`
-)
-
-type braveSearchTool struct {
-	client      *http.Client
-	permissions permission.Service
-}
-
-func NewBraveSearchTool(permissions permission.Service) BaseTool {
-	return &braveSearchTool{
-		client:      &http.Client{Timeout: 30 * time.Second},
-		permissions: permissions,
-	}
-}
-
-func (t *braveSearchTool) Info() ToolInfo {
-	return ToolInfo{
-		Name:        BraveSearchToolName,
-		Description: braveSearchToolDescription,
-		Parameters: map[string]any{
-			"query": map[string]any{
-				"type":        "string",
-				"description": "The search query string",
-			},
-			"count": map[string]any{
-				"type":        "number",
-				"description": "Number of results to return (1-20, default: 10)",
-			},
-			"offset": map[string]any{
-				"type":        "number",
-				"description": "Pagination offset (default: 0)",
-			},
-			"country": map[string]any{
-				"type":        "string",
-				"description": "Country code for results (e.g. 'US', 'GB')",
-			},
-			"search_lang": map[string]any{
-				"type":        "string",
-				"description": "Language code for search (e.g. 'en', 'es')",
-			},
-			"safesearch": map[string]any{
-				"type":        "string",
-				"description": "SafeSearch level",
-				"enum":        []string{"strict", "moderate", "off"},
-			},
-			"freshness": map[string]any{
-				"type":        "string",
-				"description": "Time filter: pd (past day), pw (past week), pm (past month), py (past year)",
-				"enum":        []string{"pd", "pw", "pm", "py"},
-			},
-		},
-		Required: []string{"query"},
-	}
-}
-
-func (t *braveSearchTool) Run(ctx context.Context, call ToolCall) (ToolResponse, error) {
-	var params struct {
-		Query      string `json:"query"`
-		Count      int    `json:"count"`
-		Offset     int    `json:"offset"`
-		Country    string `json:"country"`
-		SearchLang string `json:"search_lang"`
-		SafeSearch string `json:"safesearch"`
-		Freshness  string `json:"freshness"`
-	}
-	if err := DecodeToolInput(call.Input, &params); err != nil {
-		return NewTextErrorResponse("Failed to parse parameters: " + err.Error()), nil
-	}
-	if strings.TrimSpace(params.Query) == "" {
-		return NewTextErrorResponse("query parameter is required"), nil
-	}
-
-	cfg := config.Get()
-	if cfg == nil || strings.TrimSpace(cfg.InternalTools.BraveAPIKey) == "" {
-		return NewTextErrorResponse("Brave Search not configured: set BRAVE_API_KEY (or PANDO_BRAVE_API_KEY) environment variable"), nil
-	}
-
-	sessionID, messageID := GetContextValues(ctx)
-	if sessionID == "" || messageID == "" {
-		return ToolResponse{}, fmt.Errorf("session ID and message ID are required")
-	}
-
-	p := t.permissions.Request(permission.CreatePermissionRequest{
-		SessionID:   sessionID,
-		Path:        config.WorkingDirectory(),
-		ToolName:    BraveSearchToolName,
-		Action:      "web_search",
-		Description: fmt.Sprintf("Search Brave for: %s", params.Query),
-		Params:      params,
-	})
-	if !p {
-		return ToolResponse{}, permission.ErrorPermissionDenied
-	}
-
-	logging.Debug("brave_search tool called", "query", params.Query)
-
+// braveSearch is the Brave Search backend of web_search.
+func braveSearch(ctx context.Context, client *http.Client, apiKey string, req webSearchRequest) (*webSearchResult, error) {
 	q := url.Values{}
-	q.Set("q", params.Query)
-	if params.Count >= 1 && params.Count <= 20 {
-		q.Set("count", fmt.Sprint(params.Count))
-	}
-	if params.Offset > 0 {
-		q.Set("offset", fmt.Sprint(params.Offset))
-	}
-	if params.Country != "" {
-		q.Set("country", params.Country)
-	}
-	if params.SearchLang != "" {
-		q.Set("search_lang", params.SearchLang)
-	}
-	switch params.SafeSearch {
-	case "strict", "moderate", "off":
-		q.Set("safesearch", params.SafeSearch)
-	}
-	switch params.Freshness {
-	case "pd", "pw", "pm", "py":
-		q.Set("freshness", params.Freshness)
+	q.Set("q", req.Query+siteOperators(req.Domains))
+	q.Set("count", fmt.Sprint(min(req.MaxResults, 20)))
+	if f, ok := braveFreshness[req.Recency]; ok {
+		q.Set("freshness", f)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, "GET", braveSearchAPIURL+"?"+q.Encode(), nil)
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, braveSearchAPIURL+"?"+q.Encode(), nil)
 	if err != nil {
-		return ToolResponse{}, fmt.Errorf("failed to create request: %w", err)
+		return nil, fmt.Errorf("create request: %w", err)
 	}
-	req.Header.Set("X-Subscription-Token", cfg.InternalTools.BraveAPIKey)
-	req.Header.Set("Accept", "application/json")
+	httpReq.Header.Set("X-Subscription-Token", apiKey)
+	httpReq.Header.Set("Accept", "application/json")
 
-	resp, err := t.client.Do(req)
+	body, err := doSearchRequest(client, httpReq)
 	if err != nil {
-		return ToolResponse{}, fmt.Errorf("request failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 5*1024*1024))
-	if err != nil {
-		return NewTextErrorResponse("Failed to read response: " + err.Error()), nil
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		return NewTextErrorResponse(fmt.Sprintf("Brave Search API error %d: %s", resp.StatusCode, string(body))), nil
+		return nil, err
 	}
 
 	var result struct {
-		Query struct {
-			Original string `json:"original"`
-		} `json:"query"`
 		Web struct {
 			Results []struct {
 				Title       string `json:"title"`
 				URL         string `json:"url"`
 				Description string `json:"description"`
 				PageAge     string `json:"page_age"`
+				Age         string `json:"age"`
 			} `json:"results"`
 		} `json:"web"`
-		Discussions struct {
-			Results []struct {
-				Title string `json:"title"`
-				URL   string `json:"url"`
-			} `json:"results"`
-		} `json:"discussions"`
 	}
 	if err := json.Unmarshal(body, &result); err != nil {
-		return NewTextErrorResponse("Failed to parse Brave Search response: " + err.Error()), nil
+		return nil, fmt.Errorf("parse response: %w", err)
 	}
 
-	if len(result.Web.Results) == 0 {
-		return NewTextResponse(fmt.Sprintf("No results found for: %s", params.Query)), nil
+	out := &webSearchResult{}
+	for _, item := range result.Web.Results {
+		date := item.PageAge
+		if date == "" {
+			date = item.Age
+		}
+		out.Items = append(out.Items, webSearchItem{
+			Title:   item.Title,
+			URL:     item.URL,
+			Date:    date,
+			Snippet: item.Description,
+		})
 	}
+	return out, nil
+}
 
-	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("## Brave Search: %s\n\n", params.Query))
-
-	for i, item := range result.Web.Results {
-		sb.WriteString(fmt.Sprintf("### %d. %s\n", i+1, item.Title))
-		sb.WriteString(fmt.Sprintf("**URL:** %s\n", item.URL))
-		if item.PageAge != "" {
-			sb.WriteString(fmt.Sprintf("**Age:** %s\n", item.PageAge))
-		}
-		if item.Description != "" {
-			sb.WriteString(item.Description + "\n")
-		}
-		sb.WriteString("\n---\n\n")
+// siteOperators turns a domain filter into search-engine site: operators.
+func siteOperators(domains []string) string {
+	switch len(domains) {
+	case 0:
+		return ""
+	case 1:
+		return " site:" + domains[0]
 	}
-
-	if len(result.Discussions.Results) > 0 {
-		sb.WriteString("### Discussions:\n")
-		limit := 3
-		if len(result.Discussions.Results) < limit {
-			limit = len(result.Discussions.Results)
-		}
-		for _, d := range result.Discussions.Results[:limit] {
-			sb.WriteString(fmt.Sprintf("- [%s](%s)\n", d.Title, d.URL))
-		}
+	parts := make([]string, len(domains))
+	for i, d := range domains {
+		parts[i] = "site:" + d
 	}
+	return " (" + strings.Join(parts, " OR ") + ")"
+}
 
-	return NewTextResponse(sb.String()), nil
+// doSearchRequest runs req and returns the body of a 200 response. Any other
+// status is an error so web_search can fall back to the next engine.
+func doSearchRequest(client *http.Client, req *http.Request) ([]byte, error) {
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("request failed: %w", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 5*1024*1024))
+	if err != nil {
+		return nil, fmt.Errorf("read response: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		msg := strings.TrimSpace(string(body))
+		if len(msg) > 300 {
+			msg = msg[:300] + "..."
+		}
+		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, msg)
+	}
+	return body, nil
 }

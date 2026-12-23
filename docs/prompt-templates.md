@@ -107,9 +107,9 @@ All templates have access to the `PromptData` struct:
 | `HasRemembrances` | bool | Remembrances tools available |
 | `HasOrchestration` | bool | Mesnada orchestration available |
 | `HasWebSearch` | bool | Web search tools available |
-| `HasBraveSearch` | bool | Brave search specifically |
-| `HasPerplexity` | bool | Perplexity search specifically |
-| `HasExaSearch` | bool | Exa search specifically |
+| `HasBraveSearch` | bool | Brave engine configured for `web_search` (or a `brave_search` MCP tool) |
+| `HasPerplexity` | bool | Perplexity engine configured (enables `web_search` answer mode) |
+| `HasExaSearch` | bool | Exa engine configured for `web_search` (or an `exa_search` MCP tool) |
 | `HasCodeIndexing` | bool | Code indexing tools available |
 | `HasLSP` | bool | LSP diagnostics available |
 | `HasSkills` | bool | Skills system available |

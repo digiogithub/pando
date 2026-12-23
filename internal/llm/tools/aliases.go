@@ -57,6 +57,16 @@ var crossModelAliases = map[string]string{
 	"todo_write":                  "TodoWrite",
 	"todowrite":                   "TodoWrite",
 
+	// Web search: the per-engine tools of Pando <= v1.15 and common names
+	// from other harnesses. web_search reads the original name to prefer the
+	// engine a legacy call asked for.
+	"brave_search":      WebSearchToolName,
+	"exa_search":        WebSearchToolName,
+	"perplexity_search": WebSearchToolName,
+	"google_search":     WebSearchToolName,
+	"search_web":        WebSearchToolName,
+	"websearch":         WebSearchToolName,
+
 	// Directory listing
 	"list_directory": "ls",
 	"list_dir":       "ls",

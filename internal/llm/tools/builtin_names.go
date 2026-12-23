@@ -75,9 +75,10 @@ var builtinToolNames = map[string]struct{}{
 
 	// Internal web / search / docs tools.
 	FetchToolName:            {},
-	BraveSearchToolName:      {},
-	PerplexitySearchToolName: {},
-	ExaSearchToolName:        {},
+	WebSearchToolName:        {},
+	BraveSearchToolName:      {}, // legacy alias of web_search
+	PerplexitySearchToolName: {}, // legacy alias of web_search
+	ExaSearchToolName:        {}, // legacy alias of web_search
 	SourcegraphToolName:      {},
 	Context7ResolveToolName:  {},
 	Context7DocsToolName:     {},

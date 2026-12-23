@@ -55,7 +55,7 @@ When the task needs knowledge that is not in the repository or the KB, you
   `c7_get_library_docs` to pull current, version-accurate documentation and usage
   patterns. Prefer Context7 over memory for any third-party API surface.
 - **General/unknown facts, current events, error messages, release notes** → use
-  web search (`brave_search`, `exa_search`, or `perplexity_search`) and fetch the
+  `web_search` (`mode: "answer"` for a synthesized answer when available) and fetch the
   most relevant sources (`fetch`) to read them. Cross-check more than one source
   for anything load-bearing.
 - **Frontend / web UI work** (rendering, layout, DOM, console errors, visual

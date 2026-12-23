@@ -166,8 +166,13 @@ export default function InternalToolsSettings() {
           </Field>
         </ToolCard>
 
+        <p className="settings-page-description">
+          Brave, Perplexity and Exa are engines of the single <code>web_search</code> tool. It uses the configured ones
+          (Brave first, then Exa; answer mode prefers Perplexity) and falls back to the next engine on errors.
+        </p>
+
         <ToolCard
-          title="Brave Search"
+          title="Web search · Brave"
           enabled={config.braveSearchEnabled}
           status={configStatus(config.braveSearchEnabled, config.braveApiKey)}
           onToggle={(v) => updateField('braveSearchEnabled', v)}
@@ -176,7 +181,7 @@ export default function InternalToolsSettings() {
         </ToolCard>
 
         <ToolCard
-          title="Perplexity"
+          title="Web search · Perplexity (answer mode)"
           enabled={config.perplexitySearchEnabled}
           status={configStatus(config.perplexitySearchEnabled, config.perplexityApiKey)}
           onToggle={(v) => updateField('perplexitySearchEnabled', v)}
@@ -185,7 +190,7 @@ export default function InternalToolsSettings() {
         </ToolCard>
 
         <ToolCard
-          title="Exa AI Search"
+          title="Web search · Exa"
           enabled={config.exaSearchEnabled}
           status={configStatus(config.exaSearchEnabled, config.exaApiKey)}
           onToggle={(v) => updateField('exaSearchEnabled', v)}

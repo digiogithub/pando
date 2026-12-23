@@ -3092,7 +3092,7 @@ func buildInternalToolsSection(cfg *config.Config) settings.Section {
 			Value: fmt.Sprint(it.FetchMaxSizeMB),
 		},
 		{
-			Label: "Brave Search Enabled",
+			Label: "Web Search: Brave Enabled",
 			Key:   "internalTools.braveSearchEnabled",
 			Type:  settings.FieldToggle,
 			Value: boolString(it.BraveSearchEnabled),
@@ -3105,7 +3105,7 @@ func buildInternalToolsSection(cfg *config.Config) settings.Section {
 			Masked: true,
 		},
 		{
-			Label: "Perplexity Search Enabled",
+			Label: "Web Search: Perplexity Enabled (answer mode)",
 			Key:   "internalTools.perplexitySearchEnabled",
 			Type:  settings.FieldToggle,
 			Value: boolString(it.PerplexitySearchEnabled),
@@ -3118,7 +3118,7 @@ func buildInternalToolsSection(cfg *config.Config) settings.Section {
 			Masked: true,
 		},
 		{
-			Label: "Exa Search Enabled",
+			Label: "Web Search: Exa Enabled",
 			Key:   "internalTools.exaSearchEnabled",
 			Type:  settings.FieldToggle,
 			Value: boolString(it.ExaSearchEnabled),

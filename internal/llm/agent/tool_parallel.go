@@ -32,7 +32,7 @@ const parallelToolCallsEnv = "PANDO_PARALLEL_TOOL_CALLS"
 //   - never asks for permission or asks the user anything (prompts must stay
 //     sequential: the UIs show one at a time).
 //
-// That last rule is why fetch, the web searches (brave, exa, perplexity),
+// That last rule is why fetch, web_search,
 // Context7 and Sourcegraph are not listed: each one raises a permission
 // request on every call. MCP tools are never parallel either, for the same
 // reason (mcpTool.Run always requests permission), whatever their

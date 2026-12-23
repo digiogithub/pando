@@ -144,9 +144,9 @@ func delegationFields() []Field {
 func toolsDoc(s *Settings) *Doc {
 	return newDoc(s, client.PathConfigTools,
 		Group{Title: "Fetch", Fields: []Field{sw("fetchEnabled", "Enabled", ""), num("fetchMaxSizeMB", "Max response size (MB)", "")}},
-		Group{Title: "Brave Search", Fields: []Field{sw("braveSearchEnabled", "Enabled", ""), secret("braveApiKey", "API key", "Enter Brave Search API key…")}},
-		Group{Title: "Perplexity", Fields: []Field{sw("perplexitySearchEnabled", "Enabled", ""), secret("perplexityApiKey", "API key", "Enter Perplexity API key…")}},
-		Group{Title: "Exa", Fields: []Field{sw("exaSearchEnabled", "Enabled", ""), secret("exaApiKey", "API key", "Enter Exa API key…")}},
+		Group{Title: "Web search · Brave", Desc: "Brave, Perplexity and Exa are engines of the single web_search tool. It uses the configured ones (Brave first, then Exa; answer mode prefers Perplexity) and falls back to the next on errors.", Fields: []Field{sw("braveSearchEnabled", "Enabled", ""), secret("braveApiKey", "API key", "Enter Brave Search API key…")}},
+		Group{Title: "Web search · Perplexity (answer mode)", Fields: []Field{sw("perplexitySearchEnabled", "Enabled", ""), secret("perplexityApiKey", "API key", "Enter Perplexity API key…")}},
+		Group{Title: "Web search · Exa", Fields: []Field{sw("exaSearchEnabled", "Enabled", ""), secret("exaApiKey", "API key", "Enter Exa API key…")}},
 		Group{Title: "Sourcegraph", Fields: []Field{sw("sourcegraphEnabled", "Enabled", ""), secret("sourcegraphToken", "Access token (optional — uses public API if empty)", "")}},
 		Group{Title: "Context7 (Library Docs)", Fields: []Field{sw("context7Enabled", "Enabled", "")}},
 		Group{Title: "Browser (Chrome DevTools)", Fields: []Field{

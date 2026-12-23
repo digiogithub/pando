@@ -8,12 +8,11 @@ import (
 	"github.com/digiogithub/pando/internal/llm/tools"
 )
 
-
 func TestWithoutNativeDuplicateTools(t *testing.T) {
 	prev := config.Get()
 	t.Cleanup(func() { config.SetForTests(prev) })
 	list := []tools.BaseTool{
-		tools.NewBraveSearchTool(nil), tools.NewExaSearchTool(nil), tools.NewPerplexitySearchTool(nil), tools.NewFetchTool(nil),
+		tools.NewWebSearchTool(nil), tools.NewFetchTool(nil),
 	}
 	claude := models.Model{APIModel: "claude-opus-5-5", Provider: models.ProviderAnthropic}
 

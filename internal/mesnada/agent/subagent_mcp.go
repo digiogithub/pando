@@ -26,7 +26,7 @@ type PandoMCPServerEntry struct {
 // BuildSubagentMCPConfig builds the canonical MCP config to inject into subagents.
 //
 // It always adds pando itself as a stdio MCP server, which exposes:
-// remembrances, mesnada orchestration, fetch, web search (Google/Brave/Perplexity/Exa),
+// remembrances, mesnada orchestration, fetch, web_search (Brave/Perplexity/Exa engines),
 // and browser/Chrome DevTools tools.
 //
 // On top of that every MCP server configured in pando is forwarded to the
