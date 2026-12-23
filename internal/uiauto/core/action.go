@@ -1,6 +1,9 @@
 package core
 
-import "context"
+import (
+	"context"
+	"strings"
+)
 
 // ActionKind enumerates the semantic actions that can be performed on an
 // Element, either natively (through the accessibility backend) or, as a
@@ -44,6 +47,39 @@ type PhysicalInput interface {
 	TypeText(s string) error
 	PressKey(key string) error
 	Scroll(x, y, amount int) error
+}
+
+// Mouse button names accepted by PhysicalMouse.
+const (
+	MouseButtonLeft   = "left"
+	MouseButtonRight  = "right"
+	MouseButtonMiddle = "middle"
+)
+
+// NormalizeMouseButton lowercases and validates a mouse button name; ""
+// means left. Unknown names yield INVALID_ARGS.
+func NormalizeMouseButton(b string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(b)) {
+	case "", MouseButtonLeft:
+		return MouseButtonLeft, nil
+	case MouseButtonRight:
+		return MouseButtonRight, nil
+	case MouseButtonMiddle:
+		return MouseButtonMiddle, nil
+	}
+	return "", NewInvalidArgsError(`button must be "left", "right" or "middle"`)
+}
+
+// PhysicalMouse is an optional extension of PhysicalInput implemented by
+// backends that can press non-left buttons, multi-click and drag. Callers
+// must type-assert; a PhysicalInput without it supports only left single
+// clicks via PhysicalInput.Click.
+type PhysicalMouse interface {
+	// ClickButton clicks button ("left"/"right"/"middle", already
+	// normalized) clicks times (1 or 2) at (x,y).
+	ClickButton(x, y int, button string, clicks int) error
+	// Drag presses button at (x1,y1), moves to (x2,y2) and releases.
+	Drag(x1, y1, x2, y2 int, button string) error
 }
 
 // ActionResult reports how an action was ultimately carried out.

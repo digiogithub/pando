@@ -2032,6 +2032,9 @@ func buildImageToolResult(model models.Model, toolCall message.ToolCall, resp to
 		data, mime, meta = out, outMIME, m
 	}
 	placeholder := fmt.Sprintf("[image %dx%d %s]", meta.Width, meta.Height, mimeShort(mime))
+	if c := strings.TrimSpace(resp.Caption); c != "" {
+		placeholder += "\n" + c
+	}
 	return message.ToolResult{
 		ToolCallID: toolCall.ID,
 		Name:       toolCall.Name,

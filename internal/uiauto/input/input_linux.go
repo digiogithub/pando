@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"sync"
+	"time"
 	"unicode/utf16"
 
 	"github.com/digiogithub/pando/internal/uiauto/core"
@@ -121,6 +122,8 @@ const (
 	x11MotionNotify  = 6
 
 	x11ButtonLeft     = 1
+	x11ButtonMiddle   = 2
+	x11ButtonRight    = 3
 	x11ButtonScrollUp = 4
 	x11ButtonScrollDn = 5
 )
@@ -221,6 +224,71 @@ func (x *x11Input) Click(px, py int) error {
 		return core.NewActionFailedError("XTestFakeInput button press failed: " + err.Error())
 	}
 	if err := x.fake(x11ButtonRelease, x11ButtonLeft, 0, 0); err != nil {
+		return core.NewActionFailedError("XTestFakeInput button release failed: " + err.Error())
+	}
+	return nil
+}
+
+func x11ButtonFor(button string) byte {
+	switch button {
+	case core.MouseButtonRight:
+		return x11ButtonRight
+	case core.MouseButtonMiddle:
+		return x11ButtonMiddle
+	}
+	return x11ButtonLeft
+}
+
+// ClickButton implements core.PhysicalMouse.
+func (x *x11Input) ClickButton(px, py int, button string, clicks int) error {
+	if clicks < 1 {
+		clicks = 1
+	}
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if err := x.connect(); err != nil {
+		return err
+	}
+	defer x.close()
+	if err := x.fake(x11MotionNotify, 0, int16(px), int16(py)); err != nil {
+		return core.NewActionFailedError("XTestFakeInput motion failed: " + err.Error())
+	}
+	b := x11ButtonFor(button)
+	for i := 0; i < clicks; i++ {
+		if err := x.fake(x11ButtonPress, b, 0, 0); err != nil {
+			return core.NewActionFailedError("XTestFakeInput button press failed: " + err.Error())
+		}
+		if err := x.fake(x11ButtonRelease, b, 0, 0); err != nil {
+			return core.NewActionFailedError("XTestFakeInput button release failed: " + err.Error())
+		}
+	}
+	return nil
+}
+
+// Drag implements core.PhysicalMouse.
+func (x *x11Input) Drag(x1, y1, x2, y2 int, button string) error {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if err := x.connect(); err != nil {
+		return err
+	}
+	defer x.close()
+	b := x11ButtonFor(button)
+	if err := x.fake(x11MotionNotify, 0, int16(x1), int16(y1)); err != nil {
+		return core.NewActionFailedError("XTestFakeInput motion failed: " + err.Error())
+	}
+	if err := x.fake(x11ButtonPress, b, 0, 0); err != nil {
+		return core.NewActionFailedError("XTestFakeInput button press failed: " + err.Error())
+	}
+	time.Sleep(dragPause)
+	for _, pt := range dragPoints(x1, y1, x2, y2) {
+		if err := x.fake(x11MotionNotify, 0, int16(pt[0]), int16(pt[1])); err != nil {
+			_ = x.fake(x11ButtonRelease, b, 0, 0)
+			return core.NewActionFailedError("XTestFakeInput motion failed: " + err.Error())
+		}
+		time.Sleep(dragPause)
+	}
+	if err := x.fake(x11ButtonRelease, b, 0, 0); err != nil {
 		return core.NewActionFailedError("XTestFakeInput button release failed: " + err.Error())
 	}
 	return nil
@@ -528,6 +596,56 @@ func (p *portalInput) Click(x, y int) error {
 		return err
 	}
 	return p.call("NotifyPointerButton", int32(btnLeft), uint32(0))
+}
+
+func portalButtonFor(button string) int32 {
+	switch button {
+	case core.MouseButtonRight:
+		return 0x111 // BTN_RIGHT
+	case core.MouseButtonMiddle:
+		return 0x112 // BTN_MIDDLE
+	}
+	return 0x110 // BTN_LEFT
+}
+
+// ClickButton implements core.PhysicalMouse.
+func (p *portalInput) ClickButton(x, y int, button string, clicks int) error {
+	if clicks < 1 {
+		clicks = 1
+	}
+	if err := p.MoveMouse(x, y); err != nil {
+		return err
+	}
+	b := portalButtonFor(button)
+	for i := 0; i < clicks; i++ {
+		if err := p.call("NotifyPointerButton", b, uint32(1)); err != nil {
+			return err
+		}
+		if err := p.call("NotifyPointerButton", b, uint32(0)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Drag implements core.PhysicalMouse.
+func (p *portalInput) Drag(x1, y1, x2, y2 int, button string) error {
+	if err := p.MoveMouse(x1, y1); err != nil {
+		return err
+	}
+	b := portalButtonFor(button)
+	if err := p.call("NotifyPointerButton", b, uint32(1)); err != nil {
+		return err
+	}
+	time.Sleep(dragPause)
+	for _, pt := range dragPoints(x1, y1, x2, y2) {
+		if err := p.MoveMouse(pt[0], pt[1]); err != nil {
+			_ = p.call("NotifyPointerButton", b, uint32(0))
+			return err
+		}
+		time.Sleep(dragPause)
+	}
+	return p.call("NotifyPointerButton", b, uint32(0))
 }
 
 func (p *portalInput) Scroll(x, y, amount int) error {

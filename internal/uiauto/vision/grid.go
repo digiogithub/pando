@@ -32,9 +32,9 @@ type GridOptions struct {
 // pixel-coordinate axis labels overlaid every Step pixels, to help a
 // vision-capable model translate what it sees into the (x,y) arguments
 // desktop_click_at expects. img itself is never mutated. The overlay is
-// drawn in real (unscaled) image coordinates, so labels always read the
-// same pixel coordinates a subsequent desktop_click_at call should use --
-// draw it before any resize step in the screenshot pipeline.
+// drawn in the image's own pixel coordinates, so labels read the
+// coordinates desktop_click_at accepts by default (screenshot space) --
+// Manager.CaptureScreenshot draws it after the single downscale step.
 func DrawGrid(img image.Image, opts GridOptions) image.Image {
 	step := opts.Step
 	if step <= 0 {

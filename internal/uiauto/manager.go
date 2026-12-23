@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"image/png"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -126,6 +127,11 @@ type Manager struct {
 	capabilities core.Capabilities
 	physicalCaps core.Capabilities
 	screenCaps   core.Capabilities
+
+	// lastShot is the geometry of the most recent Screenshot, used to
+	// convert screenshot-space coordinates back to screen pixels.
+	shotMu   sync.Mutex
+	lastShot *ScreenshotInfo
 
 	// inert mirrors Options.Inert: the Manager must not reach the OS
 	// through the side channels that bypass osBackend either -- physical
@@ -820,16 +826,51 @@ func (m *Manager) validateCoordinates(x, y int) error {
 	return vision.ValidateCoordinates(x, y, bounds)
 }
 
-// ClickAt performs a raw, ref-less coordinate click via physical input,
-// bypassing the accessibility tree entirely -- the action path a model
-// uses after looking at a (optionally grid-annotated) desktop_screenshot
-// and picking a point. It is gated on Options.AllowPhysicalInput (the
-// same knob that gates every other physical-input fallback) and validates
-// (x,y) against the real display bounds before anything reaches the OS.
-// The caller (internal/llm/tools/desktop_click_at.go) is responsible for
-// the permission.Service prompt and for marking the response
-// "source":"vision".
+// ClickOptions refines a coordinate click. The zero value is a single
+// left click.
+type ClickOptions struct {
+	// Button is "left" (default), "right" or "middle".
+	Button string
+	// Clicks is 1 (default) or 2.
+	Clicks int
+	// DragTo, when non-nil, turns the action into a press at (x,y), a move
+	// to *DragTo and a release (Clicks must be 1).
+	DragTo *[2]int
+}
+
+// ClickAt performs a raw, ref-less single left click at real screen pixel
+// coordinates. See ClickAtWith.
 func (m *Manager) ClickAt(ctx context.Context, x, y int) (*core.ActionResult, error) {
+	return m.ClickAtWith(ctx, x, y, ClickOptions{})
+}
+
+// ClickAtWith performs a raw, ref-less coordinate click (optionally
+// right/middle, double, or a drag) via physical input, bypassing the
+// accessibility tree entirely -- the action path a model uses after
+// looking at a desktop_screenshot and picking a point. (x,y) and
+// opts.DragTo are REAL screen pixels (use ImageToScreen to convert from
+// screenshot space). It is gated on Options.AllowPhysicalInput and
+// validates the points against the real display bounds before anything
+// reaches the OS. Non-default buttons, double clicks and drags need a
+// backend implementing core.PhysicalMouse; otherwise
+// PLATFORM_NOT_SUPPORTED is returned. The caller (internal/llm/tools/
+// desktop_click_at.go) handles the permission prompt and marks the
+// response "source":"vision".
+func (m *Manager) ClickAtWith(ctx context.Context, x, y int, opts ClickOptions) (*core.ActionResult, error) {
+	button, err := core.NormalizeMouseButton(opts.Button)
+	if err != nil {
+		return nil, err
+	}
+	clicks := opts.Clicks
+	if clicks == 0 {
+		clicks = 1
+	}
+	if clicks != 1 && clicks != 2 {
+		return nil, core.NewInvalidArgsError("clicks must be 1 or 2")
+	}
+	if opts.DragTo != nil && clicks != 1 {
+		return nil, core.NewInvalidArgsError("a drag cannot be combined with clicks=2")
+	}
 	if !m.opts.AllowPhysicalInput {
 		return nil, core.NewPolicyDeniedError("coordinate actions require DesktopAllowPhysicalInput to be enabled in the desktop policy")
 	}
@@ -839,8 +880,31 @@ func (m *Manager) ClickAt(ctx context.Context, x, y int) (*core.ActionResult, er
 	if err := m.validateCoordinates(x, y); err != nil {
 		return nil, err
 	}
-	if err := m.physical.Click(x, y); err != nil {
-		return nil, core.NewActionFailedError(fmt.Sprintf("physical click at (%d,%d) failed: %s", x, y, err.Error()))
+	if opts.DragTo != nil {
+		if err := m.validateCoordinates(opts.DragTo[0], opts.DragTo[1]); err != nil {
+			return nil, err
+		}
+		pm, ok := m.physical.(core.PhysicalMouse)
+		if !ok {
+			return nil, core.NewPlatformNotSupportedError("drag is not supported by the physical input backend on this platform/session")
+		}
+		if err := pm.Drag(x, y, opts.DragTo[0], opts.DragTo[1], button); err != nil {
+			return nil, core.NewActionFailedError(fmt.Sprintf("physical drag (%d,%d)->(%d,%d) failed: %s", x, y, opts.DragTo[0], opts.DragTo[1], err.Error()))
+		}
+		return &core.ActionResult{Method: "physical", Action: core.Action{Kind: core.ActionInvoke}}, nil
+	}
+	if button == core.MouseButtonLeft && clicks == 1 {
+		if err := m.physical.Click(x, y); err != nil {
+			return nil, core.NewActionFailedError(fmt.Sprintf("physical click at (%d,%d) failed: %s", x, y, err.Error()))
+		}
+	} else {
+		pm, ok := m.physical.(core.PhysicalMouse)
+		if !ok {
+			return nil, core.NewPlatformNotSupportedError("right/middle/double click is not supported by the physical input backend on this platform/session")
+		}
+		if err := pm.ClickButton(x, y, button, clicks); err != nil {
+			return nil, core.NewActionFailedError(fmt.Sprintf("physical %s click x%d at (%d,%d) failed: %s", button, clicks, x, y, err.Error()))
+		}
 	}
 	return &core.ActionResult{Method: "physical", Action: core.Action{Kind: core.ActionInvoke}}, nil
 }
@@ -909,55 +973,152 @@ func (m *Manager) parseScreenshotTarget(target string) (screen.Target, error) {
 	return screen.Target{}, core.NewInvalidArgsError("unrecognized screenshot target " + strconv.Quote(target))
 }
 
-// Screenshot captures target ("screen" (default), "window:<id>", or a
-// qualified element ref meaning "crop to its bounds") via
-// internal/uiauto/screen, honors Options.ScreenshotScale, encodes the
-// result as PNG, and passes it through the shared internal/imageopt
-// pipeline exactly as the other image-producing tools do (see
-// internal/llm/tools/browser_screenshot.go, image_crop.go). When grid is
-// true, a light coordinate grid + axis labels (internal/uiauto/vision.
-// DrawGrid) is overlaid before any scaling, so labels always read real,
-// unscaled screen coordinates -- the coordinates desktop_click_at expects.
-func (m *Manager) Screenshot(ctx context.Context, target string, grid bool) ([]byte, string, error) {
+// ScreenshotInfo describes the geometry of a screenshot so image-space
+// coordinates can be mapped back to real screen pixels.
+type ScreenshotInfo struct {
+	// ImageW/ImageH are the returned image size in pixels.
+	ImageW, ImageH int
+	// SourceW/SourceH are the captured area size in real screen pixels.
+	SourceW, SourceH int
+	// OriginX/OriginY are the screen position of the captured area's
+	// top-left corner (non-zero for element/region captures).
+	OriginX, OriginY int
+	// Scale is screen pixels per image pixel on the long side
+	// (SourceW/ImageW); 1 means the image is not downscaled.
+	Scale float64
+}
+
+// ToScreen converts an image-space point to real screen pixels.
+func (si ScreenshotInfo) ToScreen(x, y int) (int, int) {
+	if si.ImageW <= 0 || si.ImageH <= 0 {
+		return x, y
+	}
+	sx := float64(si.SourceW) / float64(si.ImageW)
+	sy := float64(si.SourceH) / float64(si.ImageH)
+	return si.OriginX + int(math.Round(float64(x)*sx)), si.OriginY + int(math.Round(float64(y)*sy))
+}
+
+// screenshotTargetSize returns the output size for a source of sw x sh:
+// Options.ScreenshotScale applied, then capped (never upscaled beyond
+// that) to imageopt.DefaultLongSidePx on the long side. This is the ONLY
+// downscale step in the screenshot pipeline.
+func (m *Manager) screenshotTargetSize(sw, sh int) (int, int) {
+	s := 1.0
+	if sc := m.opts.ScreenshotScale; sc > 0 {
+		s = sc
+	}
+	long := sw
+	if sh > long {
+		long = sh
+	}
+	if limit := float64(imageopt.DefaultLongSidePx); float64(long)*s > limit {
+		s = limit / float64(long)
+	}
+	w, h := int(float64(sw)*s), int(float64(sh)*s)
+	if w < 1 {
+		w = 1
+	}
+	if h < 1 {
+		h = 1
+	}
+	return w, h
+}
+
+// ImageToScreen converts a point given in screenshot space to real screen
+// pixels, using the last screenshot's geometry. When no screenshot has
+// been taken yet, the scale the next whole-screen screenshot would have is
+// computed from the primary display (identity when displays cannot be
+// enumerated). The returned info is the geometry used.
+func (m *Manager) ImageToScreen(x, y int) (int, int, ScreenshotInfo) {
+	m.shotMu.Lock()
+	last := m.lastShot
+	m.shotMu.Unlock()
+	if last != nil {
+		sx, sy := last.ToScreen(x, y)
+		return sx, sy, *last
+	}
+	info := ScreenshotInfo{Scale: 1}
+	if displays, err := listDisplays(); err == nil && len(displays) > 0 {
+		d := displays[0]
+		for _, c := range displays {
+			if c.Primary {
+				d = c
+				break
+			}
+		}
+		if d.Bounds.W > 0 && d.Bounds.H > 0 {
+			w, h := m.screenshotTargetSize(d.Bounds.W, d.Bounds.H)
+			info = ScreenshotInfo{ImageW: w, ImageH: h, SourceW: d.Bounds.W, SourceH: d.Bounds.H,
+				OriginX: d.Bounds.X, OriginY: d.Bounds.Y, Scale: float64(d.Bounds.W) / float64(w)}
+		}
+	}
+	sx, sy := info.ToScreen(x, y)
+	return sx, sy, info
+}
+
+// LastScreenshot returns the geometry of the most recent screenshot.
+func (m *Manager) LastScreenshot() (ScreenshotInfo, bool) {
+	m.shotMu.Lock()
+	defer m.shotMu.Unlock()
+	if m.lastShot == nil {
+		return ScreenshotInfo{}, false
+	}
+	return *m.lastShot, true
+}
+
+// CaptureScreenshot captures target ("screen" (default), "window:<id>", or
+// a qualified element ref meaning "crop to its bounds") via
+// internal/uiauto/screen, downscales it ONCE (see screenshotTargetSize),
+// optionally overlays a coordinate grid whose labels are in the returned
+// image's own pixel space (the space desktop_click_at accepts by
+// default), encodes it as PNG and records its geometry for ImageToScreen.
+func (m *Manager) CaptureScreenshot(ctx context.Context, target string, grid bool) ([]byte, string, ScreenshotInfo, error) {
 	if m.inert {
-		return nil, "", core.NewPlatformNotSupportedError("no screen capture backend is available on this platform/session")
+		return nil, "", ScreenshotInfo{}, core.NewPlatformNotSupportedError("no screen capture backend is available on this platform/session")
 	}
 	scrTarget, err := m.parseScreenshotTarget(target)
 	if err != nil {
-		return nil, "", err
+		return nil, "", ScreenshotInfo{}, err
 	}
 
 	img, err := captureScreen(ctx, scrTarget)
 	if err != nil {
-		return nil, "", err
+		return nil, "", ScreenshotInfo{}, err
+	}
+
+	sb := img.Bounds()
+	info := ScreenshotInfo{SourceW: sb.Dx(), SourceH: sb.Dy(), Scale: 1}
+	if scrTarget.Region != nil {
+		info.OriginX, info.OriginY = scrTarget.Region.X, scrTarget.Region.Y
+	}
+	w, h := m.screenshotTargetSize(sb.Dx(), sb.Dy())
+	if w != sb.Dx() || h != sb.Dy() {
+		img = imaging.Resize(img, w, h, imaging.Lanczos)
+	}
+	info.ImageW, info.ImageH = w, h
+	if w > 0 {
+		info.Scale = float64(info.SourceW) / float64(w)
 	}
 
 	if grid {
 		img = vision.DrawGrid(img, vision.GridOptions{})
 	}
 
-	if scale := m.opts.ScreenshotScale; scale > 0 && scale != 1.0 {
-		b := img.Bounds()
-		w := int(float64(b.Dx()) * scale)
-		h := int(float64(b.Dy()) * scale)
-		if w > 0 && h > 0 {
-			img = imaging.Resize(img, w, h, imaging.Lanczos)
-		}
-	}
-
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, img); err != nil {
-		return nil, "", core.NewActionFailedError("failed to encode screenshot as PNG: " + err.Error())
+		return nil, "", ScreenshotInfo{}, core.NewActionFailedError("failed to encode screenshot as PNG: " + err.Error())
 	}
 
-	normalized, _, _, nerr := imageopt.Normalize(buf.Bytes(), imageopt.MIMEPNG, imageopt.Options{AutoResize: true})
-	if nerr != nil {
-		// Normalize failing (e.g. an already-tiny image) is not fatal:
-		// fall back to the un-normalized PNG bytes rather than losing the
-		// screenshot.
-		normalized = buf.Bytes()
-	}
-	return normalized, imageopt.MIMEPNG, nil
+	m.shotMu.Lock()
+	m.lastShot = &info
+	m.shotMu.Unlock()
+	return buf.Bytes(), imageopt.MIMEPNG, info, nil
+}
+
+// Screenshot is CaptureScreenshot without the geometry.
+func (m *Manager) Screenshot(ctx context.Context, target string, grid bool) ([]byte, string, error) {
+	data, mime, _, err := m.CaptureScreenshot(ctx, target, grid)
+	return data, mime, err
 }
 
 // ---- Shared singleton ----

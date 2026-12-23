@@ -5,6 +5,7 @@ package input
 import (
 	"fmt"
 	"syscall"
+	"time"
 	"unicode/utf16"
 	"unsafe"
 
@@ -30,11 +31,15 @@ const (
 	inputMouse    uint32 = 0
 	inputKeyboard uint32 = 1
 
-	mouseeventfMove     uint32 = 0x0001
-	mouseeventfLeftDown uint32 = 0x0002
-	mouseeventfLeftUp   uint32 = 0x0004
-	mouseeventfWheel    uint32 = 0x0800
-	mouseeventfAbsolute uint32 = 0x8000
+	mouseeventfMove       uint32 = 0x0001
+	mouseeventfLeftDown   uint32 = 0x0002
+	mouseeventfLeftUp     uint32 = 0x0004
+	mouseeventfRightDown  uint32 = 0x0008
+	mouseeventfRightUp    uint32 = 0x0010
+	mouseeventfMiddleDown uint32 = 0x0020
+	mouseeventfMiddleUp   uint32 = 0x0040
+	mouseeventfWheel      uint32 = 0x0800
+	mouseeventfAbsolute   uint32 = 0x8000
 
 	keyeventfKeyUp    uint32 = 0x0002
 	keyeventfUnicode  uint32 = 0x0004
@@ -156,6 +161,54 @@ func (w winInput) Click(x, y int) error {
 	down := newMouseRawInput(mouseInput{dwFlags: mouseeventfLeftDown})
 	up := newMouseRawInput(mouseInput{dwFlags: mouseeventfLeftUp})
 	return sendInputs([]rawInput{down, up})
+}
+
+func mouseFlagsFor(button string) (down, up uint32) {
+	switch button {
+	case core.MouseButtonRight:
+		return mouseeventfRightDown, mouseeventfRightUp
+	case core.MouseButtonMiddle:
+		return mouseeventfMiddleDown, mouseeventfMiddleUp
+	}
+	return mouseeventfLeftDown, mouseeventfLeftUp
+}
+
+// ClickButton implements core.PhysicalMouse.
+func (w winInput) ClickButton(x, y int, button string, clicks int) error {
+	if clicks < 1 {
+		clicks = 1
+	}
+	if err := w.MoveMouse(x, y); err != nil {
+		return err
+	}
+	downF, upF := mouseFlagsFor(button)
+	var evs []rawInput
+	for i := 0; i < clicks; i++ {
+		evs = append(evs,
+			newMouseRawInput(mouseInput{dwFlags: downF}),
+			newMouseRawInput(mouseInput{dwFlags: upF}))
+	}
+	return sendInputs(evs)
+}
+
+// Drag implements core.PhysicalMouse.
+func (w winInput) Drag(x1, y1, x2, y2 int, button string) error {
+	if err := w.MoveMouse(x1, y1); err != nil {
+		return err
+	}
+	downF, upF := mouseFlagsFor(button)
+	if err := sendInputs([]rawInput{newMouseRawInput(mouseInput{dwFlags: downF})}); err != nil {
+		return err
+	}
+	time.Sleep(dragPause)
+	for _, pt := range dragPoints(x1, y1, x2, y2) {
+		if err := w.MoveMouse(pt[0], pt[1]); err != nil {
+			_ = sendInputs([]rawInput{newMouseRawInput(mouseInput{dwFlags: upF})})
+			return err
+		}
+		time.Sleep(dragPause)
+	}
+	return sendInputs([]rawInput{newMouseRawInput(mouseInput{dwFlags: upF})})
 }
 
 func (winInput) Scroll(x, y, amount int) error {

@@ -41,7 +41,10 @@ type ToolResponse struct {
 	Type     toolResponseType `json:"type"`
 	Content  string           `json:"content"`
 	Metadata string           `json:"metadata,omitempty"`
-	IsError  bool             `json:"is_error"`
+	// Caption is optional text that accompanies an image response (the
+	// agent appends it to the image placeholder the model reads).
+	Caption string `json:"caption,omitempty"`
+	IsError bool   `json:"is_error"`
 }
 
 func NewTextResponse(content string) ToolResponse {

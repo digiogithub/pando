@@ -5,8 +5,8 @@ import (
 	"encoding/base64"
 	"fmt"
 
-	"github.com/digiogithub/pando/internal/imageopt"
 	"github.com/digiogithub/pando/internal/permission"
+	"github.com/digiogithub/pando/internal/uiauto"
 )
 
 const (
@@ -28,14 +28,15 @@ HOW TO USE:
 - This captures the user's whole screen or window, so it always asks for
   permission first, even though it does not change anything.
 - Set grid:true to overlay a light coordinate grid with axis labels
-  (unscaled real screen pixel coordinates) on the image. Use this when you
-  intend to follow up with desktop_click_at: it makes it far easier to
-  estimate accurate (x,y) values from the image than eyeballing a bare
-  screenshot. Off by default to keep plain screenshots uncluttered.
+  (in the returned image's own pixel coordinates, the default space of
+  desktop_click_at) on the image. Use this when you intend to follow up
+  with desktop_click_at: it makes it far easier to estimate accurate (x,y)
+  values from the image than eyeballing a bare screenshot. Off by default to keep plain screenshots uncluttered.
 
 RETURNS:
-- The captured image, sent to the model as a real image block (normalized
-  through the shared image pipeline).
+- The captured image (downscaled once to at most 1568 px on the long side)
+  as a real image block, plus a text line stating the image size, the
+  captured screen size and the scale factor.
 - {ok:false, error:{code,message,suggestion}} on failure, including
   PERM_DENIED when the user declines the permission prompt, and
   PLATFORM_NOT_SUPPORTED when no screen-capture backend is available.`
@@ -65,7 +66,7 @@ func (t *DesktopScreenshotTool) Info() ToolInfo {
 			},
 			"grid": map[string]any{
 				"type":        "boolean",
-				"description": "Overlay a coordinate grid + axis labels (real screen pixels) to help estimate desktop_click_at coordinates. Default false.",
+				"description": "Overlay a coordinate grid + axis labels (screenshot pixels) to help estimate desktop_click_at coordinates. Default false.",
 			},
 		},
 		Required: []string{},
@@ -92,20 +93,25 @@ func (t *DesktopScreenshotTool) Run(ctx context.Context, call ToolCall) (ToolRes
 		return desktopErrorResponse(err), nil
 	}
 
-	data, mime, err := mgr.Screenshot(ctx, target, params.Grid)
+	data, _, info, err := mgr.CaptureScreenshot(ctx, target, params.Grid)
 	if err != nil {
 		return desktopErrorResponse(err), nil
 	}
 
-	normalized, _, _, err := imageopt.Normalize(data, mime, imageopt.Options{
-		AutoResize: true,
-	})
-	if err != nil {
-		normalized = data
-	}
-
+	// The image is already downscaled exactly once by the manager; it is
+	// not normalised again here so image size == reported image size.
 	return ToolResponse{
 		Type:    ToolResponseTypeImage,
-		Content: base64.StdEncoding.EncodeToString(normalized),
+		Content: base64.StdEncoding.EncodeToString(data),
+		Caption: desktopScreenshotCaption(info),
 	}, nil
+}
+
+// desktopScreenshotCaption states the image size, captured screen size and
+// scale factor so the model knows which coordinate space it is looking at.
+func desktopScreenshotCaption(info uiauto.ScreenshotInfo) string {
+	return fmt.Sprintf(
+		"Screenshot: image %dx%d px; captured area %dx%d screen px at origin (%d,%d); scale factor %.4f (screen px = image px x scale). "+
+			"desktop_click_at takes (x,y) in THIS image's pixel space by default; pass coordinate_space:\"screen\" for raw screen pixels.",
+		info.ImageW, info.ImageH, info.SourceW, info.SourceH, info.OriginX, info.OriginY, info.Scale)
 }

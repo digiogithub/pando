@@ -3,6 +3,7 @@
 package input
 
 import (
+	"time"
 	"unicode/utf16"
 
 	"github.com/digiogithub/pando/internal/uiauto/core"
@@ -19,12 +20,22 @@ type cgPoint struct{ X, Y float64 }
 const (
 	kCGHIDEventTap = 0
 
-	kCGEventLeftMouseDown  = 1
-	kCGEventLeftMouseUp    = 2
-	kCGEventMouseMoved     = 5
-	kCGEventScrollWheel    = 22
-	kCGMouseButtonLeft     = 0
-	kCGScrollEventUnitLine = 1
+	kCGEventLeftMouseDown   = 1
+	kCGEventLeftMouseUp     = 2
+	kCGEventRightMouseDown  = 3
+	kCGEventRightMouseUp    = 4
+	kCGEventMouseMoved      = 5
+	kCGEventLeftMouseDrag   = 6
+	kCGEventRightMouseDrag  = 7
+	kCGEventOtherMouseDown  = 25
+	kCGEventOtherMouseUp    = 26
+	kCGEventOtherMouseDrag  = 27
+	kCGMouseEventClickState = 1
+	kCGMouseButtonRight     = 1
+	kCGMouseButtonCenter    = 2
+	kCGEventScrollWheel     = 22
+	kCGMouseButtonLeft      = 0
+	kCGScrollEventUnitLine  = 1
 
 	kCGEventSourceStateHIDSystemState = 1
 
@@ -38,6 +49,7 @@ var (
 	cgEventCreateMouseEvent         func(source uintptr, mouseType uint32, point cgPoint, mouseButton uint32) uintptr
 	cgEventCreateScrollWheelEvent   func(source uintptr, units uint32, wheelCount uint32, wheel1 int32) uintptr
 	cgEventPost                     func(tap uint32, event uintptr)
+	cgEventSetIntegerValueField     func(event uintptr, field uint32, value int64)
 	cgEventCreateKeyboardEvent      func(source uintptr, virtualKey uint16, keyDown bool) uintptr
 	cgEventKeyboardSetUnicodeString func(event uintptr, length uintptr, unicodeString *uint16)
 	cgEventSetFlags                 func(event uintptr, flags uint64)
@@ -62,6 +74,7 @@ func init() {
 	purego.RegisterLibFunc(&cgEventCreateMouseEvent, cgHandle, "CGEventCreateMouseEvent")
 	purego.RegisterLibFunc(&cgEventCreateScrollWheelEvent, cgHandle, "CGEventCreateScrollWheelEvent")
 	purego.RegisterLibFunc(&cgEventPost, cgHandle, "CGEventPost")
+	purego.RegisterLibFunc(&cgEventSetIntegerValueField, cgHandle, "CGEventSetIntegerValueField")
 	purego.RegisterLibFunc(&cgEventCreateKeyboardEvent, cgHandle, "CGEventCreateKeyboardEvent")
 	purego.RegisterLibFunc(&cgEventKeyboardSetUnicodeString, cgHandle, "CGEventKeyboardSetUnicodeString")
 	purego.RegisterLibFunc(&cgEventSetFlags, cgHandle, "CGEventSetFlags")
@@ -180,6 +193,55 @@ func (d darwinInput) Click(x, y int) error {
 		postAndRelease(down)
 		up := cgEventCreateMouseEvent(source, kCGEventLeftMouseUp, point, kCGMouseButtonLeft)
 		postAndRelease(up)
+	})
+}
+
+// darwinMouseTypes returns the CGEvent down/up/drag types and the
+// CGMouseButton for button.
+func darwinMouseTypes(button string) (down, up, drag, btn uint32) {
+	switch button {
+	case core.MouseButtonRight:
+		return kCGEventRightMouseDown, kCGEventRightMouseUp, kCGEventRightMouseDrag, kCGMouseButtonRight
+	case core.MouseButtonMiddle:
+		return kCGEventOtherMouseDown, kCGEventOtherMouseUp, kCGEventOtherMouseDrag, kCGMouseButtonCenter
+	}
+	return kCGEventLeftMouseDown, kCGEventLeftMouseUp, kCGEventLeftMouseDrag, kCGMouseButtonLeft
+}
+
+// ClickButton implements core.PhysicalMouse. Multi-clicks set the
+// CGEvent click-state field so macOS recognises a double click.
+func (d darwinInput) ClickButton(x, y int, button string, clicks int) error {
+	if clicks < 1 {
+		clicks = 1
+	}
+	return d.withSource(func(source uintptr) {
+		point := cgPoint{X: float64(x), Y: float64(y)}
+		down, up, _, btn := darwinMouseTypes(button)
+		for i := 1; i <= clicks; i++ {
+			for _, typ := range []uint32{down, up} {
+				ev := cgEventCreateMouseEvent(source, typ, point, btn)
+				if ev != 0 && cgEventSetIntegerValueField != nil {
+					cgEventSetIntegerValueField(ev, kCGMouseEventClickState, int64(i))
+				}
+				postAndRelease(ev)
+			}
+		}
+	})
+}
+
+// Drag implements core.PhysicalMouse.
+func (d darwinInput) Drag(x1, y1, x2, y2 int, button string) error {
+	return d.withSource(func(source uintptr) {
+		down, up, drag, btn := darwinMouseTypes(button)
+		start := cgPoint{X: float64(x1), Y: float64(y1)}
+		cgWarpMouseCursorPosition(start)
+		postAndRelease(cgEventCreateMouseEvent(source, down, start, btn))
+		time.Sleep(dragPause)
+		for _, pt := range dragPoints(x1, y1, x2, y2) {
+			postAndRelease(cgEventCreateMouseEvent(source, drag, cgPoint{X: float64(pt[0]), Y: float64(pt[1])}, btn))
+			time.Sleep(dragPause)
+		}
+		postAndRelease(cgEventCreateMouseEvent(source, up, cgPoint{X: float64(x2), Y: float64(y2)}, btn))
 	})
 }
 
