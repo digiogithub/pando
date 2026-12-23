@@ -168,6 +168,9 @@ type Agent struct {
 	// fraction of the compaction trigger. nil inherits
 	// Config.ToolResultClearing (default on). Stored messages are never changed.
 	ToolResultClearing *bool `json:"toolResultClearing,omitempty"`
+	// NativeServerTools overrides Config.NativeServerTools for this agent
+	// (provider-executed web search/fetch, see native_server_tools.go).
+	NativeServerTools *NativeServerTools `json:"nativeServerTools,omitempty" toml:"NativeServerTools,omitempty"`
 }
 
 // DefaultContextBudgetTokens is the default absolute working-context cap.
@@ -1024,13 +1027,21 @@ type InternalToolsConfig struct {
 	Context7Enabled bool `json:"context7Enabled,omitempty"`
 
 	// Browser automation (chromedp)
-	BrowserEnabled     bool   `json:"browserEnabled,omitempty" toml:"BrowserEnabled"`
-	BrowserType        string `json:"browserType,omitempty" toml:"BrowserType"`
-	BrowserExecutable  string `json:"browserExecutable,omitempty" toml:"BrowserExecutable"`
-	BrowserHeadless    bool   `json:"browserHeadless,omitempty" toml:"BrowserHeadless"`
-	BrowserTimeout     int    `json:"browserTimeout,omitempty" toml:"BrowserTimeout"`
+	BrowserEnabled    bool   `json:"browserEnabled,omitempty" toml:"BrowserEnabled"`
+	BrowserType       string `json:"browserType,omitempty" toml:"BrowserType"`
+	BrowserExecutable string `json:"browserExecutable,omitempty" toml:"BrowserExecutable"`
+	BrowserHeadless   bool   `json:"browserHeadless,omitempty" toml:"BrowserHeadless"`
+	BrowserTimeout    int    `json:"browserTimeout,omitempty" toml:"BrowserTimeout"`
+	// BrowserUserDataDir is an explicit profile directory for the managed
+	// browser. Empty (the default) uses an isolated, persistent Pando-owned
+	// profile (BrowserProfileDir). A directory that belongs to the user's own
+	// browser profile is only honoured with BrowserUseSystemProfile.
 	BrowserUserDataDir string `json:"browserUserDataDir,omitempty" toml:"BrowserUserDataDir"`
-	BrowserMaxSessions int    `json:"browserMaxSessions,omitempty" toml:"BrowserMaxSessions"`
+	// BrowserUseSystemProfile opts in to driving the user's real browser
+	// profile (cookies, logins, extensions): the detected one, or the one
+	// named by BrowserUserDataDir. Off by default.
+	BrowserUseSystemProfile bool `json:"browserUseSystemProfile,omitempty" toml:"BrowserUseSystemProfile"`
+	BrowserMaxSessions      int  `json:"browserMaxSessions,omitempty" toml:"BrowserMaxSessions"`
 
 	// Desktop Controller (accessibility-tree based UI automation, internal/uiauto).
 	// OFF by default: it can read and act on the user's whole desktop session.
@@ -1628,6 +1639,9 @@ type Config struct {
 	// ToolResultClearing is the global default for
 	// agents.<name>.toolResultClearing (nil = on).
 	ToolResultClearing *bool `json:"toolResultClearing,omitempty"`
+	// NativeServerTools is the global default for agents.<name>.nativeServerTools:
+	// provider-executed web search/fetch (default off, see native_server_tools.go).
+	NativeServerTools *NativeServerTools `json:"nativeServerTools,omitempty" toml:"NativeServerTools,omitempty"`
 	// SessionCron gates the session-scoped scheduler (cron_create & co, /loop).
 	SessionCron SessionCronConfig `json:"sessionCron,omitempty" toml:"SessionCron"`
 	// Voice configures the "voice" chat request profile.
@@ -6390,6 +6404,9 @@ func UpdateAgent(agentName AgentName, agent Agent) error {
 		agent.ContextStrategy = oldAgent.ContextStrategy
 		agent.ContextBudgetTokens = oldAgent.ContextBudgetTokens
 		agent.ToolResultClearing = oldAgent.ToolResultClearing
+		if agent.NativeServerTools == nil {
+			agent.NativeServerTools = oldAgent.NativeServerTools
+		}
 	}
 	cfg.Agents[agentName] = agent
 

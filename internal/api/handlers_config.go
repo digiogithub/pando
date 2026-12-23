@@ -868,7 +868,9 @@ type ToolsConfigResponse struct {
 	BrowserHeadless    bool   `json:"browserHeadless"`
 	BrowserTimeout     int    `json:"browserTimeout"`
 	BrowserUserDataDir string `json:"browserUserDataDir"`
-	BrowserMaxSessions int    `json:"browserMaxSessions"`
+	// BrowserUseSystemProfile opts in to the user's real browser profile.
+	BrowserUseSystemProfile bool `json:"browserUseSystemProfile"`
+	BrowserMaxSessions      int  `json:"browserMaxSessions"`
 
 	DesktopEnabled            bool     `json:"desktopEnabled"`
 	DesktopBackend            string   `json:"desktopBackend"`
@@ -930,6 +932,7 @@ func (s *Server) handleGetConfigTools(w http.ResponseWriter, r *http.Request) {
 		BrowserHeadless:         t.BrowserHeadless,
 		BrowserTimeout:          t.BrowserTimeout,
 		BrowserUserDataDir:      t.BrowserUserDataDir,
+		BrowserUseSystemProfile: t.BrowserUseSystemProfile,
 		BrowserMaxSessions:      t.BrowserMaxSessions,
 
 		DesktopEnabled:            t.DesktopEnabled,
@@ -990,6 +993,10 @@ func (s *Server) handlePutConfigTools(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.TrimSpace(req.BrowserType) == "" {
 		req.BrowserType = "chrome"
+	}
+	if _, ok := raw["browserUseSystemProfile"]; !ok {
+		// Older clients do not send the opt-in: keep it as configured.
+		req.BrowserUseSystemProfile = existing.BrowserUseSystemProfile
 	}
 	if strings.TrimSpace(req.DesktopBackend) == "" {
 		req.DesktopBackend = existing.DesktopBackend

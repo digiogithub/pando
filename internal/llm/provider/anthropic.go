@@ -250,9 +250,10 @@ func (a *anthropicClient) convertMessages(messages []message.Message) []anthropi
 // convertMessagesWith converts history to Anthropic params. mode controls
 // which assistant turns get their stored thinking blocks sent back.
 func (a *anthropicClient) convertMessagesWith(messages []message.Message, mode replayMode) (anthropicMessages []anthropic.MessageParam) {
+	srv := a.serverReplay(messages)
 	defer func() {
 		a.markTailCache(anthropicMessages)
-		if a.plan().caps.NoPrefill && len(anthropicMessages) > 0 &&
+		if a.plan().caps.NoPrefill && len(anthropicMessages) > 0 && !srv.resumesPausedTurn(messages) &&
 			anthropicMessages[len(anthropicMessages)-1].Role == anthropic.MessageParamRoleAssistant {
 			logging.Warn("Trailing assistant message rejected by this model (no prefill); appending a user turn")
 			anthropicMessages = append(anthropicMessages, anthropic.NewUserMessage(anthropic.NewTextBlock(continuePrefill)))
@@ -272,9 +273,13 @@ func (a *anthropicClient) convertMessagesWith(messages []message.Message, mode r
 			anthropicMessages = append(anthropicMessages, anthropic.NewUserMessage(contentBlocks...))
 
 		case message.Assistant:
+			if raw := a.rawReplay(srv, messages, mi, mode); len(raw) > 0 {
+				anthropicMessages = append(anthropicMessages, anthropic.NewAssistantMessage(rawToParams(raw)...))
+				continue
+			}
 			blocks := []anthropic.ContentBlockParamUnion{}
 			rb := a.replayBlocksForMode(messages, mi, mode)
-			calls := msg.ToolCalls()
+			calls := ClientToolCalls(msg.ToolCalls())
 			text := msg.Content().String()
 			for _, part := range assistantPartOrder(rb, text != "", len(calls)) {
 				switch part.kind {
@@ -300,8 +305,12 @@ func (a *anthropicClient) convertMessagesWith(messages []message.Message, mode r
 			anthropicMessages = append(anthropicMessages, anthropic.NewAssistantMessage(blocks...))
 
 		case message.Tool:
-			results := make([]anthropic.ContentBlockParamUnion, len(msg.ToolResults()))
-			for i, toolResult := range msg.ToolResults() {
+			results := make([]anthropic.ContentBlockParamUnion, 0, len(msg.ToolResults()))
+			for _, toolResult := range msg.ToolResults() {
+				if srv.serverIDs[toolResult.ToolCallID] {
+					// The provider ran this call; its result is in the assistant turn.
+					continue
+				}
 				if a.providerOptions.model.SupportsAttachments && len(toolResult.Images) > 0 {
 					content := []anthropic.ToolResultBlockParamContentUnion{
 						{OfText: &anthropic.TextBlockParam{Text: toolResult.Content}},
@@ -318,14 +327,17 @@ func (a *anthropicClient) convertMessagesWith(messages []message.Message, mode r
 							},
 						})
 					}
-					results[i] = anthropic.ContentBlockParamUnion{OfToolResult: &anthropic.ToolResultBlockParam{
+					results = append(results, anthropic.ContentBlockParamUnion{OfToolResult: &anthropic.ToolResultBlockParam{
 						ToolUseID: toolResult.ToolCallID,
 						IsError:   anthropic.Bool(toolResult.IsError),
 						Content:   content,
-					}}
+					}})
 					continue
 				}
-				results[i] = anthropic.NewToolResultBlock(toolResult.ToolCallID, toolResult.Content, toolResult.IsError)
+				results = append(results, anthropic.NewToolResultBlock(toolResult.ToolCallID, toolResult.Content, toolResult.IsError))
+			}
+			if len(results) == 0 {
+				continue
 			}
 			anthropicMessages = append(anthropicMessages, anthropic.NewUserMessage(results...))
 		}
@@ -356,7 +368,9 @@ func (a *anthropicClient) convertTools(tools []toolsPkg.BaseTool) []anthropic.To
 		anthropicTools[i] = anthropic.ToolUnionParam{OfTool: &toolParam}
 	}
 
-	return anthropicTools
+	// Provider-native server tools (opt-in, see anthropic_server_tools.go) go
+	// after the client tools so the client tool cache breakpoint is unchanged.
+	return append(anthropicTools, a.serverToolParams()...)
 }
 
 func (a *anthropicClient) finishReason(reason string) message.FinishReason {
@@ -511,19 +525,23 @@ func (a *anthropicClient) send(ctx context.Context, messages []message.Message, 
 		}
 
 		content := ""
+		raw := make([]json.RawMessage, 0, len(anthropicResponse.Content))
 		for _, block := range anthropicResponse.Content {
 			if text, ok := block.AsAny().(anthropic.TextBlock); ok {
 				content += text.Text
 			}
+			raw = append(raw, json.RawMessage(block.RawJSON()))
 		}
 
 		if cfg := config.Get(); cfg != nil && cfg.Debug {
 			logging.Debug("Anthropic send completed", "model", a.providerOptions.model.APIModel, "content_length", len(content))
 		}
+		usage := a.usage(*anthropicResponse)
+		usage.WebSearchRequests, usage.WebFetchRequests = serverUsage(anthropicResponse.Usage.RawJSON())
 		return &ProviderResponse{
-			Content:   content,
-			ToolCalls: a.toolCalls(*anthropicResponse),
-			Usage:     a.usage(*anthropicResponse),
+			Content:      content,
+			ToolCalls:    withServerTurn(a.providerOptions.model.APIModel, a.toolCalls(*anthropicResponse), raw),
+			Usage:        usage,
 		}, nil
 	}
 }
@@ -567,10 +585,12 @@ func (a *anthropicClient) stream(ctx context.Context, messages []message.Message
 			)
 			accumulatedMessage := anthropic.Message{}
 			stopDetails := ""
+			rec := newRawTurnRecorder()
 
 			currentToolCallID := ""
 			for anthropicStream.Next() {
 				event := anthropicStream.Current()
+				rec.feed(event.RawJSON())
 				err := accumulatedMessage.Accumulate(event)
 				if err != nil {
 					logging.Warn("Error accumulating message", "error", err)
@@ -594,6 +614,16 @@ func (a *anthropicClient) stream(ctx context.Context, messages []message.Message
 						eventChan <- ProviderEvent{
 							Type:     EventToolUseStart,
 							ToolCall: startCall,
+						}
+					} else if event.ContentBlock.Type == "server_tool_use" {
+						currentToolCallID = event.ContentBlock.ID
+						eventChan <- ProviderEvent{
+							Type: EventToolUseStart,
+							ToolCall: &message.ToolCall{
+								ID:   event.ContentBlock.ID,
+								Name: event.ContentBlock.Name,
+								Type: ServerToolCallType,
+							},
 						}
 					}
 
@@ -646,12 +676,14 @@ func (a *anthropicClient) stream(ctx context.Context, messages []message.Message
 						}
 					}
 
+					usage := a.usage(accumulatedMessage)
+					usage.WebSearchRequests, usage.WebFetchRequests = rec.serverUsage()
 					eventChan <- ProviderEvent{
 						Type: EventComplete,
 						Response: &ProviderResponse{
 							Content:      content,
-							ToolCalls:    a.toolCalls(accumulatedMessage),
-							Usage:        a.usage(accumulatedMessage),
+							ToolCalls:    withServerTurn(a.providerOptions.model.APIModel, a.toolCalls(accumulatedMessage), rec.content()),
+							Usage:        usage,
 							FinishReason: a.finishReason(string(accumulatedMessage.StopReason)),
 							StopDetails:  stopDetails,
 						},

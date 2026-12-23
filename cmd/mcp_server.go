@@ -369,10 +369,10 @@ func buildMCPServerTools(ctx context.Context, appSvc *app.App) []llmtools.BaseTo
 		}
 		if it.BrowserEnabled {
 			tools = append(tools,
-				llmtools.NewBrowserNavigateTool(),
+				llmtools.NewBrowserNavigateTool(appSvc.Permissions),
 				llmtools.NewBrowserScreenshotTool(),
 				llmtools.NewBrowserGetContentTool(),
-				llmtools.NewBrowserEvaluateTool(),
+				llmtools.NewBrowserEvaluateTool(appSvc.Permissions),
 				llmtools.NewBrowserClickTool(),
 				llmtools.NewBrowserFillTool(),
 				llmtools.NewBrowserScrollTool(),

@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/chromedp/chromedp"
+	"github.com/digiogithub/pando/internal/permission"
 )
 
 const (
@@ -22,6 +23,7 @@ WHEN TO USE THIS TOOL:
 HOW TO USE:
 - Provide a JavaScript expression to evaluate
 - The result is serialized through Pando's structured formatter
+- Each call asks the user for permission unless allowed for the session
 
 RETURNS:
 - Structured result of the JavaScript expression (serialized as TOON when possible, with TOML/JSON fallback)`
@@ -31,10 +33,14 @@ type BrowserEvaluateParams struct {
 	Expression string `json:"expression"`
 }
 
-type BrowserEvaluateTool struct{}
+type BrowserEvaluateTool struct {
+	permissions permission.Service
+}
 
-func NewBrowserEvaluateTool() *BrowserEvaluateTool {
-	return &BrowserEvaluateTool{}
+// NewBrowserEvaluateTool builds browser_evaluate. Every call goes through
+// permissions (nil skips the check).
+func NewBrowserEvaluateTool(permissions permission.Service) *BrowserEvaluateTool {
+	return &BrowserEvaluateTool{permissions: permissions}
 }
 
 func (t *BrowserEvaluateTool) Info() ToolInfo {
@@ -59,6 +65,14 @@ func (t *BrowserEvaluateTool) Run(ctx context.Context, call ToolCall) (ToolRespo
 
 	if params.Expression == "" {
 		return NewTextErrorResponse("expression parameter is required"), nil
+	}
+
+	sessionID, _ := GetContextValues(ctx)
+	if sessionID == "" {
+		return NewTextErrorResponse("browser not available: no session ID in context"), nil
+	}
+	if err := requestBrowserEvaluatePermission(ctx, t.permissions, sessionID, params.Expression); err != nil {
+		return ToolResponse{}, err
 	}
 
 	browserCtx, cancel, err := getBrowserCtxWithTimeout(ctx)

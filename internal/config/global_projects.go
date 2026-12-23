@@ -48,6 +48,20 @@ func GlobalConfigDir() string {
 	return filepath.Join(home, ".config", appName())
 }
 
+// BrowserProfileDir returns the base directory of the isolated, persistent
+// browser profiles Pando drives by default (one sub-directory per browser
+// type): $XDG_CONFIG_HOME/pando/browser-profile or
+// ~/.config/pando/browser-profile. It is never deleted when a browser session
+// closes, so logins made inside the managed browser survive restarts. Empty
+// when the user directory cannot be resolved.
+func BrowserProfileDir() string {
+	dir := GlobalConfigDir()
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, "browser-profile")
+}
+
 // TLSCertDir returns the directory holding Pando's local CA and server
 // certificate. It is the user-level profile directory, so one CA can be
 // imported as trusted and serves every project; fallback is used only when

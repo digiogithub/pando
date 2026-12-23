@@ -2,10 +2,32 @@ package tools
 
 import (
 	"fmt"
+	"os"
 	"testing"
+	"time"
 
 	"github.com/digiogithub/pando/internal/config"
 )
+
+// isolateBrowserProfileHome keeps the isolated browser profile of live tests
+// out of the real home. A plain t.TempDir would fail its cleanup: Chrome
+// keeps writing the profile for a moment after the session closes.
+func isolateBrowserProfileHome(t *testing.T) {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "pando-browser-test-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Cleanup(func() {
+		for i := 0; i < 20; i++ {
+			if os.RemoveAll(dir) == nil {
+				return
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	})
+}
 
 func TestBrowserRegistryInit(t *testing.T) {
 	cfg := &config.InternalToolsConfig{
@@ -29,6 +51,7 @@ func TestBrowserRegistryInit(t *testing.T) {
 }
 
 func TestBrowserSessionCleanup(t *testing.T) {
+	isolateBrowserProfileHome(t)
 	cfg := &config.InternalToolsConfig{
 		BrowserEnabled:     true,
 		BrowserHeadless:    true,
@@ -55,6 +78,7 @@ func TestBrowserSessionCleanup(t *testing.T) {
 }
 
 func TestBrowserMaxSessions(t *testing.T) {
+	isolateBrowserProfileHome(t)
 	cfg := &config.InternalToolsConfig{
 		BrowserEnabled:     true,
 		BrowserHeadless:    true,
@@ -79,6 +103,7 @@ func TestBrowserMaxSessions(t *testing.T) {
 }
 
 func TestCloseAllBrowserSessions(t *testing.T) {
+	isolateBrowserProfileHome(t)
 	cfg := &config.InternalToolsConfig{
 		BrowserEnabled:     true,
 		BrowserHeadless:    true,

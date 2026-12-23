@@ -117,6 +117,7 @@ func newOpenAIClient(opts providerClientOptions) OpenAIClient {
 }
 
 func (o *openaiClient) convertMessages(messages []message.Message) (openaiMessages []openai.ChatCompletionMessageParamUnion) {
+	serverIDs := serverToolCallIDs(messages)
 	// Add system message first
 	if o.providerOptions.systemMessage != "" {
 		openaiMessages = append(openaiMessages, openai.SystemMessage(o.providerOptions.systemMessage))
@@ -167,9 +168,11 @@ func (o *openaiClient) convertMessages(messages []message.Message) (openaiMessag
 				OfString: openai.String(contentStr),
 			}
 
-			if len(msg.ToolCalls()) > 0 {
-				assistantMsg.ToolCalls = make([]openai.ChatCompletionMessageToolCallParam, len(msg.ToolCalls()))
-				for i, call := range msg.ToolCalls() {
+			// Provider-executed server tool calls are not replayed (another
+			// provider ran them); their synthesized results are skipped below.
+			if clientCalls := ClientToolCalls(msg.ToolCalls()); len(clientCalls) > 0 {
+				assistantMsg.ToolCalls = make([]openai.ChatCompletionMessageToolCallParam, len(clientCalls))
+				for i, call := range clientCalls {
 					args := sanitizeToolCallArguments(call.Name, call.Input)
 					assistantMsg.ToolCalls[i] = openai.ChatCompletionMessageToolCallParam{
 						ID:   call.ID,
@@ -192,6 +195,9 @@ func (o *openaiClient) convertMessages(messages []message.Message) (openaiMessag
 			// after, so vision models still see them (pattern used by OpenCode).
 			var toolImages []openai.ChatCompletionContentPartUnionParam
 			for _, result := range msg.ToolResults() {
+				if serverIDs[result.ToolCallID] {
+					continue
+				}
 				openaiMessages = append(openaiMessages,
 					openai.ToolMessage(result.Content, result.ToolCallID),
 				)

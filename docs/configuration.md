@@ -195,6 +195,45 @@ Each entry under `agents` accepts these optional harness settings (JSON keys sho
 | `toolResultClearing` | `true` (global) | Clear old large tool results from outgoing requests with a recovery placeholder. Unset inherits the top-level value. |
 | `contextStrategy` | `compact` | How compaction builds the boundary. `compact`: LLM summary. `recall` (experimental): no summarizer call; a deterministic checkpoint (goal, todos, user requests, anchor index, edited files, last assistant text) plus a verbatim tail of recent messages. `hybrid`: a lean LLM summary plus the same checkpoint sections. Empty inherits the top-level `contextStrategy`. With the `session_history` tool available, summaries and checkpoints point the model at it to recover compacted details. |
 
+## Provider-native web tools (`nativeServerTools`)
+
+Off by default. When on, the model provider runs web search / web fetch on its
+own servers and returns the results in the same response; Pando never executes
+these calls. Set it at the top level or per agent
+(`agents.<name>.nativeServerTools`, which replaces the top-level block):
+
+```json
+"nativeServerTools": {
+  "webSearch": true,
+  "webFetch": true,
+  "maxUses": 5,
+  "allowedDomains": ["go.dev", "pkg.go.dev"],
+  "blockedDomains": []
+}
+```
+
+| Provider | Tools sent | Notes |
+|---|---|---|
+| Anthropic (Claude 4.6+ / 5.x) | `web_search_20260318`, `web_fetch_20260318` with `allowed_callers: ["direct"]` | Direct calls (no dynamic-filtering container, ZDR-eligible). |
+| Anthropic (Claude 4.0-4.5) | `web_search_20250305`, `web_fetch_20250910` | Basic versions. |
+| Anthropic on Bedrock, Claude 3.x, unknown models | none | Not supported. |
+| OpenAI Responses API | `{"type":"web_search"}` (+ `filters`, top-level `max_tool_calls`) | Chat Completions has no equivalent: skipped. No web fetch. |
+
+- `allowedDomains` and `blockedDomains` are mutually exclusive in the APIs; when
+  both are set only `allowedDomains` is sent.
+- Anthropic `web_fetch` only fetches URLs already present in the conversation
+  and refuses private addresses; Pando's own `fetch` tool stays available.
+- With native web search on for an Anthropic model, Pando's `brave_search`,
+  `exa_search` and `perplexity_search` are not advertised to that agent (one
+  search tool avoids arbitrary picks and double cost; native search ranks better
+  and returns citations). They remain callable by name.
+- Server calls appear in the session as tool calls with a short result summary.
+  Turns containing them are stored verbatim (search results carry
+  `encrypted_content`, citations carry `encrypted_index`) and replayed unchanged.
+- Cost: Anthropic web search is $10 per 1,000 searches on top of tokens (added to
+  the session cost); web fetch has no extra charge. Counts come from
+  `usage.server_tool_use`.
+
 ## Decision model
 
 Features that need a small, fast classifier (model auto mode, persona auto-select and the context
@@ -213,6 +252,33 @@ KeepAlive = '30m'
 Older files that still carry `[ModelAutoMode.Router]` are migrated into this block on load. See
 [decision-model.md](decision-model.md) for the providers, REST endpoints, privacy notes and the
 relevance filter options under `[Remembrances]`.
+
+## Browser tools
+
+The `browser_*` tools (`[InternalTools] BrowserEnabled`) drive a Chromium-family browser over
+the DevTools protocol.
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `BrowserUserDataDir` | `''` | Empty: an isolated, persistent Pando profile at `~/.config/pando/browser-profile/<browser>` (`$XDG_CONFIG_HOME` honoured). It is never deleted when a session closes, so logins made inside it survive. A directory of your own browser profile (for example `~/.config/google-chrome`) is ignored, with a warning in the log, unless `BrowserUseSystemProfile` is on. |
+| `BrowserUseSystemProfile` | `false` | `true` drives your real browser profile (its cookies, logins and extensions): the one in `BrowserUserDataDir`, or the detected one when that is empty. |
+
+When a second Pando session needs the browser while the persistent profile is in use, or the
+profile is locked by a browser running outside Pando, that session gets a throw-away profile that
+is deleted when it closes.
+
+Permissions: `browser_navigate` asks once per new origin in a session ("allow for session" covers
+that origin), and `browser_evaluate` asks for every script unless allowed for the session. Clicks,
+typing and scrolling on pages opened with permission do not ask again.
+
+Other limits: tool calls stop on Esc or the call timeout (`BrowserTimeout`); `browser_screenshot`
+captures the viewport unless `full_page` is set, and full-page captures are clipped to 1920x4096
+CSS px; console and network logs keep the newest 500 entries each and report how many were dropped.
+
+Migration: earlier versions auto-detected your real profile, and the settings screens wrote it
+into `BrowserUserDataDir`. That value is now ignored. To keep using your real profile, set
+`BrowserUseSystemProfile = true`. Close that browser first: Chromium refuses a profile that another
+browser process holds, and Pando then falls back to a throw-away profile.
 
 ## Data Directory and Legacy Database Migration
 

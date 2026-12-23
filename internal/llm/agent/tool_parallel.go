@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/digiogithub/pando/internal/llm/provider"
 	"github.com/digiogithub/pando/internal/llm/tools"
 	"github.com/digiogithub/pando/internal/logging"
 	"github.com/digiogithub/pando/internal/message"
@@ -395,4 +396,28 @@ func (a *agent) executeToolCalls(
 		i = end
 	}
 	return toolResults
+}
+
+// publishServerToolResults emits a tool result event for every call the
+// provider executed itself (provider.ServerToolCallType), so live UIs close
+// the call with a short summary (hits, fetched URL or error). Nothing is
+// persisted: the result lives in the provider's replayed assistant turn and
+// a stored tool message would trigger another request.
+func (a *agent) publishServerToolResults(sessionID string, eventCh chan<- AgentEvent, msg *message.Message) {
+	calls := msg.ToolCalls()
+	for _, tc := range calls {
+		if !provider.IsServerToolCall(tc) {
+			continue
+		}
+		summary, isErr, ok := provider.ServerToolResultSummary(calls, tc.ID)
+		if !ok {
+			summary = "Executed by the model provider."
+		}
+		tr := &message.ToolResult{ToolCallID: tc.ID, Name: tc.Name, Content: summary, IsError: isErr, Input: tc.Input}
+		a.publishEvent(AgentEvent{Type: AgentEventTypeToolResult, SessionID: sessionID, ToolResult: tr})
+		select {
+		case eventCh <- AgentEvent{Type: AgentEventTypeToolResult, SessionID: sessionID, ToolResult: tr}:
+		default:
+		}
+	}
 }

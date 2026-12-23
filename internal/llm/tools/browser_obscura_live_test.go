@@ -62,7 +62,7 @@ func TestBrowserObscuraLiveEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal navigate input: %v", err)
 	}
-	navResp, err := NewBrowserNavigateTool().Run(ctx, ToolCall{ID: "1", Name: BrowserNavigateToolName, Input: string(navigateInput)})
+	navResp, err := NewBrowserNavigateTool(nil).Run(ctx, ToolCall{ID: "1", Name: BrowserNavigateToolName, Input: string(navigateInput)})
 	if err != nil {
 		t.Fatalf("browser_navigate returned error: %v", err)
 	}

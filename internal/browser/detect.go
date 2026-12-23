@@ -14,9 +14,14 @@ import (
 )
 
 type BrowserInstall struct {
-	Type        string `json:"type"`
-	Label       string `json:"label"`
-	Executable  string `json:"executable"`
+	Type       string `json:"type"`
+	Label      string `json:"label"`
+	Executable string `json:"executable"`
+	// UserDataDir and ProfileDir describe the user's own (system) profile of
+	// this browser when one was found on disk. They are informational: Pando
+	// drives the browser with an isolated profile of its own and only uses
+	// the system profile when the user opts in explicitly
+	// (browserUseSystemProfile). See IsSystemProfileDir.
 	UserDataDir string `json:"userDataDir,omitempty"`
 	ProfileDir  string `json:"profileDir,omitempty"`
 }
@@ -235,6 +240,56 @@ func detectBrowserProfile(browserType string) (string, string) {
 		}
 	}
 	return "", ""
+}
+
+// IsSystemProfileDir reports whether path is (or lies inside) the user data
+// directory of a browser's own profile, as listed in the known profile
+// locations, whether or not it exists on this machine. Pando refuses to drive
+// such a directory unless the user opted in with browserUseSystemProfile: a
+// value that only got there by settings auto-fill must not hand the agent the
+// user's cookies and sessions.
+func IsSystemProfileDir(path string) bool {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return false
+	}
+	target := expandBrowserPath(path)
+	for _, root := range systemProfileRoots() {
+		if pathWithin(target, root) {
+			return true
+		}
+	}
+	return false
+}
+
+// systemProfileRoots lists the user data directories of every known browser
+// profile location, expanded for this machine.
+func systemProfileRoots() []string {
+	var roots []string
+	for _, candidate := range supportedBrowserCandidates {
+		for _, profile := range candidate.Profiles {
+			expanded := expandBrowserPath(profile)
+			if expanded == "" || strings.Contains(expanded, "%") {
+				continue // unexpanded Windows variable on another OS
+			}
+			roots = append(roots, inferBrowserUserDataDir(expanded))
+		}
+	}
+	return roots
+}
+
+func pathWithin(path, root string) bool {
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		path, root = strings.ToLower(path), strings.ToLower(root)
+	}
+	if path == root {
+		return true
+	}
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return false
+	}
+	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func inferBrowserUserDataDir(path string) string {

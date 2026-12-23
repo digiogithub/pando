@@ -7,6 +7,7 @@ import (
 	"github.com/digiogithub/pando/internal/config"
 	"github.com/digiogithub/pando/internal/history"
 	"github.com/digiogithub/pando/internal/llm/models"
+	"github.com/digiogithub/pando/internal/llm/provider"
 	"github.com/digiogithub/pando/internal/llm/tools"
 	"github.com/digiogithub/pando/internal/luaengine"
 	"github.com/digiogithub/pando/internal/mcpgateway"
@@ -170,10 +171,10 @@ func CoderAgentTools(
 		}
 		if it.BrowserEnabled {
 			otherTools = append(otherTools,
-				tools.NewBrowserNavigateTool(),
+				tools.NewBrowserNavigateTool(permissions),
 				tools.NewBrowserScreenshotTool(),
 				tools.NewBrowserGetContentTool(),
-				tools.NewBrowserEvaluateTool(),
+				tools.NewBrowserEvaluateTool(permissions),
 				tools.NewBrowserClickTool(),
 				tools.NewBrowserFillTool(),
 				tools.NewBrowserScrollTool(),
@@ -311,10 +312,10 @@ func CoderAgentToolsWithMesnada(
 			}
 			if it.BrowserEnabled {
 				baseTools = append(baseTools,
-					tools.NewBrowserNavigateTool(),
+					tools.NewBrowserNavigateTool(permissions),
 					tools.NewBrowserScreenshotTool(),
 					tools.NewBrowserGetContentTool(),
-					tools.NewBrowserEvaluateTool(),
+					tools.NewBrowserEvaluateTool(permissions),
 					tools.NewBrowserClickTool(),
 					tools.NewBrowserFillTool(),
 					tools.NewBrowserScrollTool(),
@@ -476,4 +477,28 @@ func DesignTools(permissions permission.Service) []tools.BaseTool {
 		tools.NewDesignSkillsTool(permissions),
 		tools.NewDesignPresentTool(),
 	}
+}
+
+// nativeSearchDuplicates are Pando's own web search tools. They are not
+// advertised when the agent's model runs a provider-native web search (see
+// provider.NativeWebSearchActive); dispatch still finds them by name.
+var nativeSearchDuplicates = map[string]bool{
+	tools.BraveSearchToolName:      true,
+	tools.ExaSearchToolName:        true,
+	tools.PerplexitySearchToolName: true,
+}
+
+// withoutNativeDuplicateTools drops Pando's search tools from the advertised
+// list when native web search is on for agentName and model.
+func withoutNativeDuplicateTools(list []tools.BaseTool, agentName string, model models.Model) []tools.BaseTool {
+	if !provider.NativeWebSearchActive(agentName, model) {
+		return list
+	}
+	out := make([]tools.BaseTool, 0, len(list))
+	for _, t := range list {
+		if !nativeSearchDuplicates[t.Info().Name] {
+			out = append(out, t)
+		}
+	}
+	return out
 }

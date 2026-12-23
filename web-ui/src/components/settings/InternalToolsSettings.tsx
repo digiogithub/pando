@@ -219,9 +219,6 @@ export default function InternalToolsSettings() {
                 const selected = browsers.find((browser) => browser.type === browserType)
                 updateField('browserType', browserType)
                 updateField('browserExecutable', selected?.executable ?? '')
-                if (!config.browserUserDataDir && selected?.userDataDir) {
-                  updateField('browserUserDataDir', selected.userDataDir)
-                }
               }}
             />
           </Field>
@@ -234,7 +231,7 @@ export default function InternalToolsSettings() {
             <Input placeholder="Auto-detected from selected browser" value={config.browserExecutable} onChange={(e) => updateField('browserExecutable', e.target.value)} />
           </Field>
           <Field label="User data directory">
-            <Input placeholder="/tmp/pando-browser" value={config.browserUserDataDir} onChange={(e) => updateField('browserUserDataDir', e.target.value)} />
+            <Input placeholder="Empty = isolated Pando profile" value={config.browserUserDataDir} onChange={(e) => updateField('browserUserDataDir', e.target.value)} />
           </Field>
           {detectedBrowser && (
             <p className="text-xs text-muted m-0">

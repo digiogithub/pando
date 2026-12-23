@@ -42,6 +42,11 @@ type TokenUsage struct {
 	// ReasoningTokens is populated only by providers whose SDK response
 	// exposes a distinct reasoning/thinking token count; zero otherwise.
 	ReasoningTokens int64
+	// WebSearchRequests / WebFetchRequests count provider-executed server tool
+	// calls (Anthropic usage.server_tool_use, OpenAI web_search_call items).
+	// Web search is billed per call on top of tokens (see ServerToolCost).
+	WebSearchRequests int64
+	WebFetchRequests  int64
 }
 
 type ProviderResponse struct {

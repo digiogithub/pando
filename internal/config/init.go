@@ -499,7 +499,8 @@ BrowserType             = 'chrome' # chrome, msedge, chromium, opera, lightpanda
 BrowserExecutable       = ''
 BrowserHeadless         = true
 BrowserTimeout          = 30
-BrowserUserDataDir      = ''
+BrowserUserDataDir      = '' # empty = isolated Pando profile (~/.config/pando/browser-profile)
+BrowserUseSystemProfile = false # true = drive your real browser profile (cookies, logins)
 BrowserMaxSessions      = 3
 DesktopEnabled          = false
 DesktopBackend          = 'auto'

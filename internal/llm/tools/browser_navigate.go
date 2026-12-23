@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/chromedp/chromedp"
+	"github.com/digiogithub/pando/internal/permission"
 )
 
 const (
@@ -25,9 +26,10 @@ HOW TO USE:
 - Provide the URL to navigate to
 - Optionally specify a CSS selector to wait for after navigation
 - Optionally override the default timeout in seconds
+- Opening a new origin asks the user for permission once per session
 
 RETURNS:
-- Structured response with url, title, and status fields (serialized as TOON when possible, with TOML/JSON fallback)`
+- Structured response with url (final URL after redirects), requested_url, title, and status fields (serialized as TOON when possible, with TOML/JSON fallback)`
 )
 
 type BrowserNavigateParams struct {
@@ -36,10 +38,14 @@ type BrowserNavigateParams struct {
 	Timeout int    `json:"timeout,omitempty"`
 }
 
-type BrowserNavigateTool struct{}
+type BrowserNavigateTool struct {
+	permissions permission.Service
+}
 
-func NewBrowserNavigateTool() *BrowserNavigateTool {
-	return &BrowserNavigateTool{}
+// NewBrowserNavigateTool builds browser_navigate. Navigation to an origin not
+// yet approved in the session goes through permissions (nil skips the check).
+func NewBrowserNavigateTool(permissions permission.Service) *BrowserNavigateTool {
+	return &BrowserNavigateTool{permissions: permissions}
 }
 
 func (t *BrowserNavigateTool) Info() ToolInfo {
@@ -74,6 +80,17 @@ func (t *BrowserNavigateTool) Run(ctx context.Context, call ToolCall) (ToolRespo
 		return NewTextErrorResponse("url parameter is required"), nil
 	}
 
+	sessionID, _ := GetContextValues(ctx)
+	if sessionID == "" {
+		return NewTextErrorResponse("browser not available: no session ID in context"), nil
+	}
+	if err := requestBrowserNavigatePermission(ctx, t.permissions, sessionID, params.URL); err != nil {
+		if err == permission.ErrorPermissionDenied {
+			return ToolResponse{}, err
+		}
+		return NewTextErrorResponse(err.Error()), nil
+	}
+
 	browserCtx, cancel, err := getBrowserCtxWithTimeout(ctx, params.Timeout)
 	if err != nil {
 		return NewTextErrorResponse("browser not available: " + err.Error()), nil
@@ -82,7 +99,7 @@ func (t *BrowserNavigateTool) Run(ctx context.Context, call ToolCall) (ToolRespo
 
 	jsDriven := browserSessionIsJSDriven(ctx)
 
-	var title string
+	var title, finalURL string
 	var actions []chromedp.Action
 	if jsDriven {
 		// Obscura never emits the DOM node-cache events chromedp.WaitVisible
@@ -109,13 +126,22 @@ func (t *BrowserNavigateTool) Run(ctx context.Context, call ToolCall) (ToolRespo
 		}
 	}
 
+	actions = append(actions, chromedp.Location(&finalURL))
+
 	if err := chromedp.Run(browserCtx, actions...); err != nil {
 		return NewTextErrorResponse("browser navigation failed: " + err.Error()), nil
 	}
+	if finalURL == "" {
+		finalURL = params.URL
+	} else if origin, err := browserOrigin(finalURL); err == nil {
+		// A redirect the user's approved navigation led to is part of it.
+		approveBrowserOrigin(sessionID, origin)
+	}
 
 	return NewStructuredResponse(map[string]string{
-		"url":    params.URL,
-		"title":  title,
-		"status": "loaded",
+		"url":           finalURL,
+		"requested_url": params.URL,
+		"title":         title,
+		"status":        "loaded",
 	}), nil
 }

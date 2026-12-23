@@ -42,7 +42,23 @@ type AnthropicCapabilities struct {
 	// SupportsMidConversationSystem: role "system" messages are accepted inside
 	// messages[] (no beta header).
 	SupportsMidConversationSystem bool
+	// WebSearchToolType / WebFetchToolType are the server tool type versions
+	// the model accepts for Anthropic's native web search / web fetch ("" =
+	// unsupported). Claude 4.6 and later take the dynamic-filtering variants
+	// (_20260318); Claude 4.0-4.5 only the basic ones. Pando enables them only
+	// for Claude 4.x / 5.x.
+	WebSearchToolType string
+	WebFetchToolType  string
 }
+
+// Anthropic server tool type versions (claude-api skill, Server Tools table,
+// cached 2026-11; platform docs "Web search tool" / "Web fetch tool").
+const (
+	AnthropicWebSearchDynamic = "web_search_20260318"
+	AnthropicWebFetchDynamic  = "web_fetch_20260318"
+	AnthropicWebSearchBasic   = "web_search_20250305"
+	AnthropicWebFetchBasic    = "web_fetch_20250910"
+)
 
 var (
 	anthropicFullEfforts = []string{"low", "medium", "high", "xhigh", "max"}
@@ -144,6 +160,14 @@ func AnthropicCapabilitiesFor(apiModel string) AnthropicCapabilities {
 		caps.ContextManagement = true
 	case v >= 400:
 		caps.ContextManagement = true
+	}
+	switch {
+	case v >= 406:
+		caps.WebSearchToolType = AnthropicWebSearchDynamic
+		caps.WebFetchToolType = AnthropicWebFetchDynamic
+	case v >= 400:
+		caps.WebSearchToolType = AnthropicWebSearchBasic
+		caps.WebFetchToolType = AnthropicWebFetchBasic
 	}
 	return caps
 }

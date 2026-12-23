@@ -213,6 +213,9 @@ type thinkingPayload struct {
 	V      int           `json:"anthropic_thinking"`
 	Model  string        `json:"model"`
 	Blocks []replayBlock `json:"blocks"`
+	// Raw is the verbatim content of a turn that contains server tool blocks
+	// (see anthropic_server_tools.go); empty for every other turn.
+	Raw []json.RawMessage `json:"raw,omitempty"`
 }
 
 // encodeThinkingPayload serialises the thinking blocks that preceded a tool
@@ -247,7 +250,7 @@ func decodeThinkingPayload(raw []byte) (thinkingPayload, bool) {
 		return thinkingPayload{}, false
 	}
 	var p thinkingPayload
-	if err := json.Unmarshal(raw, &p); err != nil || len(p.Blocks) == 0 {
+	if err := json.Unmarshal(raw, &p); err != nil || (len(p.Blocks) == 0 && len(p.Raw) == 0) {
 		return thinkingPayload{}, false
 	}
 	return p, true

@@ -2195,6 +2195,7 @@ func (a *agent) streamAndHandleEvents(ctx context.Context, sessionID string, msg
 	// advertised list changes: dispatch below still resolves from the full
 	// session tool list, so hidden tools stay callable by name.
 	activeTools = AdvertisedToolsForModel(activeTools, requestProvider.Model())
+	activeTools = withoutNativeDuplicateTools(activeTools, string(a.agentName), requestProvider.Model())
 
 	// Old large tool results are replaced by recovery placeholders in the
 	// outgoing request only; msgHistory and the stored messages stay intact.
@@ -2236,7 +2237,10 @@ func (a *agent) streamAndHandleEvents(ctx context.Context, sessionID string, msg
 		}
 	}
 
-	toolCalls := assistantMsg.ToolCalls()
+	// Provider-executed server tools (native web search/fetch) already ran:
+	// report their results to the UI and execute only the client calls.
+	a.publishServerToolResults(sessionID, eventCh, &assistantMsg)
+	toolCalls := provider.ClientToolCalls(assistantMsg.ToolCalls())
 	toolCtx := ctx
 	if len(toolCalls) > 0 {
 		var toolCtxErr error
@@ -2539,7 +2543,8 @@ func (a *agent) TrackUsage(ctx context.Context, sessionID string, model models.M
 	cost := model.CostPer1MInCached/1e6*float64(usage.CacheCreationTokens) +
 		model.CostPer1MOutCached/1e6*float64(usage.CacheReadTokens) +
 		model.CostPer1MIn/1e6*float64(usage.InputTokens) +
-		model.CostPer1MOut/1e6*float64(usage.OutputTokens)
+		model.CostPer1MOut/1e6*float64(usage.OutputTokens) +
+		provider.ServerToolCost(usage)
 
 	logging.Debug("TrackUsage", "sessionID", sessionID, "model", model.ID, "cost", cost, "inputTokens", usage.InputTokens, "outputTokens", usage.OutputTokens)
 
@@ -3170,7 +3175,7 @@ func summaryNeedsContinuationPrompt(msgs []message.Message) bool {
 	if lastMsg.Role == message.Tool && len(lastMsg.ToolResults()) > 0 {
 		return true
 	}
-	return lastMsg.Role == message.Assistant && len(lastMsg.ToolCalls()) > 0
+	return lastMsg.Role == message.Assistant && len(provider.ClientToolCalls(lastMsg.ToolCalls())) > 0
 }
 
 // compactContext summarizes the conversation history to reduce context size.

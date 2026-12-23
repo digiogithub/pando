@@ -63,11 +63,7 @@ func (t *BrowserConsoleLogsTool) Run(ctx context.Context, call ToolCall) (ToolRe
 	}
 
 	sess.mu.Lock()
-	entries := make([]BrowserConsoleEntry, len(sess.consoleLogs))
-	copy(entries, sess.consoleLogs)
-	if params.Clear {
-		sess.consoleLogs = sess.consoleLogs[:0]
-	}
+	entries, dropped := sess.consoleLogs.snapshot(params.Clear)
 	sess.mu.Unlock()
 
 	if level != "all" {
@@ -80,7 +76,7 @@ func (t *BrowserConsoleLogsTool) Run(ctx context.Context, call ToolCall) (ToolRe
 		entries = filtered
 	}
 
-	return NewStructuredResponse(entries), nil
+	return browserBufferedResponse(entries, dropped), nil
 }
 
 // ─── BrowserNetworkTool ──────────────────────────────────────────────────────
@@ -129,11 +125,7 @@ func (t *BrowserNetworkTool) Run(ctx context.Context, call ToolCall) (ToolRespon
 	}
 
 	sess.mu.Lock()
-	entries := make([]BrowserNetworkEntry, len(sess.networkLog))
-	copy(entries, sess.networkLog)
-	if params.Clear {
-		sess.networkLog = sess.networkLog[:0]
-	}
+	entries, dropped := sess.networkLog.snapshot(params.Clear)
 	sess.mu.Unlock()
 
 	if params.FilterURL != "" {
@@ -146,7 +138,7 @@ func (t *BrowserNetworkTool) Run(ctx context.Context, call ToolCall) (ToolRespon
 		entries = filtered
 	}
 
-	return NewStructuredResponse(entries), nil
+	return browserBufferedResponse(entries, dropped), nil
 }
 
 // ─── BrowserPDFTool ──────────────────────────────────────────────────────────
@@ -225,4 +217,17 @@ func (t *BrowserPDFTool) Run(ctx context.Context, call ToolCall) (ToolResponse, 
 	}
 
 	return NewTextResponse(base64.StdEncoding.EncodeToString(pdfBuf)), nil
+}
+
+// browserBufferedResponse returns the entries as before, wrapped with the
+// number of older entries the bounded buffer dropped when there were any.
+func browserBufferedResponse[T any](entries []T, dropped int) ToolResponse {
+	if dropped == 0 {
+		return NewStructuredResponse(entries)
+	}
+	return NewStructuredResponse(map[string]any{
+		"entries": entries,
+		"dropped": dropped,
+		"note":    fmt.Sprintf("buffer keeps the newest entries only; %d older entries were dropped", dropped),
+	})
 }

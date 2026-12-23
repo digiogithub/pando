@@ -128,7 +128,8 @@ func (a *anthropicClient) convertMessagesBeta(ctx context.Context, messages []me
 // the appended user turn is covered by them).
 func (a *anthropicClient) convertMessagesBetaWith(ctx context.Context, messages []message.Message, mode replayMode) []anthropic.BetaMessageParam {
 	out := a.convertMessagesBetaRaw(ctx, messages, mode)
-	if a.plan().caps.NoPrefill && len(out) > 0 && out[len(out)-1].Role == anthropic.BetaMessageParamRoleAssistant {
+	if a.plan().caps.NoPrefill && len(out) > 0 && out[len(out)-1].Role == anthropic.BetaMessageParamRoleAssistant &&
+		!a.serverReplay(messages).resumesPausedTurn(messages) {
 		logging.Warn("Trailing assistant message rejected by this model (no prefill); appending a user turn")
 		out = append(out, anthropic.NewBetaUserMessage(anthropic.NewBetaTextBlock(continuePrefill)))
 	}
@@ -138,6 +139,7 @@ func (a *anthropicClient) convertMessagesBetaWith(ctx context.Context, messages 
 
 func (a *anthropicClient) convertMessagesBetaRaw(ctx context.Context, messages []message.Message, mode replayMode) []anthropic.BetaMessageParam {
 	var out []anthropic.BetaMessageParam
+	srv := a.serverReplay(messages)
 	for mi, msg := range messages {
 		switch msg.Role {
 		case message.User:
@@ -150,9 +152,13 @@ func (a *anthropicClient) convertMessagesBetaRaw(ctx context.Context, messages [
 			out = append(out, anthropic.NewBetaUserMessage(blocks...))
 
 		case message.Assistant:
+			if raw := a.rawReplay(srv, messages, mi, mode); len(raw) > 0 {
+				out = append(out, anthropic.BetaMessageParam{Role: anthropic.BetaMessageParamRoleAssistant, Content: rawToParamsBeta(raw)})
+				continue
+			}
 			var blocks []anthropic.BetaContentBlockParamUnion
 			rb := a.replayBlocksForMode(messages, mi, mode)
-			calls := msg.ToolCalls()
+			calls := ClientToolCalls(msg.ToolCalls())
 			content := msg.Content().String()
 			for _, part := range assistantPartOrder(rb, content != "", len(calls)) {
 				switch part.kind {
@@ -179,6 +185,9 @@ func (a *anthropicClient) convertMessagesBetaRaw(ctx context.Context, messages [
 		case message.Tool:
 			var results []anthropic.BetaContentBlockParamUnion
 			for _, toolResult := range msg.ToolResults() {
+				if srv.serverIDs[toolResult.ToolCallID] {
+					continue
+				}
 				if a.providerOptions.model.SupportsAttachments && len(toolResult.Images) > 0 {
 					content := []anthropic.BetaToolResultBlockParamContentUnion{
 						{OfText: &anthropic.BetaTextBlockParam{Text: toolResult.Content}},
@@ -195,6 +204,9 @@ func (a *anthropicClient) convertMessagesBetaRaw(ctx context.Context, messages [
 					continue
 				}
 				results = append(results, anthropic.NewBetaToolResultBlock(toolResult.ToolCallID, toolResult.Content, toolResult.IsError))
+			}
+			if len(results) == 0 {
+				continue
 			}
 			out = append(out, anthropic.NewBetaUserMessage(results...))
 		}
@@ -219,7 +231,7 @@ func (a *anthropicClient) convertToolsBeta(tools []toolsPkg.BaseTool) []anthropi
 		}
 		betaTools[i] = anthropic.BetaToolUnionParam{OfTool: &toolParam}
 	}
-	return betaTools
+	return append(betaTools, a.serverToolParamsBeta()...)
 }
 
 func (a *anthropicClient) preparedMessagesBeta(messages []anthropic.BetaMessageParam, tools []anthropic.BetaToolUnionParam) anthropic.BetaMessageNewParams {
@@ -371,15 +383,19 @@ func (a *anthropicClient) sendBeta(ctx context.Context, messages []message.Messa
 		}
 
 		content := ""
+		raw := make([]json.RawMessage, 0, len(resp.Content))
 		for _, block := range resp.Content {
 			if text, ok := block.AsAny().(anthropic.BetaTextBlock); ok {
 				content += text.Text
 			}
+			raw = append(raw, json.RawMessage(block.RawJSON()))
 		}
+		usage := a.usageBeta(*resp)
+		usage.WebSearchRequests, usage.WebFetchRequests = serverUsage(resp.Usage.RawJSON())
 		return &ProviderResponse{
 			Content:   content,
-			ToolCalls: a.toolCallsBeta(*resp),
-			Usage:     a.usageBeta(*resp),
+			ToolCalls: withServerTurn(a.providerOptions.model.APIModel, a.toolCallsBeta(*resp), raw),
+			Usage:     usage,
 		}, nil
 	}
 }
@@ -403,9 +419,11 @@ func (a *anthropicClient) streamBeta(ctx context.Context, messages []message.Mes
 			acc := anthropic.BetaMessage{}
 			stopDetails := ""
 			currentToolCallID := ""
+			rec := newRawTurnRecorder()
 
 			for stream.Next() {
 				event := stream.Current()
+				rec.feed(event.RawJSON())
 				if err := acc.Accumulate(event); err != nil {
 					logging.Warn("Error accumulating beta message", "error", err)
 					continue
@@ -422,6 +440,11 @@ func (a *anthropicClient) streamBeta(ctx context.Context, messages []message.Mes
 							startCall.ThoughtSignature = encodeThinkingPayload(a.providerOptions.model.APIModel, blocks)
 						}
 						eventChan <- ProviderEvent{Type: EventToolUseStart, ToolCall: startCall}
+					} else if event.ContentBlock.Type == "server_tool_use" {
+						currentToolCallID = event.ContentBlock.ID
+						eventChan <- ProviderEvent{Type: EventToolUseStart, ToolCall: &message.ToolCall{
+							ID: event.ContentBlock.ID, Name: event.ContentBlock.Name, Type: ServerToolCallType,
+						}}
 					}
 				case anthropic.BetaRawContentBlockDeltaEvent:
 					if event.Delta.Type == "thinking_delta" && event.Delta.Thinking != "" {
@@ -452,12 +475,14 @@ func (a *anthropicClient) streamBeta(ctx context.Context, messages []message.Mes
 							content += text.Text
 						}
 					}
+					usage := a.usageBeta(acc)
+					usage.WebSearchRequests, usage.WebFetchRequests = rec.serverUsage()
 					eventChan <- ProviderEvent{
 						Type: EventComplete,
 						Response: &ProviderResponse{
 							Content:      content,
-							ToolCalls:    a.toolCallsBeta(acc),
-							Usage:        a.usageBeta(acc),
+							ToolCalls:    withServerTurn(a.providerOptions.model.APIModel, a.toolCallsBeta(acc), rec.content()),
+							Usage:        usage,
 							FinishReason: a.finishReason(string(acc.StopReason)),
 							StopDetails:  stopDetails,
 						},

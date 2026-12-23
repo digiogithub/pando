@@ -96,6 +96,7 @@ func newGeminiClient(opts providerClientOptions) GeminiClient {
 
 func (g *geminiClient) convertMessages(messages []message.Message) []*genai.Content {
 	var history []*genai.Content
+	serverIDs := serverToolCallIDs(messages)
 	for _, msg := range messages {
 		switch msg.Role {
 		case message.User:
@@ -118,8 +119,8 @@ func (g *geminiClient) convertMessages(messages []message.Message) []*genai.Cont
 				assistantParts = append(assistantParts, &genai.Part{Text: msg.Content().String()})
 			}
 
-			if len(msg.ToolCalls()) > 0 {
-				for _, call := range msg.ToolCalls() {
+			if clientCalls := ClientToolCalls(msg.ToolCalls()); len(clientCalls) > 0 {
+				for _, call := range clientCalls {
 					args, _ := parseJsonToMap(call.Input)
 					assistantParts = append(assistantParts, &genai.Part{
 						FunctionCall: &genai.FunctionCall{
@@ -141,6 +142,9 @@ func (g *geminiClient) convertMessages(messages []message.Message) []*genai.Cont
 
 		case message.Tool:
 			for _, result := range msg.ToolResults() {
+				if serverIDs[result.ToolCallID] {
+					continue
+				}
 				response := map[string]interface{}{"result": result.Content}
 				parsed, err := parseJsonToMap(result.Content)
 				if err == nil {

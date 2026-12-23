@@ -122,6 +122,8 @@ func TestAgentStructAndKnownAgentNamesUnchangedByProfileStory(t *testing.T) {
 		"ContextStrategy",
 		// Working-context budget and client-side tool-result clearing.
 		"ContextBudgetTokens", "ToolResultClearing",
+		// Provider-native server tools (web search / fetch).
+		"NativeServerTools",
 	}
 	typ := reflect.TypeOf(Agent{})
 	if typ.NumField() != len(wantAgentFields) {

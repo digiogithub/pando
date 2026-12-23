@@ -346,7 +346,8 @@ BrowserType           = 'chrome' # Preferred browser: chrome, msedge, chromium, 
 BrowserExecutable     = ''       # Optional absolute path to the browser binary
 BrowserHeadless       = false
 BrowserTimeout        = 30
-BrowserUserDataDir    = ''
+BrowserUserDataDir    = ''       # Empty = isolated Pando profile (~/.config/pando/browser-profile)
+BrowserUseSystemProfile = false  # true = drive your real browser profile (cookies, logins)
 BrowserMaxSessions    = 3
 
 # Desktop Controller — accessibility-tree based UI automation (internal/uiauto).

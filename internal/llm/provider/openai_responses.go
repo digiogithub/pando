@@ -285,6 +285,14 @@ func (o *openaiClient) buildResponsesBody(msgs []message.Message, tls []tools.Ba
 		body["tools"] = o.convertToolsToResponses(tls)
 		body["parallel_tool_calls"] = true
 	}
+	if ws := o.nativeWebSearchTool(); ws != nil {
+		list, _ := body["tools"].([]map[string]any)
+		body["tools"] = append(list, ws)
+		if n := config.NativeServerToolsForAgent(config.AgentName(o.providerOptions.agent)); n.MaxUses > 0 {
+			// max_tool_calls is shared by every built-in tool of the request.
+			body["max_tool_calls"] = n.MaxUses
+		}
+	}
 	if model.CanReason {
 		reasoning := map[string]any{"effort": o.options.reasoningEffort}
 		if f.summary {
@@ -304,6 +312,29 @@ func (o *openaiClient) buildResponsesBody(msgs []message.Message, tls []tools.Ba
 		body["prompt_cache_key"] = sessionID
 	}
 	return json.Marshal(body)
+}
+
+// nativeWebSearchTool returns OpenAI's built-in Responses web_search tool
+// when nativeServerTools.webSearch is on for the agent ("web_search", not the
+// legacy "web_search_preview", which has no domain filters). Chat Completions
+// has no equivalent for regular models, so it is only offered here. web_fetch
+// has no OpenAI counterpart.
+func (o *openaiClient) nativeWebSearchTool() map[string]any {
+	n := config.NativeServerToolsForAgent(config.AgentName(o.providerOptions.agent))
+	if !n.WebSearch {
+		return nil
+	}
+	tool := map[string]any{"type": "web_search"}
+	filters := map[string]any{}
+	if len(n.AllowedDomains) > 0 {
+		filters["allowed_domains"] = n.AllowedDomains
+	} else if len(n.BlockedDomains) > 0 {
+		filters["blocked_domains"] = n.BlockedDomains
+	}
+	if len(filters) > 0 {
+		tool["filters"] = filters
+	}
+	return tool
 }
 
 func (o *openaiClient) convertToolsToResponses(tls []tools.BaseTool) []map[string]any {
@@ -441,6 +472,8 @@ type rsItem struct {
 	Arguments        string          `json:"arguments"`
 	EncryptedContent string          `json:"encrypted_content"`
 	Summary          json.RawMessage `json:"summary"`
+	Status           string          `json:"status"`
+	Action           json.RawMessage `json:"action"`
 }
 
 type rsResponse struct {
@@ -580,7 +613,7 @@ func (o *openaiClient) finalizeResponses(run *rsRun, sessionID string) *Provider
 		outputs = run.items
 	}
 
-	var calls []message.ToolCall
+	var calls, serverCalls []message.ToolCall
 	var reasoning []json.RawMessage
 	msgID := ""
 	fcIDs := map[string]string{}
@@ -615,6 +648,17 @@ func (o *openaiClient) finalizeResponses(run *rsRun, sessionID string) *Provider
 			if msgID == "" {
 				msgID = it.ID
 			}
+		case "web_search_call":
+			// Built-in web search, run by OpenAI: shown in the session, never
+			// executed nor replayed (see ServerToolCallType).
+			if it.ID == "" {
+				continue
+			}
+			input := string(it.Action)
+			if input == "" || input == "null" {
+				input = "{}"
+			}
+			serverCalls = append(serverCalls, message.ToolCall{ID: it.ID, Name: "web_search", Input: input, Type: ServerToolCallType, Finished: true})
 		}
 	}
 
@@ -645,7 +689,8 @@ func (o *openaiClient) finalizeResponses(run *rsRun, sessionID string) *Provider
 			ReasoningTokens: u.OutputTokensDetails.ReasoningTokens,
 		}
 	}
-	return &ProviderResponse{Content: run.content, ToolCalls: calls, Usage: usage, FinishReason: finish}
+	usage.WebSearchRequests = int64(len(serverCalls))
+	return &ProviderResponse{Content: run.content, ToolCalls: append(serverCalls, calls...), Usage: usage, FinishReason: finish}
 }
 
 func (o *openaiClient) streamResponses(ctx context.Context, msgs []message.Message, tls []tools.BaseTool) <-chan ProviderEvent {

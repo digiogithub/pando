@@ -63,7 +63,14 @@ func dropTruncatedToolCalls(calls []message.ToolCall) []message.ToolCall {
 // with arguments but no ID or name (Anthropic models served through Copilot
 // interleave tool call deltas); Copilot rejects any history containing one
 // with 400 "tool call must have a tool call ID and function name".
+//
+// Provider-executed server tool calls (IsServerToolCall) are never replayable
+// as client tool calls: the provider that ran them replays them itself.
 func isReplayableToolCall(call message.ToolCall) bool {
+	return hasCallIdentity(call) && !IsServerToolCall(call)
+}
+
+func hasCallIdentity(call message.ToolCall) bool {
 	return strings.TrimSpace(call.ID) != "" && strings.TrimSpace(call.Name) != ""
 }
 
@@ -72,7 +79,7 @@ func isReplayableToolCall(call message.ToolCall) bool {
 func dropIncompleteToolCalls(calls []message.ToolCall) []message.ToolCall {
 	kept := calls[:0]
 	for _, call := range calls {
-		if !isReplayableToolCall(call) {
+		if !hasCallIdentity(call) {
 			logging.Warn("Dropping tool call without ID or function name", "id", call.ID, "tool", call.Name, "input_len", len(call.Input))
 			continue
 		}

@@ -3073,10 +3073,9 @@ func buildInternalToolsSection(cfg *config.Config) settings.Section {
 	browserInstalls := llmtools.DetectInstalledBrowsers()
 	browserOptions := []string{"chrome", "msedge", "chromium", "opera"}
 	for _, install := range browserInstalls {
+		// The detected system profile is never auto-filled: the managed
+		// browser uses Pando's isolated profile unless the user opts in.
 		browserOptions = ensureOption(browserOptions, install.Type)
-		if !llmtools.IsRemoteBrowserType(install.Type) && strings.TrimSpace(it.BrowserExecutable) == "" && install.Type == llmtools.NormalizeBrowserType(it.BrowserType) && strings.TrimSpace(it.BrowserUserDataDir) == "" && strings.TrimSpace(install.UserDataDir) != "" {
-			it.BrowserUserDataDir = install.UserDataDir
-		}
 	}
 	fields := []settings.Field{
 		headerField("internalTools.header.webSearch", "Web & search"),
@@ -5565,9 +5564,6 @@ func saveInternalTools(field settings.Field) error {
 		itCfg.BrowserType = llmtools.NormalizeBrowserType(field.Value)
 		if install, ok := llmtools.ResolveBrowserInstall(itCfg.BrowserType, ""); ok && strings.TrimSpace(itCfg.BrowserExecutable) == "" {
 			itCfg.BrowserExecutable = install.Executable
-			if !llmtools.IsRemoteBrowserType(itCfg.BrowserType) && strings.TrimSpace(itCfg.BrowserUserDataDir) == "" {
-				itCfg.BrowserUserDataDir = install.UserDataDir
-			}
 		}
 	case "internalTools.browserExecutable":
 		itCfg.BrowserExecutable = strings.TrimSpace(field.Value)

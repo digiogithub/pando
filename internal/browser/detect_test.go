@@ -96,3 +96,32 @@ func TestDetectObscuraOnPath(t *testing.T) {
 		t.Errorf("ResolveBrowserInstall type = %q, want %q", install.Type, "obscura")
 	}
 }
+
+func TestIsSystemProfileDir(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Skip("no home dir")
+	}
+	if runtime.GOOS == "linux" {
+		for _, p := range []string{
+			filepath.Join(home, ".config", "google-chrome"),
+			filepath.Join(home, ".config", "google-chrome", "Default"),
+			"~/.config/chromium",
+			filepath.Join(home, ".config", "microsoft-edge", "Profile 1"),
+		} {
+			if !IsSystemProfileDir(p) {
+				t.Errorf("IsSystemProfileDir(%q) = false, want true", p)
+			}
+		}
+	}
+	for _, p := range []string{
+		"",
+		filepath.Join(t.TempDir(), "browser-profile"),
+		filepath.Join(home, ".config", "pando", "browser-profile", "chrome"),
+		filepath.Join(home, ".config", "google-chrome-other"),
+	} {
+		if IsSystemProfileDir(p) {
+			t.Errorf("IsSystemProfileDir(%q) = true, want false", p)
+		}
+	}
+}

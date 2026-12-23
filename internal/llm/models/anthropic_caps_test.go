@@ -102,3 +102,21 @@ func TestAnthropicCapsPreservedThinkingAndMidSystem(t *testing.T) {
 		}
 	}
 }
+
+func TestAnthropicCapsServerToolVersions(t *testing.T) {
+	cases := []struct{ id, search, fetch string }{
+		{"claude-opus-5-5", AnthropicWebSearchDynamic, AnthropicWebFetchDynamic},
+		{"claude-fable-5-2", AnthropicWebSearchDynamic, AnthropicWebFetchDynamic},
+		{"claude-sonnet-4-6", AnthropicWebSearchDynamic, AnthropicWebFetchDynamic},
+		{"claude-opus-4-5-20251101", AnthropicWebSearchBasic, AnthropicWebFetchBasic},
+		{"claude-haiku-4-5-20251001", AnthropicWebSearchBasic, AnthropicWebFetchBasic},
+		{"claude-3-7-sonnet-20250219", "", ""},
+		{"gpt-5", "", ""},
+	}
+	for _, c := range cases {
+		caps := AnthropicCapabilitiesFor(c.id)
+		if caps.WebSearchToolType != c.search || caps.WebFetchToolType != c.fetch {
+			t.Errorf("%s: got %q/%q, want %q/%q", c.id, caps.WebSearchToolType, caps.WebFetchToolType, c.search, c.fetch)
+		}
+	}
+}
