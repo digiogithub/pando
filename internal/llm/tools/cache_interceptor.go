@@ -77,6 +77,8 @@ func InterceptToolResponse(
 	}
 
 	cacheID := cache.Store(toolCallID, toolName, content)
+	// Keep the full output beyond this process and the LRU (cache_store.go).
+	persistToolOutput(cache, cacheID, toolCallID, toolName, content)
 
 	// Resolve the stored entry for accurate line/byte totals.
 	_, meta, err := cache.GetPage(cacheID, 0, 1)

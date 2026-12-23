@@ -297,6 +297,9 @@ func New(ctx context.Context, conn *sql.DB, opts ...AppOptions) (*App, error) {
 
 	// Full-session history search for the session_history tool.
 	sessionhistory.SetDefault(sessionhistory.NewSQLiteSearcher(conn))
+	// Durable copy of auto-cached tool outputs, so cache_read survives restarts
+	// and LRU evictions.
+	tools.SetToolOutputStore(tools.NewSQLToolOutputStore(conn))
 
 	app := &App{
 		ResumeHandlers: agent.NewResumeRegistry(),

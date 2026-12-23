@@ -141,6 +141,13 @@ func (c *SessionCache) Store(toolCallID, toolName, content string) string {
 	defer c.mu.Unlock()
 
 	id := uuid.New().String()
+	c.insertLocked(id, toolCallID, toolName, content, time.Now())
+	return id
+}
+
+// insertLocked adds an entry under id, evicting LRU entries to make room.
+// Must be called with the lock held.
+func (c *SessionCache) insertLocked(id, toolCallID, toolName, content string, created time.Time) {
 	lines := strings.Split(content, "\n")
 	entry := &CacheEntry{
 		ID:         id,
@@ -150,7 +157,7 @@ func (c *SessionCache) Store(toolCallID, toolName, content string) string {
 		Lines:      lines,
 		TotalLines: len(lines),
 		TotalBytes: len(content),
-		CreatedAt:  time.Now(),
+		CreatedAt:  created,
 		LastUsed:   time.Now(),
 	}
 
@@ -163,11 +170,11 @@ func (c *SessionCache) Store(toolCallID, toolName, content string) string {
 	c.entries[id] = entry
 	c.order = append(c.order, id)
 	c.currentSize += entryBytes
-	return id
 }
 
 // Get retrieves a cache entry by ID.
 func (c *SessionCache) Get(cacheID string) (*CacheEntry, bool) {
+	c.ensureLoaded(cacheID)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -180,7 +187,9 @@ func (c *SessionCache) Get(cacheID string) (*CacheEntry, bool) {
 }
 
 // GetPage returns a paginated slice of lines from a cached entry.
+// An entry missing from memory is reloaded from the durable store first.
 func (c *SessionCache) GetPage(cacheID string, offset, limit int) (string, PaginationMetadata, error) {
+	c.ensureLoaded(cacheID)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -232,7 +241,9 @@ func (c *SessionCache) GetPage(cacheID string, offset, limit int) (string, Pagin
 }
 
 // SearchInCache searches for a pattern within cached content and returns matching lines with context.
+// An entry missing from memory is reloaded from the durable store first.
 func (c *SessionCache) SearchInCache(cacheID, pattern string, contextLines, limit int) (string, PaginationMetadata, error) {
+	c.ensureLoaded(cacheID)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 

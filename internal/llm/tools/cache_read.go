@@ -108,11 +108,9 @@ func (c *cacheReadTool) Run(ctx context.Context, call ToolCall) (ToolResponse, e
 		// Fallback: try to get by session ID from context
 		sessionID, _ := GetContextValues(ctx)
 		if sessionID != "" {
-			var ok bool
-			cache, ok = GetSessionCacheByID(sessionID)
-			if !ok {
-				return NewTextErrorResponse("session cache not available"), nil
-			}
+			// EnsureSessionCache, not a lookup: after a restart the session
+			// may have no cache yet, and entries reload from the durable store.
+			cache = EnsureSessionCache(sessionID)
 		} else {
 			return NewTextErrorResponse("session cache not available — no active session"), nil
 		}
