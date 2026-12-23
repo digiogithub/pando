@@ -47,3 +47,30 @@ func TestDesktopToolsAreBuiltin(t *testing.T) {
 		}
 	}
 }
+
+func TestBuiltinNamesIncludeImageCropAndMore(t *testing.T) {
+	for _, name := range []string{ImageCropToolName, SavingsStatsToolName, AskUserQuestionToolName, ApplyPatchToolName, mesnadaAwaitToolName, kbMarkOutdatedToolName} {
+		if !IsBuiltinTool(name) {
+			t.Errorf("expected %q to be built-in", name)
+		}
+	}
+}
+
+func TestIsDeferredBuiltin(t *testing.T) {
+	deferred := []string{"design_create", "design_critique", "desktop_click", "browser_navigate", "cron_create", "schedule_wakeup",
+		"code_index_project", "code_delete_project", "code_reindex_file", "code_index_status", "code_get_project_stats",
+		"mesnada_list_tasks", "mesnada_cancel_task", "mesnada_swarm", "pando_setup", "pando_stats", "sourcegraph"}
+	for _, n := range deferred {
+		if !IsDeferredBuiltin(n) {
+			t.Errorf("expected %q deferred", n)
+		}
+	}
+	core := []string{"bash", "view", "edit", "write", "patch", "grep", "glob", "ls", "fetch", "TodoWrite", "AskUserQuestion", "skill",
+		"tool_search", "session_history", "brave_search", "exa_search", "kb_search_documents", "kb_add_document", "recall", "remember",
+		"mesnada_spawn_agent", "mesnada_get_task", "mesnada_wait_task", "mesnada_await", "code_hybrid_search", "image_crop"}
+	for _, n := range core {
+		if IsDeferredBuiltin(n) {
+			t.Errorf("expected %q NOT deferred", n)
+		}
+	}
+}

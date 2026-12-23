@@ -12,7 +12,11 @@ type SearchResult struct {
 	ServerName    string
 	Source        ToolSource
 	Description   string
-	Score         float64
+	// Parameters is a compact view of the input schema (property name -> type,
+	// description, enum); Required lists the mandatory property names.
+	Parameters map[string]any
+	Required   []string
+	Score      float64
 }
 
 // Search returns up to limit tools ranked by lexical relevance to query.
@@ -60,13 +64,19 @@ func (r *Registry) Search(query string, limit int) []SearchResult {
 	results := make([]SearchResult, limit)
 	for i := range results {
 		e := candidates[i].entry
-		desc, _ := entryInfo(e)
+		desc, params := entryInfo(e)
+		var required []string
+		if e.Tool != nil {
+			required = e.Tool.Info().Required
+		}
 		results[i] = SearchResult{
 			CanonicalName: e.Metadata.CanonicalName,
 			Aliases:       e.Metadata.Aliases,
 			ServerName:    e.Metadata.ServerName,
 			Source:        e.Metadata.Source,
 			Description:   desc,
+			Parameters:    compactSchema(params),
+			Required:      required,
 			Score:         candidates[i].score,
 		}
 	}
@@ -156,4 +166,42 @@ func tokenize(s string) []string {
 		tokens = append(tokens, s[start:])
 	}
 	return tokens
+}
+
+// compactSchema reduces a tool parameter schema to name -> {type, description,
+// enum} with descriptions truncated, so search hits stay cheap but callable.
+func compactSchema(params map[string]any) map[string]any {
+	if len(params) == 0 {
+		return nil
+	}
+	// Catalog entries may carry a full JSON schema; unwrap its properties.
+	if props, ok := params["properties"].(map[string]any); ok && params["type"] == "object" {
+		params = props
+	}
+	out := make(map[string]any, len(params))
+	for name, raw := range params {
+		prop, ok := raw.(map[string]any)
+		if !ok {
+			out[name] = raw
+			continue
+		}
+		c := map[string]any{}
+		if v, ok := prop["type"]; ok {
+			c["type"] = v
+		}
+		if d, ok := prop["description"].(string); ok && d != "" {
+			if len(d) > 160 {
+				d = d[:157] + "..."
+			}
+			c["description"] = d
+		}
+		if v, ok := prop["enum"]; ok {
+			c["enum"] = v
+		}
+		if v, ok := prop["items"]; ok {
+			c["items"] = v
+		}
+		out[name] = c
+	}
+	return out
 }

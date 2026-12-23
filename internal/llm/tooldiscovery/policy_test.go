@@ -1,7 +1,9 @@
 package tooldiscovery_test
 
 import (
+	"context"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/digiogithub/pando/internal/llm/tooldiscovery"
@@ -169,5 +171,101 @@ func TestPolicy_DiscoveryIsPerSessionAndAppendsAtEnd(t *testing.T) {
 	}
 	if reg.IsDiscoveredFor("s2", "mcp_server_tool_007") {
 		t.Fatal("discovery leaked into another session")
+	}
+}
+
+func TestPolicy_DefaultDefersHeavyBuiltins(t *testing.T) {
+	reg := tooldiscovery.NewRegistry()
+	for _, n := range []string{"bash", "view", "grep", "fetch", "mesnada_spawn_agent", "kb_search_documents", "code_hybrid_search", "image_crop"} {
+		_ = reg.Register(&stubTool{name: n}, tooldiscovery.ClassifySource(n), false)
+	}
+	deferredNames := []string{"design_create", "desktop_click", "browser_navigate", "cron_create", "code_index_project", "mesnada_swarm", "pando_setup", "pando_stats"}
+	for _, n := range deferredNames {
+		_ = reg.Register(&stubTool{name: n}, tooldiscovery.ClassifySource(n), false)
+	}
+	cfg := tooldiscovery.DefaultPolicyConfig()
+	cfg.Mode = tooldiscovery.ModeAlways
+	vis := map[string]bool{}
+	for _, v := range tooldiscovery.NewSelectionPolicy(cfg).Apply(reg, &stubTool{name: "tool_search"}) {
+		vis[v.Info().Name] = true
+	}
+	for _, n := range []string{"bash", "view", "grep", "fetch", "mesnada_spawn_agent", "kb_search_documents", "code_hybrid_search", "image_crop", "tool_search"} {
+		if !vis[n] {
+			t.Errorf("%s should be visible", n)
+		}
+	}
+	for _, n := range deferredNames {
+		if vis[n] {
+			t.Errorf("%s should be deferred", n)
+		}
+	}
+	// alwaysLoad override via NonDeferredTools.
+	cfg.NonDeferredTools = append(cfg.NonDeferredTools, "design_create")
+	reg2 := tooldiscovery.NewRegistry()
+	_ = reg2.Register(&stubTool{name: "design_create"}, tooldiscovery.ClassifySource("design_create"), true)
+	got := tooldiscovery.NewSelectionPolicy(cfg).Apply(reg2, nil)
+	if len(got) != 1 {
+		t.Errorf("forced design_create should be visible, got %d", len(got))
+	}
+}
+
+func TestToolSearch_SessionDiscoveryCallableWithSchema(t *testing.T) {
+	reg := tooldiscovery.NewRegistry()
+	_ = reg.Register(&schemaTool{}, tooldiscovery.SourceInternal, false)
+	search := tools.NewToolSearchToolWithExecutor(tooldiscovery.NewRegistrySearchAdapter(reg), reg, 8)
+	ctx := context.WithValue(context.Background(), tools.SessionIDContextKey, "s1")
+	resp, err := search.Run(ctx, tools.ToolCall{Input: `{"query":"design create"}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(resp.Content, "parameters") || !strings.Contains(resp.Content, "the brief") || !strings.Contains(resp.Content, "required") {
+		t.Errorf("schema missing from result: %s", resp.Content)
+	}
+	if got := reg.DiscoveredToolsFor("s1"); len(got) != 1 {
+		t.Errorf("expected tool in session bucket, got %d", len(got))
+	}
+	if got := reg.DiscoveredToolsFor(""); len(got) != 0 {
+		t.Errorf("session-less bucket must stay empty, got %d", len(got))
+	}
+}
+
+type schemaTool struct{}
+
+func (schemaTool) Info() tools.ToolInfo {
+	return tools.ToolInfo{Name: "design_create", Description: "create a design",
+		Parameters: map[string]any{"brief": map[string]any{"type": "string", "description": "the brief"}},
+		Required:   []string{"brief"}}
+}
+func (schemaTool) Run(context.Context, tools.ToolCall) (tools.ToolResponse, error) {
+	return tools.NewTextResponse("ok"), nil
+}
+
+func TestPolicy_AutoBelowThresholdStillDefersHeavyBuiltins(t *testing.T) {
+	reg, _ := buildLargeRegistry(5)
+	for _, n := range []string{"design_create", "desktop_click", "browser_navigate"} {
+		_ = reg.Register(&stubTool{name: n}, tooldiscovery.ClassifySource(n), false)
+	}
+	policy := tooldiscovery.NewSelectionPolicy(tooldiscovery.DefaultPolicyConfig())
+	vis := map[string]bool{}
+	for _, v := range policy.Apply(reg, &stubTool{name: "tool_search"}) {
+		vis[v.Info().Name] = true
+	}
+	if !vis["tool_search"] || !vis["bash"] || !vis["mcp_server_tool_000"] {
+		t.Errorf("core, tool_search and below-threshold MCP tools must stay visible: %v", vis)
+	}
+	for _, n := range []string{"design_create", "desktop_click", "browser_navigate"} {
+		if vis[n] {
+			t.Errorf("%s should be deferred below threshold", n)
+		}
+	}
+	// Without tool_search nothing is deferred.
+	if got := policy.Apply(reg, nil); len(got) != 19 {
+		t.Errorf("no tool_search => all visible, got %d", len(got))
+	}
+	// Off mode keeps everything.
+	cfg := tooldiscovery.DefaultPolicyConfig()
+	cfg.Mode = tooldiscovery.ModeOff
+	if got := tooldiscovery.NewSelectionPolicy(cfg).Apply(reg, &stubTool{name: "tool_search"}); len(got) != 19 {
+		t.Errorf("off mode must not defer, got %d", len(got))
 	}
 }

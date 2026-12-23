@@ -12,27 +12,32 @@ import "strings"
 // excluded: the gateway handles them explicitly.
 var builtinToolNames = map[string]struct{}{
 	// Core file / edit / search / shell / todo / cache / diagnostics.
-	BashToolName:           {},
-	EditToolName:           {},
-	GlobToolName:           {},
-	GrepToolName:           {},
-	LSToolName:             {},
-	ViewToolName:           {},
-	WriteToolName:          {},
-	PatchToolName:          {},
-	TodoWriteToolName:      {},
-	SessionHistoryToolName: {},
-	CronCreateToolName:     {},
-	CronDeleteToolName:     {},
-	CronListToolName:       {},
-	ScheduleWakeupToolName: {},
-	CacheReadToolName:      {},
-	CacheStatsToolName:     {},
-	SavingsStatsToolName:   {},
-	PandoSetupToolName:     {},
-	DiagnosticsToolName:    {},
-	"tool_search":          {},
-	SkillToolName:          {},
+	BashToolName:            {},
+	EditToolName:            {},
+	GlobToolName:            {},
+	GrepToolName:            {},
+	LSToolName:              {},
+	ViewToolName:            {},
+	WriteToolName:           {},
+	PatchToolName:           {},
+	TodoWriteToolName:       {},
+	SessionHistoryToolName:  {},
+	CronCreateToolName:      {},
+	CronDeleteToolName:      {},
+	CronListToolName:        {},
+	ScheduleWakeupToolName:  {},
+	CacheReadToolName:       {},
+	CacheStatsToolName:      {},
+	SavingsStatsToolName:    {},
+	PandoSetupToolName:      {},
+	DiagnosticsToolName:     {},
+	"tool_search":           {},
+	SkillToolName:           {},
+	AskUserQuestionToolName: {},
+	ApplyPatchToolName:      {},
+	ImageCropToolName:       {},
+	mesnadaAwaitToolName:    {},
+	kbMarkOutdatedToolName:  {},
 
 	// Design Studio tools are always builtin: they are never routed through the
 	// MCP gateway.
@@ -120,3 +125,32 @@ func IsBuiltinTool(name string) bool {
 	}
 	return strings.HasPrefix(name, "browser_")
 }
+
+// IsDeferredBuiltin reports whether name is a heavy, optional built-in tool
+// that is hidden from the per-request tool list by default when tool discovery
+// is active. Such tools stay reachable through tool_search (search surfaces the
+// schema, a later turn or tool_search tool_name executes it). Users can force
+// any of them back to always-loaded via toolDiscovery.nonDeferredTools.
+func IsDeferredBuiltin(name string) bool {
+	switch {
+	case strings.HasPrefix(name, "design_"),
+		strings.HasPrefix(name, "desktop_"),
+		strings.HasPrefix(name, "browser_"):
+		return true
+	}
+	switch name {
+	case CronCreateToolName, CronDeleteToolName, CronListToolName, ScheduleWakeupToolName,
+		codeIndexProjectToolName, codeIndexStatusToolName, codeDeleteProjectToolName,
+		codeReindexFileToolName, codeGetProjectStatsToolName,
+		kbDeleteDocumentToolName, kbMarkOutdatedToolName,
+		mesnadaListTasksToolName, mesnadaCancelToolName, mesnadaOutputToolName,
+		mesnadaNoteToolName, mesnadaSwarmToolName,
+		PandoSetupToolName, SavingsStatsToolName, SourcegraphToolName:
+		return true
+	}
+	return false
+}
+
+// DeferredBuiltinSummary is the one-line hint advertised in tool_search's
+// description so the model knows deferred groups exist.
+const DeferredBuiltinSummary = "design_*, desktop_*, browser_*, cron_*/schedule_wakeup, code index admin (code_index_*, code_delete_project, code_reindex_file, code_get_project_stats), mesnada list/cancel/output/note/swarm, kb_delete_document, kb_mark_outdated, pando_setup, pando_stats, sourcegraph, plus MCP and Lua tools"

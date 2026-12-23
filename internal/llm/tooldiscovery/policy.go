@@ -89,6 +89,11 @@ func (p *SelectionPolicy) apply(reg *Registry, toolSearch tools.BaseTool, discov
 
 	activate := p.shouldActivate(total)
 	if !activate {
+		if p.cfg.Mode == ModeAuto && toolSearch != nil {
+			if visible, ok := p.applyBuiltinDeferral(all, toolSearch, discoveredTools); ok {
+				return visible
+			}
+		}
 		visible := reg.AllTools()
 		if toolSearch != nil && reg.HasRemoteEntries() {
 			visible = append([]tools.BaseTool{toolSearch}, visible...)
@@ -141,6 +146,11 @@ func (p *SelectionPolicy) isNonDeferred(e Entry) bool {
 	// Explicit NonDeferred flag from tool metadata takes precedence.
 	if e.Metadata.NonDeferred {
 		return true
+	}
+	// Heavy optional built-ins are deferred by default (reachable via
+	// tool_search); toolDiscovery.nonDeferredTools / metadata flag win above.
+	if tools.IsDeferredBuiltin(name) {
+		return false
 	}
 	// Tools whose source is not in the deferred sources list are non-deferred.
 	src := strings.ToLower(string(e.Metadata.Source))
@@ -231,4 +241,36 @@ func isRAGToolName(name string) bool {
 		return true
 	}
 	return false
+}
+
+// applyBuiltinDeferral is the below-threshold path of auto mode: heavy optional
+// built-ins are still deferred (MCP/Lua keep following the count threshold).
+// ok is false when nothing is deferred, so the caller keeps the plain path.
+func (p *SelectionPolicy) applyBuiltinDeferral(all []Entry, toolSearch tools.BaseTool, discovered []tools.BaseTool) ([]tools.BaseTool, bool) {
+	visible := make([]tools.BaseTool, 0, len(all)+1)
+	visible = append(visible, toolSearch)
+	included := map[string]bool{"tool_search": true}
+	deferred := false
+	for _, e := range all {
+		if e.Tool == nil || e.Metadata.CanonicalName == "tool_search" {
+			continue
+		}
+		name := e.Metadata.CanonicalName
+		if tools.IsDeferredBuiltin(name) && !p.nonDeferred[strings.ToLower(name)] && !e.Metadata.NonDeferred {
+			deferred = true
+			continue
+		}
+		visible = append(visible, e.Tool)
+		included[name] = true
+	}
+	if !deferred {
+		return nil, false
+	}
+	for _, t := range discovered {
+		if name := t.Info().Name; !included[name] {
+			visible = append(visible, t)
+			included[name] = true
+		}
+	}
+	return visible, true
 }

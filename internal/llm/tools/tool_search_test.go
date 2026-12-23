@@ -116,3 +116,26 @@ func TestToolSearch_RequiresQueryOrToolName(t *testing.T) {
 		t.Error("expected error response when neither query nor tool_name is set")
 	}
 }
+
+type sessionProvider struct {
+	stubSearchProvider
+	sessionID, name string
+	plain           []string
+}
+
+func (s *sessionProvider) MarkDiscovered(n string) { s.plain = append(s.plain, n) }
+func (s *sessionProvider) MarkDiscoveredFor(sid, n string) {
+	s.sessionID, s.name = sid, n
+}
+
+func TestToolSearch_MarksDiscoveredInSessionBucket(t *testing.T) {
+	prov := &sessionProvider{stubSearchProvider: stubSearchProvider{entries: []ToolSearchEntry{{CanonicalName: "design_create"}}}}
+	tool := NewToolSearchTool(prov, 5)
+	ctx := context.WithValue(context.Background(), SessionIDContextKey, "sess-1")
+	if _, err := tool.Run(ctx, ToolCall{Input: `{"query":"design"}`}); err != nil {
+		t.Fatal(err)
+	}
+	if prov.sessionID != "sess-1" || prov.name != "design_create" || len(prov.plain) != 0 {
+		t.Fatalf("expected session-scoped discovery, got %+v", prov)
+	}
+}

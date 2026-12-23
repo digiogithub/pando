@@ -25,6 +25,8 @@ func (a *RegistrySearchAdapter) SearchTools(query string, limit int) []tools.Too
 			ServerName:    r.ServerName,
 			Source:        string(r.Source),
 			Description:   r.Description,
+			Parameters:    r.Parameters,
+			Required:      r.Required,
 		}
 	}
 	return out
@@ -33,4 +35,11 @@ func (a *RegistrySearchAdapter) SearchTools(query string, limit int) []tools.Too
 // MarkDiscovered implements tools.ToolSearchProvider.
 func (a *RegistrySearchAdapter) MarkDiscovered(name string) {
 	a.reg.MarkDiscovered(name)
+}
+
+// MarkDiscoveredFor implements tools.SessionToolDiscoverer: it records the
+// discovery in the given session's bucket, which is the one the agent reads
+// when building that session's tool list.
+func (a *RegistrySearchAdapter) MarkDiscoveredFor(sessionID, name string) {
+	a.reg.MarkDiscoveredFor(sessionID, name)
 }

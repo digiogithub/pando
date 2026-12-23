@@ -17,6 +17,12 @@ type ToolSearchProvider interface {
 	MarkDiscovered(name string)
 }
 
+// SessionToolDiscoverer is an optional extension of ToolSearchProvider that
+// records discoveries in a specific session's bucket.
+type SessionToolDiscoverer interface {
+	MarkDiscoveredFor(sessionID, name string)
+}
+
 // ToolExecutor executes any registered tool by canonical name or alias. It is
 // satisfied by *tooldiscovery.Registry and lets tool_search act as the single
 // unified discovery + execution entry point for internal and MCP tools alike.
@@ -31,6 +37,10 @@ type ToolSearchEntry struct {
 	ServerName    string   `json:"server,omitempty"`
 	Source        string   `json:"source,omitempty"`
 	Description   string   `json:"description"`
+	// Parameters is a compact input schema so a discovered tool can be called
+	// on the next turn without another lookup.
+	Parameters map[string]any `json:"parameters,omitempty"`
+	Required   []string       `json:"required,omitempty"`
 }
 
 type toolSearchTool struct {
@@ -66,7 +76,9 @@ func (t *toolSearchTool) Info() ToolInfo {
 			"and MCP) by natural-language query, or execute a previously discovered tool by its " +
 			"canonical name. Use this when you need a capability but are unsure of the exact tool " +
 			"name. Returns a ranked list of matching tools with their names and descriptions. " +
-			"Pass tool_name (plus parameters) to execute a tool returned by a previous search.",
+			"Pass tool_name (plus parameters) to execute a tool returned by a previous search. " +
+			"Each hit lists its parameters; hits become directly callable on the next turn. " +
+			"Not loaded by default: " + DeferredBuiltinSummary + ".",
 		Parameters: map[string]any{
 			"query": map[string]any{
 				"type":        "string",
@@ -149,8 +161,14 @@ func (t *toolSearchTool) Run(ctx context.Context, params ToolCall) (ToolResponse
 	}
 
 	// Mark results as discovered so the selection policy can expose them.
+	sessionID, _ := GetContextValues(ctx)
+	sd, scoped := t.provider.(SessionToolDiscoverer)
 	for _, r := range results {
-		t.provider.MarkDiscovered(r.CanonicalName)
+		if scoped && sessionID != "" {
+			sd.MarkDiscoveredFor(sessionID, r.CanonicalName)
+		} else {
+			t.provider.MarkDiscovered(r.CanonicalName)
+		}
 	}
 
 	return NewStructuredResponse(results), nil
