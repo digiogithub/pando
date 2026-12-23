@@ -21,6 +21,67 @@ type Hit struct {
 	BeforeBoundary bool
 	// Tools lists the distinct tool names called or answered in the message.
 	Tools []string
+	// Offset is the rune offset, inside the message, of the chunk that matched
+	// a semantic search (0 for lexical hits). Read continues from it.
+	Offset int
+
+	seq    int64 // messages rowid, for ordering inside the package
+	strong bool  // matched the phrase or all terms (not only some terms)
+}
+
+// Ranking values for SearchOptions.Ranking.
+const (
+	RankingAuto    = "auto"    // hybrid when the session's vectors are ready, else lexical
+	RankingLexical = "lexical" // FTS5 bm25 only
+	RankingHybrid  = "hybrid"  // FTS5 + session-scoped vectors fused by score, recency tie-break
+)
+
+// ValidRanking reports whether r is "", auto, lexical or hybrid.
+func ValidRanking(r string) bool {
+	switch r {
+	case "", RankingAuto, RankingLexical, RankingHybrid:
+		return true
+	}
+	return false
+}
+
+// SearchInfo says how a search was ranked.
+type SearchInfo struct {
+	Ranking     string // lexical or hybrid: what actually ran
+	Note        string // why hybrid was not used, when it was asked for or could have been
+	LexicalHits int    // hits of the lexical leg
+	Widened     bool   // the search was repeated over tool calls and results
+}
+
+// RankedSearcher is a Searcher that reports how it ranked.
+type RankedSearcher interface {
+	SearchRanked(ctx context.Context, sessionID, query string, opts SearchOptions) ([]Hit, SearchInfo, error)
+}
+
+// SearchAutoWidenRanked is SearchAutoWiden for any ranking. Widening is
+// decided on the lexical leg: a hybrid search always has nearest neighbours,
+// so "no hits" would never fire. When the widened search finds no lexical
+// match either, the first (unwidened) result is kept.
+func SearchAutoWidenRanked(ctx context.Context, s Searcher, sessionID, query string, opts SearchOptions) ([]Hit, SearchInfo, error) {
+	rs, ok := s.(RankedSearcher)
+	if !ok {
+		hits, widened, err := SearchAutoWiden(ctx, s, sessionID, query, opts)
+		return hits, SearchInfo{Ranking: RankingLexical, LexicalHits: len(hits), Widened: widened}, err
+	}
+	hits, info, err := rs.SearchRanked(ctx, sessionID, query, opts)
+	if err != nil || info.LexicalHits > 0 || len(opts.Roles) > 0 || opts.ToolName != "" {
+		return hits, info, err
+	}
+	opts.Roles = []string{"user", "assistant", "tool"}
+	wHits, wInfo, err := rs.SearchRanked(ctx, sessionID, query, opts)
+	if err != nil {
+		return nil, wInfo, err
+	}
+	if wInfo.LexicalHits == 0 && len(hits) > 0 {
+		return hits, info, nil
+	}
+	wInfo.Widened = true
+	return wHits, wInfo, nil
 }
 
 // Region values restrict a search or an outline to one side of the session's
@@ -49,6 +110,8 @@ type SearchOptions struct {
 	// ToolName restricts hits to messages that call or answer this tool. When
 	// Roles is empty it searches all roles, text and tool content.
 	ToolName string
+	// Ranking is auto (default), lexical or hybrid.
+	Ranking string
 }
 
 // Excerpt is one rendered message returned by Read.

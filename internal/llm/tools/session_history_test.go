@@ -203,3 +203,41 @@ func TestSessionHistoryAutoWidenAndContinuation(t *testing.T) {
 		t.Fatalf("continuation: %s", r.Content)
 	}
 }
+
+// rankedFake is a RankedSearcher: it records the ranking asked for and
+// answers like a hybrid search that fell back to lexical.
+type rankedFake struct {
+	fakeSearcher
+	gotRanking []string
+}
+
+func (f *rankedFake) SearchRanked(_ context.Context, sessionID, query string, o history.SearchOptions) ([]history.Hit, history.SearchInfo, error) {
+	f.gotRanking = append(f.gotRanking, o.Ranking)
+	if o.Ranking == history.RankingHybrid {
+		return []history.Hit{{MessageID: "m7", Role: "tool", CreatedAt: time.Unix(0, 0), Snippet: "deep line", Offset: 8400, Tools: []string{"bash"}}},
+			history.SearchInfo{Ranking: history.RankingHybrid, LexicalHits: 1}, nil
+	}
+	return []history.Hit{{MessageID: "m1", Role: "user", CreatedAt: time.Unix(0, 0), Snippet: "a [hit]"}},
+		history.SearchInfo{Ranking: history.RankingLexical, LexicalHits: 1, Note: "semantic index still building for this session (3 of 9 messages embedded); results are lexical"}, nil
+}
+
+func TestSessionHistoryRanking(t *testing.T) {
+	f := &rankedFake{}
+	tool := &sessionHistoryTool{searcher: f}
+	ctx := context.WithValue(context.Background(), SessionIDContextKey, "sess-A")
+
+	r := runHistoryTool(t, tool, ctx, `{"query":"abc"}`)
+	if r.IsError || !strings.Contains(r.Content, "(lexical ranking)") || !strings.Contains(r.Content, "Note: semantic index still building") {
+		t.Fatalf("auto fallback: %+v", r)
+	}
+	r = runHistoryTool(t, tool, ctx, `{"query":"abc","ranking":"HYBRID"}`)
+	if r.IsError || !strings.Contains(r.Content, "(hybrid ranking)") || !strings.Contains(r.Content, "tool=bash offset=8400") {
+		t.Fatalf("hybrid: %+v", r)
+	}
+	if len(f.gotRanking) != 2 || f.gotRanking[0] != "" || f.gotRanking[1] != "hybrid" {
+		t.Fatalf("rankings passed: %v", f.gotRanking)
+	}
+	if r = runHistoryTool(t, tool, ctx, `{"query":"abc","ranking":"vector"}`); !r.IsError || !strings.Contains(r.Content, "ranking must be") {
+		t.Fatalf("invalid ranking: %+v", r)
+	}
+}

@@ -15,6 +15,7 @@ import (
 	rag "github.com/digiogithub/pando/internal/rag"
 	"github.com/digiogithub/pando/internal/rag/embeddings"
 	"github.com/digiogithub/pando/internal/rag/events"
+	sessionhistory "github.com/digiogithub/pando/internal/session/history"
 )
 
 const sessionIndexSubject = "session"
@@ -409,4 +410,79 @@ func extractMessageSearchParts(msg message.Message) []string {
 		}
 	}
 	return parts
+}
+
+// sessionHistoryWarmDelay is how long a session must stay quiet before its
+// session_history vectors are refreshed in the background.
+const sessionHistoryWarmDelay = 20 * time.Second
+
+// initSessionHistorySemantic gives session_history hybrid ranking: it attaches
+// a message-aligned semantic index, backed by the remembrances document
+// embedder, to the process-wide history searcher. Embedding stays lazy (a
+// session is embedded on its first semantic search); afterwards the session's
+// new messages are embedded in the background once it has been quiet for
+// sessionHistoryWarmDelay, so the next search finds the vectors ready.
+func (app *App) initSessionHistorySemantic(ctx context.Context, svc *rag.RemembrancesService, cfg *config.RemembrancesConfig, skipBackground bool) {
+	if svc == nil || cfg == nil {
+		return
+	}
+	emb := svc.DocumentEmbedder()
+	if emb == nil {
+		return
+	}
+	searcher, ok := sessionhistory.Default().(*sessionhistory.SQLiteSearcher)
+	if !ok || searcher == nil {
+		return
+	}
+	subCtx, cancel := context.WithCancel(ctx)
+	app.cancelFuncsMutex.Lock()
+	app.watcherCancelFuncs = append(app.watcherCancelFuncs, cancel)
+	app.cancelFuncsMutex.Unlock()
+
+	idx := sessionhistory.NewSemanticIndex(subCtx, app.rwConn, emb, sessionhistory.SemanticConfig{
+		Model: sessionHistoryEmbeddingModel(cfg),
+	})
+	searcher.SetSemantic(idx)
+	logging.Info("session_history: hybrid ranking enabled", "model", idx.Model())
+	if skipBackground {
+		return
+	}
+
+	scheduler := newSessionIndexScheduler(subCtx, sessionHistoryWarmDelay, func(runCtx context.Context, sessionID string) error {
+		return idx.Refresh(runCtx, sessionID)
+	})
+	eventsCh := app.Messages.Subscribe(subCtx)
+	app.watcherWG.Add(1)
+	go func() {
+		defer app.watcherWG.Done()
+		for {
+			select {
+			case <-subCtx.Done():
+				scheduler.stop()
+				return
+			case ev, ok := <-eventsCh:
+				if !ok {
+					scheduler.stop()
+					return
+				}
+				if ev.Type != pubsub.CreatedEvent && ev.Type != pubsub.UpdatedEvent {
+					continue
+				}
+				if sid := ev.Payload.SessionID; sid != "" && idx.IsActive(sid) {
+					scheduler.schedule(sid)
+				}
+			}
+		}
+	}()
+}
+
+// sessionHistoryEmbeddingModel identifies the document embedder; vectors of
+// another identity are re-embedded.
+func sessionHistoryEmbeddingModel(cfg *config.RemembrancesConfig) string {
+	provider := strings.ToLower(strings.TrimSpace(cfg.DocumentEmbeddingProvider))
+	model := strings.TrimSpace(cfg.DocumentEmbeddingModel)
+	if model == "" {
+		model = embeddings.GetDefaultModel(provider)
+	}
+	return provider + "/" + model
 }

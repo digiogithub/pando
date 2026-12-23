@@ -69,6 +69,7 @@ type SessionHistoryParams struct {
 	Offset    int      `json:"offset,omitempty"`
 	Region    string   `json:"region,omitempty"`
 	ToolName  string   `json:"tool_name,omitempty"`
+	Ranking   string   `json:"ranking,omitempty"`
 }
 
 type sessionHistoryTool struct {
@@ -86,7 +87,7 @@ func (t *sessionHistoryTool) Info() ToolInfo {
 		Description: `Searches, browses and reads this session's full history, including messages compacted out of your context ([compacted]). Use it to recover an earlier detail instead of guessing. Only the current session is covered.
 
 - No query and no message_id: outline, one line per user turn (message_id, time, user request, tools used), oldest first, paged with offset (negative = from the end).
-- query: best matching messages with message ids and excerpts. If nothing matches in user/assistant messages, tool calls and results are searched automatically.
+- query: best matching messages with message ids and excerpts. If nothing matches in user/assistant messages, tool calls and results are searched automatically. Ranking combines exact words with meaning (other wording or language) when an embedding model is configured, and prefers the newer message when several say about the same thing.
 - message_id: that message and its neighbours. A cut message reports where it stopped; continue with the same message_id and offset.`,
 		Parameters: map[string]any{
 			"query": map[string]any{
@@ -124,6 +125,11 @@ func (t *sessionHistoryTool) Info() ToolInfo {
 				"type":        "string",
 				"description": "Search/outline: only messages or turns that called this tool (e.g. bash, edit).",
 			},
+			"ranking": map[string]any{
+				"type":        "string",
+				"enum":        []string{"auto", "lexical", "hybrid"},
+				"description": "Search: lexical = exact words only; hybrid = words plus meaning; auto (default) = hybrid when available.",
+			},
 			"full": map[string]any{
 				"type":        "boolean",
 				"description": "With message_id: up to 12000 chars per message instead of 2000.",
@@ -142,6 +148,10 @@ func (t *sessionHistoryTool) Run(ctx context.Context, call ToolCall) (ToolRespon
 	p.MessageID = strings.TrimSpace(p.MessageID)
 	p.ToolName = strings.TrimSpace(p.ToolName)
 	p.Region = strings.ToLower(strings.TrimSpace(p.Region))
+	p.Ranking = strings.ToLower(strings.TrimSpace(p.Ranking))
+	if !history.ValidRanking(p.Ranking) {
+		return NewTextErrorResponse(fmt.Sprintf("ranking must be auto, lexical or hybrid, got %q", p.Ranking)), nil
+	}
 	switch strings.ToLower(p.Direction) {
 	case "", "around", "before", "after":
 	default:
@@ -187,12 +197,12 @@ func (t *sessionHistoryTool) Run(ctx context.Context, call ToolCall) (ToolRespon
 		}
 		return NewTextResponse(capSessionHistoryOutput(ctx, formatOutline(o, p))), nil
 	}
-	hits, widened, err := history.SearchAutoWiden(ctx, searcher, sessionID, p.Query,
-		history.SearchOptions{Limit: p.Limit, Roles: p.Roles, Region: p.Region, ToolName: p.ToolName})
+	hits, info, err := history.SearchAutoWidenRanked(ctx, searcher, sessionID, p.Query,
+		history.SearchOptions{Limit: p.Limit, Roles: p.Roles, Region: p.Region, ToolName: p.ToolName, Ranking: p.Ranking})
 	if err != nil {
 		return NewTextErrorResponse(err.Error()), nil
 	}
-	return NewTextResponse(capSessionHistoryOutput(ctx, formatHits(p.Query, hits, widened))), nil
+	return NewTextResponse(capSessionHistoryOutput(ctx, formatHits(p.Query, hits, info))), nil
 }
 
 const (
@@ -200,17 +210,24 @@ const (
 	maxOutlineTools   = 5 // tool names listed per outline line
 )
 
-func formatHits(query string, hits []history.Hit, widened bool) string {
+func formatHits(query string, hits []history.Hit, info history.SearchInfo) string {
+	note := ""
+	if info.Note != "" {
+		note = "\nNote: " + info.Note + "."
+	}
 	if len(hits) == 0 {
 		msg := fmt.Sprintf("No messages matched %q in this session", query)
-		if widened {
+		if info.Widened {
 			msg += " (user, assistant and tool messages were searched)"
 		}
-		return msg + ". Try fewer or different words, or browse the outline (no query)."
+		return msg + ". Try fewer or different words, or browse the outline (no query)." + note
 	}
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "%d match(es) for %q, best first. [compacted] = no longer in your context. Read around a hit with message_id.\n", len(hits), query)
-	if widened {
+	fmt.Fprintf(&sb, "%d match(es) for %q, best first (%s ranking). [compacted] = no longer in your context. Read around a hit with message_id.\n", len(hits), query, info.Ranking)
+	if info.Note != "" {
+		sb.WriteString("Note: " + info.Note + ".\n")
+	}
+	if info.Widened {
 		sb.WriteString("Nothing matched in user/assistant messages; these hits come from tool calls and results.\n")
 	}
 	for i, h := range hits {
@@ -220,6 +237,9 @@ func formatHits(query string, hits []history.Hit, widened bool) string {
 		}
 		if len(h.Tools) > 0 {
 			tag += " tool=" + strings.Join(h.Tools, ",")
+		}
+		if h.Offset > 0 {
+			tag += fmt.Sprintf(" offset=%d", h.Offset)
 		}
 		fmt.Fprintf(&sb, "\n%d. message_id=%s role=%s time=%s%s\n   %s\n", i+1, h.MessageID, h.Role, h.CreatedAt.UTC().Format(historyTimeFormat), tag, h.Snippet)
 	}

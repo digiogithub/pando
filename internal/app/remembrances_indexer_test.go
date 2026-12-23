@@ -13,6 +13,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/digiogithub/pando/internal/config"
 	"github.com/digiogithub/pando/internal/message"
 	"github.com/digiogithub/pando/internal/pubsub"
 	rag "github.com/digiogithub/pando/internal/rag"
@@ -318,4 +319,19 @@ func TestSessionIndexSchedulerCoalescesAndBacksOff(t *testing.T) {
 func setDocumentEmbedderForTest(svc *rag.RemembrancesService, embedder embeddings.Embedder) {
 	field := reflect.ValueOf(svc).Elem().FieldByName("docEmbedder")
 	reflect.NewAt(field.Type(), unsafe.Pointer(field.UnsafeAddr())).Elem().Set(reflect.ValueOf(embedder))
+}
+
+func TestSessionHistoryEmbeddingModel(t *testing.T) {
+	cases := []struct {
+		provider, model, want string
+	}{
+		{"Ollama", "", "ollama/nomic-embed-text"},
+		{"openai-compatible", " bge-m3 ", "openai-compatible/bge-m3"},
+	}
+	for _, c := range cases {
+		got := sessionHistoryEmbeddingModel(&config.RemembrancesConfig{DocumentEmbeddingProvider: c.provider, DocumentEmbeddingModel: c.model})
+		if got != c.want {
+			t.Errorf("%s/%s: got %q, want %q", c.provider, c.model, got, c.want)
+		}
+	}
 }

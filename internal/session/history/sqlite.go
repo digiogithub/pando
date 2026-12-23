@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/digiogithub/pando/internal/db"
@@ -19,7 +20,18 @@ import (
 // background debounce. Read goes straight to the messages table.
 type SQLiteSearcher struct {
 	conn *sql.DB
+	sem  atomic.Pointer[SemanticIndex]
 }
+
+// SetSemantic attaches the semantic index used by hybrid ranking (nil detaches
+// it: auto ranking is then lexical). It returns s for chaining.
+func (s *SQLiteSearcher) SetSemantic(idx *SemanticIndex) *SQLiteSearcher {
+	s.sem.Store(idx)
+	return s
+}
+
+// Semantic returns the attached semantic index, or nil.
+func (s *SQLiteSearcher) Semantic() *SemanticIndex { return s.sem.Load() }
 
 // NewSQLiteSearcher returns a Searcher backed by conn.
 func NewSQLiteSearcher(conn *sql.DB) *SQLiteSearcher { return &SQLiteSearcher{conn: conn} }
@@ -211,53 +223,71 @@ func (b boundary) before(created, seq int64) bool {
 	return b.set && (created < b.created || (created == b.created && seq < b.seq))
 }
 
-// Search implements Searcher.
-func (s *SQLiteSearcher) Search(ctx context.Context, sessionID, query string, opts SearchOptions) ([]Hit, error) {
-	if sessionID == "" {
-		return nil, errors.New("session id is required")
-	}
+// searchParams are the validated search options.
+type searchParams struct {
+	limit     int
+	region    string
+	toolName  string
+	roles     []string
+	withTools bool
+	ranking   string
+}
+
+func parseSearchOptions(query string, opts SearchOptions) (searchParams, []string, error) {
+	var p searchParams
 	exprs := matchExpressions(query)
 	if len(exprs) == 0 {
-		return nil, errors.New("query has no searchable words")
+		return p, nil, errors.New("query has no searchable words")
 	}
-	limit := opts.Limit
-	if limit <= 0 {
-		limit = DefaultSearchLimit
+	p.limit = opts.Limit
+	if p.limit <= 0 {
+		p.limit = DefaultSearchLimit
 	}
-	if limit > MaxSearchLimit {
-		limit = MaxSearchLimit
+	if p.limit > MaxSearchLimit {
+		p.limit = MaxSearchLimit
 	}
-	region := opts.Region
+	p.region = opts.Region
 	if opts.BeforeBoundaryOnly {
-		region = RegionCompacted
+		p.region = RegionCompacted
 	}
-	if !ValidRegion(region) {
-		return nil, fmt.Errorf("region must be all, compacted or active, got %q", opts.Region)
+	if !ValidRegion(p.region) {
+		return p, nil, fmt.Errorf("region must be all, compacted or active, got %q", opts.Region)
 	}
-	toolName := strings.TrimSpace(opts.ToolName)
+	p.ranking = strings.ToLower(strings.TrimSpace(opts.Ranking))
+	if !ValidRanking(p.ranking) {
+		return p, nil, fmt.Errorf("ranking must be auto, lexical or hybrid, got %q", opts.Ranking)
+	}
+	p.toolName = strings.TrimSpace(opts.ToolName)
 	reqRoles := opts.Roles
-	if toolName != "" && len(reqRoles) == 0 {
+	if p.toolName != "" && len(reqRoles) == 0 {
 		reqRoles = []string{"user", "assistant", "tool"}
 	}
-	roles, withTools := normalizeRoles(reqRoles)
-	if len(roles) == 0 {
-		return nil, errors.New("roles must contain user, assistant or tool")
+	p.roles, p.withTools = normalizeRoles(reqRoles)
+	if len(p.roles) == 0 {
+		return p, nil, errors.New("roles must contain user, assistant or tool")
 	}
-	if toolName != "" {
-		withTools = true
+	if p.toolName != "" {
+		p.withTools = true
 	}
-	if err := s.Sync(ctx, sessionID); err != nil {
-		return nil, fmt.Errorf("index session history: %w", err)
-	}
-	b, err := s.boundary(ctx, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	if region == RegionCompacted && !b.set {
+	return p, exprs, nil
+}
+
+// Search implements Searcher. opts.Ranking picks lexical or hybrid ranking;
+// SearchRanked also reports which one ran.
+func (s *SQLiteSearcher) Search(ctx context.Context, sessionID, query string, opts SearchOptions) ([]Hit, error) {
+	hits, _, err := s.SearchRanked(ctx, sessionID, query, opts)
+	return hits, err
+}
+
+// lexicalSearch runs the FTS5 search. With union=false it returns the hits of
+// the most precise expression that matches (phrase, all terms, any term), as
+// session_history always did; with union=true it appends the hits of the
+// looser expressions after them, up to limit, for rank fusion.
+func (s *SQLiteSearcher) lexicalSearch(ctx context.Context, sessionID string, exprs []string, p searchParams, b boundary, limit int, union bool) ([]Hit, error) {
+	if p.region == RegionCompacted && !b.set {
 		return nil, nil
 	}
-
-	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(roles)), ",")
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(p.roles)), ",")
 	sqlText := `SELECT d.message_id, d.role, d.created_at, d.seq,
   snippet(message_search, -1, '[', ']', '...', 32), bm25(message_search),
   COALESCE((SELECT group_concat(DISTINCT json_extract(j.value, '$.data.name'))
@@ -267,43 +297,61 @@ FROM message_search JOIN message_search_docs d ON d.id = message_search.rowid
 WHERE message_search MATCH ? AND d.session_id = ? AND d.role IN (` + placeholders + `)
   AND d.message_id <> COALESCE((SELECT summary_message_id FROM sessions WHERE id = d.session_id), '')`
 	switch {
-	case region == RegionCompacted:
+	case p.region == RegionCompacted:
 		sqlText += ` AND (d.created_at < ? OR (d.created_at = ? AND d.seq < ?))`
-	case region == RegionActive && b.set:
+	case p.region == RegionActive && b.set:
 		sqlText += ` AND (d.created_at > ? OR (d.created_at = ? AND d.seq >= ?))`
 	}
-	if toolName != "" {
+	if p.toolName != "" {
 		sqlText += ` AND EXISTS (SELECT 1 FROM messages m, json_each(m.parts) j
   WHERE m.id = d.message_id AND json_extract(j.value, '$.type') IN ('tool_call', 'tool_result')
     AND lower(json_extract(j.value, '$.data.name')) = lower(?))`
 	}
 	sqlText += ` ORDER BY bm25(message_search) LIMIT ?`
 
-	for _, expr := range exprs {
+	var out []Hit
+	seen := map[string]bool{}
+	for ei, expr := range exprs {
+		// The last expression of a multi-word query matches any term: weak
+		// evidence. Phrase and all-terms matches are strong.
+		strong := len(exprs) == 1 || ei < len(exprs)-1
 		match := expr
-		if !withTools {
+		if !p.withTools {
 			match = "text : (" + expr + ")"
 		}
 		args := []any{match, sessionID}
-		for _, r := range roles {
+		for _, r := range p.roles {
 			args = append(args, r)
 		}
-		if region == RegionCompacted || (region == RegionActive && b.set) {
+		if p.region == RegionCompacted || (p.region == RegionActive && b.set) {
 			args = append(args, b.created, b.created, b.seq)
 		}
-		if toolName != "" {
-			args = append(args, toolName)
+		if p.toolName != "" {
+			args = append(args, p.toolName)
 		}
 		args = append(args, limit)
 		hits, err := s.runSearch(ctx, sqlText, args, b)
 		if err != nil {
 			return nil, err
 		}
-		if len(hits) > 0 {
-			return hits, nil
+		if !union {
+			if len(hits) > 0 {
+				return hits, nil
+			}
+			continue
+		}
+		for _, h := range hits {
+			if !seen[h.MessageID] && len(out) < limit {
+				seen[h.MessageID] = true
+				h.strong = strong
+				out = append(out, h)
+			}
+		}
+		if len(out) >= limit {
+			break
 		}
 	}
-	return nil, nil
+	return out, nil
 }
 
 func (s *SQLiteSearcher) runSearch(ctx context.Context, q string, args []any, b boundary) ([]Hit, error) {
@@ -335,6 +383,7 @@ func (s *SQLiteSearcher) runSearch(ctx context.Context, q string, args []any, b 
 			Score:          -rank,
 			BeforeBoundary: b.before(created, seq),
 			Tools:          splitNames(tools),
+			seq:            seq,
 		})
 	}
 	return hits, rows.Err()
