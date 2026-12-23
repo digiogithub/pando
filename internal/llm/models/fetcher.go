@@ -38,6 +38,9 @@ type FetchedModel struct {
 	CanReason               bool     `json:"can_reason,omitempty"`
 	SupportsReasoningEffort bool     `json:"supports_reasoning_effort,omitempty"`
 	SupportsAttachments     bool     `json:"supports_attachments,omitempty"`
+	// ReasoningEfforts lists the effort values the provider reports for the
+	// model, weakest first (Anthropic Models API "capabilities.effort").
+	ReasoningEfforts []string `json:"reasoning_efforts,omitempty"`
 }
 
 // ProviderSupportsModelListing reports whether a provider exposes a model-listing
@@ -96,41 +99,143 @@ func FetchModelsFromProvider(ctx context.Context, provider ModelProvider, apiKey
 	}
 }
 
+// anthropicModelsURL is a variable so tests can point it at an httptest server.
+var anthropicModelsURL = "https://api.anthropic.com/v1/models"
+
+// anthropicModelsPageLimit is the page size requested from the Models API
+// (the API maximum is 1000; the default page is much smaller, so without it
+// older models fall off the list).
+const anthropicModelsPageLimit = 1000
+
+// anthropicMaxModelPages bounds pagination so a misbehaving server can never
+// keep the refresh looping.
+const anthropicMaxModelPages = 20
+
+// anthropicEffortOrder is the canonical effort order, weakest first.
+var anthropicEffortOrder = []string{"low", "medium", "high", "xhigh", "max"}
+
+// anthropicModelEntry is one model object of the Anthropic Models API. Since
+// March 2026 it carries max_input_tokens (the context window), max_tokens (the
+// output cap) and a capability tree with a "supported" flag at each leaf.
+type anthropicModelEntry struct {
+	ID             string                     `json:"id"`
+	DisplayName    string                     `json:"display_name"`
+	MaxInputTokens int64                      `json:"max_input_tokens"`
+	MaxTokens      int64                      `json:"max_tokens"`
+	Capabilities   map[string]json.RawMessage `json:"capabilities"`
+}
+
+type anthropicModelsPage struct {
+	Data    []anthropicModelEntry `json:"data"`
+	HasMore bool                  `json:"has_more"`
+	LastID  string                `json:"last_id"`
+}
+
 func fetchAnthropicModels(ctx context.Context, apiKey string) ([]FetchedModel, error) {
 	if apiKey == "" {
 		return nil, fmt.Errorf("API key required for Anthropic")
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.anthropic.com/v1/models", nil)
-	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
-	}
-	req.Header.Set("anthropic-version", "2023-06-01")
-	req.Header.Set("x-api-key", apiKey)
+	var result []FetchedModel
+	afterID := ""
+	for page := 0; page < anthropicMaxModelPages; page++ {
+		pageURL, err := url.Parse(anthropicModelsURL)
+		if err != nil {
+			return nil, fmt.Errorf("parse models URL: %w", err)
+		}
+		q := pageURL.Query()
+		q.Set("limit", fmt.Sprint(anthropicModelsPageLimit))
+		if afterID != "" {
+			q.Set("after_id", afterID)
+		}
+		pageURL.RawQuery = q.Encode()
 
-	return doModelRequest(req, func(body []byte) ([]FetchedModel, error) {
-		var response struct {
-			Data []struct {
-				ID          string `json:"id"`
-				DisplayName string `json:"display_name"`
-			} `json:"data"`
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, pageURL.String(), nil)
+		if err != nil {
+			return nil, fmt.Errorf("create request: %w", err)
 		}
-		if err := json.Unmarshal(body, &response); err != nil {
-			return nil, fmt.Errorf("parse response: %w", err)
-		}
-		result := make([]FetchedModel, 0, len(response.Data))
-		for _, m := range response.Data {
-			name := m.DisplayName
-			if name == "" {
-				name = m.ID
+		req.Header.Set("anthropic-version", "2023-06-01")
+		req.Header.Set("x-api-key", apiKey)
+
+		var parsed anthropicModelsPage
+		pageModels, err := doModelRequest(req, func(body []byte) ([]FetchedModel, error) {
+			if err := json.Unmarshal(body, &parsed); err != nil {
+				return nil, fmt.Errorf("parse response: %w", err)
 			}
-			result = append(result, FetchedModel{
-				ID:   m.ID,
-				Name: name,
-			})
+			out := make([]FetchedModel, 0, len(parsed.Data))
+			for _, m := range parsed.Data {
+				out = append(out, anthropicFetchedModel(m))
+			}
+			return out, nil
+		})
+		if err != nil {
+			return nil, err
 		}
-		return result, nil
-	})
+		result = append(result, pageModels...)
+
+		next := parsed.LastID
+		if next == "" && len(parsed.Data) > 0 {
+			next = parsed.Data[len(parsed.Data)-1].ID
+		}
+		if !parsed.HasMore || next == "" || next == afterID {
+			break
+		}
+		afterID = next
+	}
+	return result, nil
+}
+
+// anthropicFetchedModel converts one Models API entry, reading the limits and
+// the capability tree. Missing fields stay zero/false so the registry can fall
+// back to models.dev and the family defaults.
+func anthropicFetchedModel(m anthropicModelEntry) FetchedModel {
+	name := m.DisplayName
+	if name == "" {
+		name = m.ID
+	}
+	fm := FetchedModel{
+		ID:              m.ID,
+		Name:            name,
+		ContextWindow:   m.MaxInputTokens,
+		MaxOutputTokens: m.MaxTokens,
+	}
+	if len(m.Capabilities) == 0 {
+		return fm
+	}
+	fm.SupportsAttachments = anthropicCapSupported(m.Capabilities["image_input"])
+	fm.CanReason = anthropicCapSupported(m.Capabilities["thinking"])
+
+	if raw, ok := m.Capabilities["effort"]; ok {
+		var effort map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &effort); err == nil && anthropicCapSupported(raw) {
+			for _, level := range anthropicEffortOrder {
+				if anthropicCapSupported(effort[level]) {
+					fm.ReasoningEfforts = append(fm.ReasoningEfforts, level)
+				}
+			}
+			fm.SupportsReasoningEffort = len(fm.ReasoningEfforts) > 0
+			if fm.SupportsReasoningEffort {
+				// Effort without a thinking capability still means the model
+				// reasons (effort controls thinking depth).
+				fm.CanReason = true
+			}
+		}
+	}
+	return fm
+}
+
+// anthropicCapSupported reads {"supported": bool} from a capability node.
+func anthropicCapSupported(raw json.RawMessage) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var node struct {
+		Supported bool `json:"supported"`
+	}
+	if err := json.Unmarshal(raw, &node); err != nil {
+		return false
+	}
+	return node.Supported
 }
 
 func fetchXAIModels(ctx context.Context, apiKey string) ([]FetchedModel, error) {
@@ -451,10 +556,12 @@ func fetchGeminiModels(ctx context.Context, apiKey string) ([]FetchedModel, erro
 	return doModelRequest(req, func(body []byte) ([]FetchedModel, error) {
 		var response struct {
 			Models []struct {
-				Name            string `json:"name"`
-				DisplayName     string `json:"displayName"`
-				Description     string `json:"description"`
-				InputTokenLimit int64  `json:"inputTokenLimit"`
+				Name             string `json:"name"`
+				DisplayName      string `json:"displayName"`
+				Description      string `json:"description"`
+				InputTokenLimit  int64  `json:"inputTokenLimit"`
+				OutputTokenLimit int64  `json:"outputTokenLimit"`
+				Thinking         bool   `json:"thinking"`
 			} `json:"models"`
 		}
 		if err := json.Unmarshal(body, &response); err != nil {
@@ -465,10 +572,12 @@ func fetchGeminiModels(ctx context.Context, apiKey string) ([]FetchedModel, erro
 			// Gemini returns names like "models/gemini-2.5-pro", strip the prefix
 			id := strings.TrimPrefix(m.Name, "models/")
 			result = append(result, FetchedModel{
-				ID:            id,
-				Name:          m.DisplayName,
-				Description:   m.Description,
-				ContextWindow: m.InputTokenLimit,
+				ID:              id,
+				Name:            m.DisplayName,
+				Description:     m.Description,
+				ContextWindow:   m.InputTokenLimit,
+				MaxOutputTokens: m.OutputTokenLimit,
+				CanReason:       m.Thinking,
 			})
 		}
 		return result, nil

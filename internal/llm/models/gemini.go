@@ -26,6 +26,11 @@ const (
 	Gemini20FlashLite ModelID = "gemini.gemini-2.0-flash-lite"
 )
 
+// GeminiModels is the curated Gemini baseline. Gemini 2.5 and 3.x models
+// accept up to 65,536 output tokens (64K) and thought tokens count against
+// maxOutputTokens, so the old 8,192 cap left little room for the answer after
+// thinking. Gemini 2.0 models keep their 8,192 cap. A live fetch
+// (outputTokenLimit / inputTokenLimit) overrides these values.
 var GeminiModels = map[ModelID]Model{
 	// --- Gemini 3 preview models ---
 	Gemini31ProPreview: {
@@ -34,7 +39,7 @@ var GeminiModels = map[ModelID]Model{
 		Provider:            ProviderGemini,
 		APIModel:            "gemini-3.1-pro-preview-customtools",
 		ContextWindow:       1_000_000,
-		DefaultMaxTokens:    8_192,
+		DefaultMaxTokens:    65_536,
 		CanReason:           true,
 		SupportsAttachments: true,
 	},
@@ -44,7 +49,7 @@ var GeminiModels = map[ModelID]Model{
 		Provider:            ProviderGemini,
 		APIModel:            "gemini-3.1-pro-preview",
 		ContextWindow:       1_000_000,
-		DefaultMaxTokens:    8_192,
+		DefaultMaxTokens:    65_536,
 		CanReason:           true,
 		SupportsAttachments: true,
 	},
@@ -54,7 +59,7 @@ var GeminiModels = map[ModelID]Model{
 		Provider:            ProviderGemini,
 		APIModel:            "gemini-3.1-flash-lite-preview",
 		ContextWindow:       1_000_000,
-		DefaultMaxTokens:    8_192,
+		DefaultMaxTokens:    65_536,
 		CanReason:           true,
 		SupportsAttachments: true,
 	},
@@ -64,7 +69,7 @@ var GeminiModels = map[ModelID]Model{
 		Provider:            ProviderGemini,
 		APIModel:            "gemini-3-pro-preview",
 		ContextWindow:       1_000_000,
-		DefaultMaxTokens:    8_192,
+		DefaultMaxTokens:    65_536,
 		CanReason:           true,
 		SupportsAttachments: true,
 	},
@@ -74,7 +79,7 @@ var GeminiModels = map[ModelID]Model{
 		Provider:            ProviderGemini,
 		APIModel:            "gemini-3-flash-preview",
 		ContextWindow:       1_000_000,
-		DefaultMaxTokens:    8_192,
+		DefaultMaxTokens:    65_536,
 		CanReason:           true,
 		SupportsAttachments: true,
 	},
@@ -85,7 +90,7 @@ var GeminiModels = map[ModelID]Model{
 		Provider:            ProviderGemini,
 		APIModel:            "gemini-3-flash-preview",
 		ContextWindow:       1_000_000,
-		DefaultMaxTokens:    8_192,
+		DefaultMaxTokens:    65_536,
 		CanReason:           true,
 		SupportsAttachments: true,
 	},
@@ -97,7 +102,7 @@ var GeminiModels = map[ModelID]Model{
 		Provider:            ProviderGemini,
 		APIModel:            "gemini-2.5-pro",
 		ContextWindow:       1_000_000,
-		DefaultMaxTokens:    8_192,
+		DefaultMaxTokens:    65_536,
 		CanReason:           true,
 		SupportsAttachments: true,
 	},
@@ -107,7 +112,7 @@ var GeminiModels = map[ModelID]Model{
 		Provider:            ProviderGemini,
 		APIModel:            "gemini-2.5-flash",
 		ContextWindow:       1_000_000,
-		DefaultMaxTokens:    8_192,
+		DefaultMaxTokens:    65_536,
 		CanReason:           true,
 		SupportsAttachments: true,
 	},
@@ -117,7 +122,7 @@ var GeminiModels = map[ModelID]Model{
 		Provider:            ProviderGemini,
 		APIModel:            "gemini-2.5-flash-lite",
 		ContextWindow:       1_000_000,
-		DefaultMaxTokens:    8_192,
+		DefaultMaxTokens:    65_536,
 		SupportsAttachments: true,
 	},
 	// Legacy preview aliases: map old IDs to current stable API names.
@@ -127,7 +132,7 @@ var GeminiModels = map[ModelID]Model{
 		Provider:            ProviderGemini,
 		APIModel:            "gemini-2.5-pro",
 		ContextWindow:       1_000_000,
-		DefaultMaxTokens:    8_192,
+		DefaultMaxTokens:    65_536,
 		CanReason:           true,
 		SupportsAttachments: true,
 	},
@@ -137,7 +142,7 @@ var GeminiModels = map[ModelID]Model{
 		Provider:            ProviderGemini,
 		APIModel:            "gemini-2.5-flash",
 		ContextWindow:       1_000_000,
-		DefaultMaxTokens:    8_192,
+		DefaultMaxTokens:    65_536,
 		CanReason:           true,
 		SupportsAttachments: true,
 	},

@@ -435,3 +435,28 @@ func ensureOpenAIBaseURL(options []OpenAIOption, baseURL string) []OpenAIOption 
 
 	return append(options, WithOpenAIBaseURL(baseURL))
 }
+
+// ReasoningEffortOptions returns the client options that carry a resolved
+// reasoning effort to providers created through NewProviderFromAccount:
+// OpenAI-style aggregators and gateways (OpenRouter, xAI, Groq,
+// openai-compatible) get reasoning_effort when the model reasons, and Gemini /
+// Vertex AI get it mapped to a thinking level or budget. Providers with their
+// own effort wiring (OpenAI, Copilot, Anthropic, local) return nil.
+//
+// The effort must already be valid for the model (the agent layer resolves it
+// with models.NormalizeReasoningEffort / DefaultReasoningEffort).
+func ReasoningEffortOptions(model models.Model, effort string) []ProviderClientOption {
+	if strings.TrimSpace(effort) == "" {
+		return nil
+	}
+	switch model.Provider {
+	case models.ProviderOpenRouter, models.ProviderXAI, models.ProviderGROQ, models.ProviderOpenAICompatible:
+		if !model.CanReason {
+			return nil
+		}
+		return []ProviderClientOption{WithOpenAIOptions(WithReasoningEffort(effort))}
+	case models.ProviderGemini, models.ProviderVertexAI:
+		return []ProviderClientOption{WithGeminiOptions(WithGeminiReasoningEffort(effort))}
+	}
+	return nil
+}

@@ -19,17 +19,25 @@ const (
 	Claude45Opus   ModelID = "anthropic.claude-opus-4-5-20251101"
 	Claude46Sonnet ModelID = "anthropic.claude-sonnet-4-6"
 	Claude46Opus   ModelID = "anthropic.claude-opus-4-6"
+
+	// Claude 5 family
+	Claude55Opus   ModelID = "anthropic.claude-opus-5-5"
+	Claude55Sonnet ModelID = "anthropic.claude-sonnet-5-5"
+	Claude55Haiku  ModelID = "anthropic.claude-haiku-5-5"
+	Claude52Fable  ModelID = "anthropic.claude-fable-5-2"
 )
 
-// AnthropicModels lists all supported Anthropic models with their full capabilities.
-// Capabilities are sourced from the Claude Code CLI source (oa() and uM() functions).
-// Context window: 200 000 tokens for all current models.
-// Max output tokens by family (default / upper limit from oa()):
-//   - Claude 3 Haiku:    4 096 / 4 096
-//   - Claude 3 Opus:     4 096 / 4 096
-//   - Claude 3.5 Sonnet / 3.5 Haiku: 8 192 / 8 192
-//   - Claude 3.7 Sonnet: 32 000 / 64 000
-//   - Claude 4 Sonnet / Haiku / Opus (all 4.x): 32 000 / 64 000
+// AnthropicModels lists the curated Anthropic models. A live fetch of the
+// Models API (max_input_tokens / max_tokens) overrides the context window and
+// output cap of these entries, so the values below only matter offline.
+//
+// Limits (claude-api model table, 2026-11; Anthropic Models API):
+//   - Claude 3 / 3.5 / 3.7, Claude 4.0-4.5: 200K context; DefaultMaxTokens is
+//     the historical default, not the cap.
+//   - Opus 4.6, Sonnet 4.6 and every Claude 5.x model: 1M context, 128K output.
+//
+// Cost fields follow Pando's naming (see TrackUsage): CostPer1MInCached is the
+// 5-minute cache *write* price, CostPer1MOutCached the cache *read* price.
 var AnthropicModels = map[ModelID]Model{
 	// ── Claude 3 ──────────────────────────────────────────────────────────
 	Claude3Haiku: {
@@ -180,8 +188,8 @@ var AnthropicModels = map[ModelID]Model{
 		CostPer1MIn:         3.0,
 		CostPer1MInCached:   0.30,
 		CostPer1MOut:        15.0,
-		ContextWindow:       200_000,
-		DefaultMaxTokens:    32_000,
+		ContextWindow:       1_000_000,
+		DefaultMaxTokens:    128_000,
 		CanReason:           true,
 		SupportsAttachments: true,
 	},
@@ -190,11 +198,71 @@ var AnthropicModels = map[ModelID]Model{
 		Name:                "Claude Opus 4.6",
 		Provider:            ProviderAnthropic,
 		APIModel:            "claude-opus-4-6",
-		CostPer1MIn:         15.0,
-		CostPer1MInCached:   1.50,
-		CostPer1MOut:        75.0,
-		ContextWindow:       200_000,
-		DefaultMaxTokens:    32_000,
+		CostPer1MIn:         5.0,
+		CostPer1MInCached:   6.25,
+		CostPer1MOut:        25.0,
+		CostPer1MOutCached:  0.50,
+		ContextWindow:       1_000_000,
+		DefaultMaxTokens:    128_000,
+		CanReason:           true,
+		SupportsAttachments: true,
+	},
+
+	// ── Claude 5 ──────────────────────────────────────────────────────────
+	Claude55Opus: {
+		ID:                  Claude55Opus,
+		Name:                "Claude Opus 5.5",
+		Provider:            ProviderAnthropic,
+		APIModel:            "claude-opus-5-5",
+		CostPer1MIn:         4.0,
+		CostPer1MInCached:   5.0,
+		CostPer1MOut:        20.0,
+		CostPer1MOutCached:  0.20,
+		ContextWindow:       1_000_000,
+		DefaultMaxTokens:    128_000,
+		CanReason:           true,
+		SupportsAttachments: true,
+	},
+	Claude55Sonnet: {
+		ID:                  Claude55Sonnet,
+		Name:                "Claude Sonnet 5.5",
+		Provider:            ProviderAnthropic,
+		APIModel:            "claude-sonnet-5-5",
+		CostPer1MIn:         2.0,
+		CostPer1MInCached:   2.5,
+		CostPer1MOut:        10.0,
+		CostPer1MOutCached:  0.10,
+		ContextWindow:       1_000_000,
+		DefaultMaxTokens:    128_000,
+		CanReason:           true,
+		SupportsAttachments: true,
+	},
+	Claude55Haiku: {
+		ID:       Claude55Haiku,
+		Name:     "Claude Haiku 5.5",
+		Provider: ProviderAnthropic,
+		APIModel: "claude-haiku-5-5",
+		// Prompts up to 100K tokens; $0.50 / $2.50 beyond.
+		CostPer1MIn:         0.10,
+		CostPer1MInCached:   0.125,
+		CostPer1MOut:        0.50,
+		CostPer1MOutCached:  0.01,
+		ContextWindow:       1_000_000,
+		DefaultMaxTokens:    128_000,
+		CanReason:           true,
+		SupportsAttachments: true,
+	},
+	Claude52Fable: {
+		ID:                  Claude52Fable,
+		Name:                "Claude Fable 5.2",
+		Provider:            ProviderAnthropic,
+		APIModel:            "claude-fable-5-2",
+		CostPer1MIn:         8.0,
+		CostPer1MInCached:   10.0,
+		CostPer1MOut:        40.0,
+		CostPer1MOutCached:  0.20,
+		ContextWindow:       1_000_000,
+		DefaultMaxTokens:    128_000,
 		CanReason:           true,
 		SupportsAttachments: true,
 	},

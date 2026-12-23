@@ -33,19 +33,19 @@ func TestGeminiBuildThinkingConfig(t *testing.T) {
 			wantLevel: genai.ThinkingLevelHigh,
 		},
 		{
-			name:       "gemini 3 flash uses thinking budget",
-			apiModel:   "gemini-3-flash-preview",
-			wantBudget: int32Ptr(8192),
+			name:      "gemini 3 flash uses high thinking level by default",
+			apiModel:  "gemini-3-flash-preview",
+			wantLevel: genai.ThinkingLevelHigh,
 		},
 		{
-			name:       "gemini 3 flash with models prefix uses thinking budget",
-			apiModel:   "models/gemini-3-flash-preview",
-			wantBudget: int32Ptr(8192),
+			name:      "gemini 3 flash with models prefix uses thinking level",
+			apiModel:  "models/gemini-3-flash-preview",
+			wantLevel: genai.ThinkingLevelHigh,
 		},
 		{
-			name:       "gemini 3.1 flash lite uses thinking budget",
-			apiModel:   "gemini-3.1-flash-lite-preview",
-			wantBudget: int32Ptr(8192),
+			name:      "gemini 3.1 flash lite uses thinking level",
+			apiModel:  "gemini-3.1-flash-lite-preview",
+			wantLevel: genai.ThinkingLevelHigh,
 		},
 		{
 			name:       "gemini 2.5 pro uses thinking budget",

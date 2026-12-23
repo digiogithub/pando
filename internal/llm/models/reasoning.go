@@ -24,6 +24,11 @@ var (
 	openaiGPT5CodexXHigh   = []string{"low", "medium", "high", "xhigh"}
 	openaiGPT5Codex3Plus   = []string{"none", "low", "medium", "high", "xhigh"}
 
+	// GPT-6 family (Sol, Luna, Terra, Astra, 6.x): every model page lists
+	// low..max; "none" is accepted by some (Sol, Luna) but returns a 400 on
+	// Astra and the 6.1/6.2 Sol releases, so it is left out.
+	openaiGPT6Efforts = []string{"low", "medium", "high", "xhigh", "max"}
+
 	anthropicAdaptiveEfforts = []string{"low", "medium", "high", "xhigh", "max"}
 	anthropic46Efforts       = []string{"low", "medium", "high", "max"}
 	anthropic45Efforts       = []string{"low", "medium", "high"}
@@ -34,6 +39,7 @@ var (
 	gpt5ProRE          = regexp.MustCompile(`(?:^|/)gpt-5[.-]?pro(?:[.-]|$)`)
 	gpt5VersionedProRE = regexp.MustCompile(`(?:^|/)gpt-5[.-]\d+[.-]pro(?:[.-]|$)`)
 	gpt5FamilyRE       = regexp.MustCompile(`(?:^|/)gpt-5(?:[.-]|$)`)
+	gpt6FamilyRE       = regexp.MustCompile(`(?:^|/)gpt-6(?:[.-]|$)`)
 	anthropicOpus47RE  = regexp.MustCompile(`opus-(\d+)[.-](\d+)(?:[.@-]|$)|claude-(\d+)[.-](\d+)-opus(?:[.@-]|$)`)
 	anthropicSonnet5RE = regexp.MustCompile(`sonnet-(\d+)(?:[.@-]|$)|claude-(\d+)-sonnet(?:[.@-]|$)`)
 	anthropic46IDRE    = regexp.MustCompile(`(?:opus|sonnet)-4[.-]6|4[.-]6-(?:opus|sonnet)`)
@@ -55,6 +61,8 @@ func ReasoningEffortsFor(model Model) []string {
 		return cloneEfforts(openaiReasoningEfforts(id))
 	case ProviderGROQ:
 		return cloneEfforts([]string{"none", "low", "medium", "high"})
+	case ProviderGemini, ProviderVertexAI:
+		return cloneEfforts(geminiReasoningEfforts(id))
 	default:
 		return nil
 	}
@@ -69,6 +77,9 @@ func DefaultReasoningEffort(model Model) string {
 	efforts := ReasoningEffortsFor(model)
 	if len(efforts) == 0 {
 		return "medium"
+	}
+	if preferred := modelDefaultReasoningEffort(model); preferred != "" && effortContains(efforts, preferred) {
+		return preferred
 	}
 	for _, preferred := range []string{"medium", "high"} {
 		if effortContains(efforts, preferred) {
@@ -89,6 +100,24 @@ func NormalizeReasoningEffort(model Model, value string) string {
 	for _, effort := range ReasoningEffortsFor(model) {
 		if strings.EqualFold(effort, value) {
 			return strings.ToLower(effort)
+		}
+	}
+	return ""
+}
+
+// modelDefaultReasoningEffort is the per-model default effort, consulted
+// before the global "medium" preference. It returns "" when the model has no
+// specific default. Changing an entry changes behaviour for every user of the
+// model, so new entries need an eval run.
+//
+// Current entries keep pre-existing behaviour, not new tuning:
+//   - Gemini 3.x: "high", the level Pando sent before effort was routed to
+//     Gemini, and the API default for Gemini 3 Pro / 3 Flash.
+func modelDefaultReasoningEffort(model Model) string {
+	switch model.Provider {
+	case ProviderGemini, ProviderVertexAI:
+		if isGemini3OrLater(reasoningEffortID(model)) {
+			return "high"
 		}
 	}
 	return ""
@@ -152,7 +181,83 @@ func openaiReasoningEfforts(id string) []string {
 	if efforts := versionedGpt5Efforts(id); efforts != nil {
 		return efforts
 	}
+	if gpt6FamilyRE.MatchString(id) {
+		return openaiGPT6Efforts
+	}
 	return widelySupportedEfforts
+}
+
+// Gemini thinking levels per model (Gemini API thinking guide, 2026-12):
+//
+//	gemini-3-pro-preview          low, high
+//	gemini-3.1-pro-preview        low, medium, high
+//	gemini-3-flash-preview        minimal, low, medium, high
+//	gemini-3.1-flash-lite / 3.5-flash-lite / 3.6-flash   minimal, low, medium, high
+//	gemini-3.8-flash              low, medium, high
+//
+// Newer Gemini 3+ ids default to low/medium/high, which every listed model
+// from 3.1 on accepts. Gemini 2.5 (thinking budget) maps low/medium/high onto
+// budgets; 2.5 Flash-Lite and older models have no thinking control here.
+var (
+	gemini3ProEfforts     = []string{"low", "high"}
+	gemini3FlashEfforts   = []string{"minimal", "low", "medium", "high"}
+	gemini3DefaultEfforts = []string{"low", "medium", "high"}
+
+	geminiVersionRE = regexp.MustCompile(`gemini-(\d+)(?:\.(\d+))?`)
+)
+
+// GeminiThinkingLevels returns the thinking levels a Gemini 3+ model accepts,
+// weakest first, or nil for models that use a thinking budget or no thinking.
+func GeminiThinkingLevels(apiModel string) []string {
+	id := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(apiModel), "models/"))
+	if !isGemini3OrLater(id) {
+		return nil
+	}
+	major, minor := geminiVersion(id)
+	switch {
+	case major == 3 && minor == 0 && !strings.Contains(id, "flash"):
+		return gemini3ProEfforts
+	case major == 3 && minor == 8 && strings.Contains(id, "flash"):
+		return gemini3DefaultEfforts
+	case major == 3 && strings.Contains(id, "flash"):
+		return gemini3FlashEfforts
+	default:
+		return gemini3DefaultEfforts
+	}
+}
+
+func geminiReasoningEfforts(id string) []string {
+	if levels := GeminiThinkingLevels(id); levels != nil {
+		return levels
+	}
+	if GeminiUsesThinkingBudget(id) {
+		return widelySupportedEfforts
+	}
+	return nil
+}
+
+// GeminiUsesThinkingBudget reports whether a Gemini model takes a numeric
+// thinking budget (Gemini 2.5 Pro / Flash) rather than a thinking level.
+func GeminiUsesThinkingBudget(apiModel string) bool {
+	id := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(apiModel), "models/"))
+	return strings.HasPrefix(id, "gemini-2.5") && !strings.Contains(id, "flash-lite")
+}
+
+func isGemini3OrLater(id string) bool {
+	id = strings.TrimPrefix(id, "models/")
+	if !strings.HasPrefix(id, "gemini-") {
+		return false
+	}
+	major, _ := geminiVersion(id)
+	return major >= 3
+}
+
+func geminiVersion(id string) (major, minor int) {
+	m := geminiVersionRE.FindStringSubmatch(id)
+	if m == nil {
+		return 0, 0
+	}
+	return atoi(m[1], ""), atoi(m[2], "")
 }
 
 func versionedGpt5Efforts(id string) []string {

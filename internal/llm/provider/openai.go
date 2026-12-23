@@ -668,12 +668,13 @@ func WithReasoningEffort(effort string) OpenAIOption {
 }
 
 // clampReasoningEffort accepts the union of effort values OpenAI-style models
-// expose (none/minimal/low/medium/high/xhigh) and falls back to "medium" only
-// for a value outside that set. The agent layer has already resolved a valid,
-// model-specific value, so this is a last-resort safety net.
+// expose (none/minimal/low/medium/high/xhigh/max; GPT-6 adds "max") and falls
+// back to "medium" only for a value outside that set. The agent layer has
+// already resolved a valid, model-specific value, so this is a last-resort
+// safety net, not a per-model filter.
 func clampReasoningEffort(effort string) string {
 	switch effort {
-	case "none", "minimal", "low", "medium", "high", "xhigh":
+	case "none", "minimal", "low", "medium", "high", "xhigh", "max":
 		return effort
 	case "":
 		return "medium"

@@ -138,6 +138,7 @@ func RefreshProviderModels(ctx context.Context, provider ModelProvider, apiKey s
 
 	keepIDs := make(map[ModelID]struct{}, len(fetched))
 	batch := make([]Model, 0, len(fetched))
+	staticUpdates := map[ModelID]Model{}
 	for _, fm := range fetched {
 		modelID := ModelID(fmt.Sprintf("%s.%s", provider, fm.ID))
 
@@ -147,12 +148,14 @@ func RefreshProviderModels(ctx context.Context, provider ModelProvider, apiKey s
 		// by an older build would otherwise never be corrected.
 		if isStaticModel(modelID) {
 			keepIDs[modelID] = struct{}{}
+			staticUpdates = appendStaticLimitUpdates(staticUpdates, provider, fm)
 			continue
 		}
 
 		// Don't add duplicates by APIModel (handles cases where static model ID differs from dynamic)
 		if staticModelExistsByAPIModel(provider, fm.ID) {
 			keepIDs[modelID] = struct{}{}
+			staticUpdates = appendStaticLimitUpdates(staticUpdates, provider, fm)
 			continue
 		}
 
@@ -172,19 +175,22 @@ func RefreshProviderModels(ctx context.Context, provider ModelProvider, apiKey s
 			SupportsReasoningEffort: fm.SupportsReasoningEffort,
 			SupportsAttachments:     fm.SupportsAttachments,
 			SupportedEndpoints:      fm.SupportedEndpoints,
+			ReasoningEfforts:        cloneEfforts(fm.ReasoningEfforts),
 			Description:             fm.Description,
 		}
 
 		// Enrich before the guessed defaults are applied: the catalog knows the
-		// real window and output cap, which are better than 128K/half-window.
+		// real window and output cap, which are better than the generic guesses.
 		EnrichModelFromModelsDev(ctx, &model)
-		model.ContextWindow = fetchedModelContextWindow(model.ContextWindow)
-		model.DefaultMaxTokens = fetchedModelMaxOutputTokens(model.DefaultMaxTokens, model.ContextWindow)
+		applyFetchedModelDefaults(&model)
 
 		batch = append(batch, model)
 		keepIDs[modelID] = struct{}{}
 	}
 
+	// Live limits win over the curated static values (which go stale), but
+	// the entries stay static: costs and flags keep their curated values.
+	SetSupportedModels(staticUpdates)
 	RegisterDynamicModels(batch)
 	pruneDynamicModelsForProvider(provider, keepIDs)
 	return nil
@@ -300,6 +306,9 @@ func modelFromFetchedAccountModel(ctx context.Context, params AccountModelRefres
 		// Endpoint routing always comes from the live API: the static catalogue
 		// never carries it, and it is what keeps new model families working.
 		static.SupportedEndpoints = fetched.SupportedEndpoints
+		// The live window and output cap replace the curated ones, which go
+		// stale as providers raise limits.
+		overlayFetchedLimits(&static, fetched)
 		// Curated entries can still be missing pieces (typically the cache
 		// prices); the catalog only fills what is absent.
 		EnrichModelFromModelsDev(ctx, &static)
@@ -320,14 +329,14 @@ func modelFromFetchedAccountModel(ctx context.Context, params AccountModelRefres
 		SupportsReasoningEffort: fetched.SupportsReasoningEffort,
 		SupportsAttachments:     fetched.SupportsAttachments,
 		SupportedEndpoints:      fetched.SupportedEndpoints,
+		ReasoningEfforts:        cloneEfforts(fetched.ReasoningEfforts),
 		Description:             fetched.Description,
 	}
 
 	// Enrich before the guessed defaults are applied, so a catalog-provided
-	// window wins over the 128K fallback.
+	// window wins over the generic fallback.
 	EnrichModelFromModelsDev(ctx, &model)
-	model.ContextWindow = fetchedModelContextWindow(model.ContextWindow)
-	model.DefaultMaxTokens = fetchedModelMaxOutputTokens(model.DefaultMaxTokens, model.ContextWindow)
+	applyFetchedModelDefaults(&model)
 
 	return model
 }
@@ -450,25 +459,137 @@ func fetchedModelName(fetched FetchedModel) string {
 	return fetched.ID
 }
 
+// overlayFetchedLimits copies the provider-reported context window and output
+// cap onto a (static) model. Only positive values are taken, so a provider that
+// does not report a limit keeps the curated one. It reports whether anything
+// changed.
+func overlayFetchedLimits(m *Model, fetched FetchedModel) bool {
+	changed := false
+	if fetched.ContextWindow > 0 && fetched.ContextWindow != m.ContextWindow {
+		m.ContextWindow = fetched.ContextWindow
+		changed = true
+	}
+	if fetched.MaxOutputTokens > 0 && fetched.MaxOutputTokens != m.DefaultMaxTokens {
+		m.DefaultMaxTokens = fetched.MaxOutputTokens
+		changed = true
+	}
+	return changed
+}
+
+// appendStaticLimitUpdates records, for every static (account-less) model of
+// the provider whose APIModel matches the fetched id, a copy carrying the live
+// limits. Several static ids can share one APIModel (legacy aliases).
+func appendStaticLimitUpdates(updates map[ModelID]Model, provider ModelProvider, fetched FetchedModel) map[ModelID]Model {
+	if fetched.ContextWindow <= 0 && fetched.MaxOutputTokens <= 0 {
+		return updates
+	}
+	for id, m := range SupportedModels() {
+		if m.AccountID != "" || m.Provider != provider || m.APIModel != fetched.ID || !isStaticModel(id) {
+			continue
+		}
+		if overlayFetchedLimits(&m, fetched) {
+			updates[id] = m
+		}
+	}
+	return updates
+}
+
+// applyFetchedModelDefaults fills the limits and the reasoning flag of a
+// fetched model that neither the provider API nor models.dev reported: first
+// from the model family (so a Claude model released today gets its real 1M/128K
+// limits and reasoning), then from the generic guesses.
+func applyFetchedModelDefaults(m *Model) {
+	if fam, ok := familyDefaultsFor(m.Provider, m.APIModel); ok {
+		if m.ContextWindow <= 0 {
+			m.ContextWindow = fam.contextWindow
+		}
+		if m.DefaultMaxTokens <= 0 {
+			m.DefaultMaxTokens = fam.maxOutputTokens
+		}
+		if fam.canReason {
+			m.CanReason = true
+		}
+		if fam.attachments {
+			m.SupportsAttachments = true
+		}
+	}
+	m.ContextWindow = fetchedModelContextWindow(m.ContextWindow)
+	m.DefaultMaxTokens = fetchedModelMaxOutputTokens(m.DefaultMaxTokens, m.ContextWindow)
+}
+
+// familyDefaults are the limits assumed for a model family when no source
+// reports them.
+type familyDefaults struct {
+	contextWindow   int64
+	maxOutputTokens int64
+	canReason       bool
+	attachments     bool
+}
+
+// familyDefaultsFor returns family-level defaults for a model id. Only the
+// first-party Anthropic provider is covered: its Models API and the claude-api
+// model table agree on the limits below (2026-12), whereas aggregators such as
+// OpenRouter or Copilot serve the same ids with their own, smaller limits.
+//
+//   - Claude 5.x (any family, and any later generation), Opus/Sonnet 4.6+:
+//     1M context, 128K output, reasoning (adaptive thinking / effort).
+//   - Opus 4 / 4.1: 200K / 32K, reasoning.
+//   - Other Claude 4.x (Sonnet 4/4.5, Opus 4.5, Haiku 4.5): 200K / 64K.
+//     Haiku 4.5 is left without CanReason, like its static entry: turning it
+//     on would enable budget thinking by default on a model used for utility
+//     roles.
+func familyDefaultsFor(provider ModelProvider, apiModel string) (familyDefaults, bool) {
+	if provider != ProviderAnthropic {
+		return familyDefaults{}, false
+	}
+	family, major, minor, ok := ParseAnthropicModelID(apiModel)
+	if !ok {
+		return familyDefaults{}, false
+	}
+	v := major*100 + minor
+	switch {
+	case v >= 500, (family == "opus" || family == "sonnet") && v >= 406:
+		return familyDefaults{contextWindow: 1_000_000, maxOutputTokens: 128_000, canReason: true, attachments: true}, true
+	case family == "opus" && v < 405 && v >= 400:
+		return familyDefaults{contextWindow: 200_000, maxOutputTokens: 32_000, canReason: true, attachments: true}, true
+	case family == "haiku" && v >= 400:
+		return familyDefaults{contextWindow: 200_000, maxOutputTokens: 64_000, attachments: true}, true
+	case v >= 400:
+		return familyDefaults{contextWindow: 200_000, maxOutputTokens: 64_000, canReason: true, attachments: true}, true
+	}
+	return familyDefaults{}, false
+}
+
+// genericContextWindowFallback is the window assumed when nothing reports one.
+const genericContextWindowFallback = 128_000
+
+// genericMaxOutputFallback is the output cap assumed when nothing reports one.
+// 16,000 is the non-streaming default Anthropic recommends and is below the
+// output cap of every current OpenAI, Gemini and Claude model (32K-128K). The
+// previous 4,096 cut modern models off mid-answer, and on reasoning models the
+// thinking tokens count against it, so replies could end before any text.
+const genericMaxOutputFallback = 16_000
+
 func fetchedModelContextWindow(contextWindow int64) int64 {
 	if contextWindow > 0 {
 		return contextWindow
 	}
-	return 128_000
+	return genericContextWindowFallback
 }
 
 // fetchedModelMaxOutputTokens returns the provider-reported output token limit
-// when available, falling back to a guessed default (half the context window,
-// capped at 4096) for providers whose listing API doesn't expose it.
+// when available. Otherwise it guesses: genericMaxOutputFallback, capped at a
+// quarter of the context window so a small-window local model keeps room for
+// its prompt (but never below min(4096, window/2), the previous guess).
 func fetchedModelMaxOutputTokens(maxOutputTokens, contextWindow int64) int64 {
 	if maxOutputTokens > 0 {
 		return maxOutputTokens
 	}
-	maxTokens := int64(4096)
-	if contextWindow < maxTokens {
-		maxTokens = contextWindow / 2
+	if contextWindow <= 0 {
+		return genericMaxOutputFallback
 	}
-	return maxTokens
+	floor := min(int64(4096), contextWindow/2)
+	return min(int64(genericMaxOutputFallback), max(contextWindow/4, floor))
 }
 
 // GetAllModels returns both static and dynamic models

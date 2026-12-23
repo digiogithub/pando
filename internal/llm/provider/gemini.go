@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/digiogithub/pando/internal/config"
+	"github.com/digiogithub/pando/internal/llm/models"
 	"github.com/digiogithub/pando/internal/llm/tools"
 	"github.com/digiogithub/pando/internal/logging"
 	"github.com/digiogithub/pando/internal/message"
@@ -25,9 +26,20 @@ type geminiOptions struct {
 	// is no public API to opt out. Explicit Context Caching (a separate paid feature)
 	// is not currently used in Pando. This field is kept for future compatibility.
 	disableCache bool
+	// reasoningEffort is Pando's effort value (minimal..max), already validated
+	// against the model by the agent layer. Empty means the per-model default.
+	reasoningEffort string
 }
 
 type GeminiOption func(*geminiOptions)
+
+// WithGeminiReasoningEffort sets the effort that buildThinkingConfig maps to a
+// Gemini 3 thinking level or a Gemini 2.5 thinking budget.
+func WithGeminiReasoningEffort(effort string) GeminiOption {
+	return func(options *geminiOptions) {
+		options.reasoningEffort = strings.ToLower(strings.TrimSpace(effort))
+	}
+}
 
 type geminiClient struct {
 	providerOptions providerClientOptions
@@ -214,29 +226,65 @@ func (g *geminiClient) finishReason(reason genai.FinishReason) message.FinishRea
 }
 
 func (g *geminiClient) buildThinkingConfig() *genai.ThinkingConfig {
-	model := strings.ToLower(strings.TrimPrefix(g.providerOptions.model.APIModel, "models/"))
+	return geminiThinkingConfig(g.providerOptions.model.APIModel, g.options.reasoningEffort)
+}
 
-	switch {
-	case strings.HasPrefix(model, "gemini-3") && !strings.Contains(model, "flash") && !strings.Contains(model, "lite"):
-		// Gemini 3 Pro models support ThinkingLevel.
+// geminiEffortRank orders Pando effort values, weakest first.
+var geminiEffortRank = map[string]int{
+	"none": 0, "minimal": 1, "low": 2, "medium": 3, "high": 4, "xhigh": 5, "max": 6,
+}
+
+// geminiThinkingConfig maps a Pando effort onto the model's thinking control.
+//
+//   - Gemini 3+: thinking_level, the only control Google documents for these
+//     models (a thinking budget "may result in unexpected performance"). The
+//     effort is clamped to the levels the model accepts: the strongest level
+//     not above it, else the weakest. Empty effort means "high", the previous
+//     fixed value and the API default for Gemini 3 Pro / Flash.
+//   - Gemini 2.5 Pro / Flash: a thinking budget. low/medium/high map to
+//     1024/2000/8192 tokens; 2000 (medium, the default) is the previous value.
+//   - Others: no thinking config.
+func geminiThinkingConfig(apiModel, effort string) *genai.ThinkingConfig {
+	model := strings.ToLower(strings.TrimPrefix(apiModel, "models/"))
+	if levels := models.GeminiThinkingLevels(model); len(levels) > 0 {
+		level := clampGeminiLevel(levels, effort)
 		return &genai.ThinkingConfig{
 			IncludeThoughts: true,
-			ThinkingLevel:   genai.ThinkingLevelHigh,
+			ThinkingLevel:   genai.ThinkingLevel(strings.ToUpper(level)),
 		}
-	case strings.HasPrefix(model, "gemini-3"):
-		// Gemini 3 Flash / Flash-Lite models use a thinking budget like 2.5.
-		return &genai.ThinkingConfig{
-			IncludeThoughts: true,
-			ThinkingBudget:  int32Ptr(8192),
-		}
-	case strings.HasPrefix(model, "gemini-2.5") && !strings.Contains(model, "flash-lite"):
-		return &genai.ThinkingConfig{
-			IncludeThoughts: true,
-			ThinkingBudget:  int32Ptr(2000),
-		}
-	default:
-		return nil
 	}
+	if models.GeminiUsesThinkingBudget(model) {
+		budget := int32(2000)
+		switch rank, ok := geminiEffortRank[effort]; {
+		case !ok:
+		case rank <= geminiEffortRank["low"]:
+			budget = 1024
+		case rank >= geminiEffortRank["high"]:
+			budget = 8192
+		}
+		return &genai.ThinkingConfig{
+			IncludeThoughts: true,
+			ThinkingBudget:  int32Ptr(budget),
+		}
+	}
+	return nil
+}
+
+func clampGeminiLevel(levels []string, effort string) string {
+	want, ok := geminiEffortRank[effort]
+	if !ok {
+		want = geminiEffortRank["high"]
+	}
+	best := ""
+	for _, l := range levels {
+		if geminiEffortRank[l] <= want {
+			best = l
+		}
+	}
+	if best == "" {
+		best = levels[0]
+	}
+	return best
 }
 
 // systemInstruction is nil without a system prompt (clean mode): the API rejects

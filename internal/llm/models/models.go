@@ -54,8 +54,9 @@ type Model struct {
 }
 
 // highTierVisionRE matches the newest, highest-resolution vision models
-// (Opus 4.8, Sonnet 5, Fable 5, Mythos 5), which accept a larger long side.
-var highTierVisionRE = regexp.MustCompile(`(?i)(opus-4\.8|opus-4-8|sonnet-5|fable-5|mythos-5)`)
+// (Opus 4.8, Opus 5.x, Sonnet 5.x, Fable 5.x, Mythos 5.x), which accept a
+// larger long side. Copilot spells versions with a dot (claude-opus-5.5).
+var highTierVisionRE = regexp.MustCompile(`(?i)(opus-4\.8|opus-4-8|opus-5|sonnet-5|fable-5|mythos-5)`)
 
 // ImageLongSideLimit returns the long-side pixel cap to resize images to before
 // sending them to this model. Prefers the explicit ImageMaxLongSidePx (e.g. from
