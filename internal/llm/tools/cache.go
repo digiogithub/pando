@@ -396,6 +396,22 @@ func (c *SessionCache) Delete(cacheID string) {
 	}
 }
 
+// ResetReadWindows forgets the read-dedup windows of a session so the next view
+// of any window delivers content again. Call it after compaction or trimming,
+// when earlier reads are no longer in the model's context.
+func ResetReadWindows(sessionID string) {
+	if c, ok := GetSessionCacheByID(sessionID); ok {
+		c.ResetReadWindows()
+	}
+}
+
+// ResetReadWindows clears the dedup records of this cache.
+func (c *SessionCache) ResetReadWindows() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.readWindows = make(map[string]*readWindowRecord)
+}
+
 // Clear removes all entries from the cache.
 func (c *SessionCache) Clear() {
 	c.mu.Lock()

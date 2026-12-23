@@ -88,7 +88,7 @@ func resolveViewMode(ctx context.Context, filePath string, sizeBytes int, reques
 // now wants higher fidelity than was previously delivered, it returns
 // handled=false so the caller performs the real read. It is a no-op
 // (handled=false) when dedup is disabled or no session cache is attached.
-func dedupViewRead(ctx context.Context, filePath, content string, startLine, endLine int, nowMode readmode.Mode) (ToolResponse, bool) {
+func dedupViewRead(ctx context.Context, filePath, content string, startLine, endLine int, nowMode readmode.Mode, force bool) (ToolResponse, bool) {
 	if !config.Get().ReadDedupEnabled() {
 		return ToolResponse{}, false
 	}
@@ -98,6 +98,11 @@ func dedupViewRead(ctx context.Context, filePath, content string, startLine, end
 	}
 
 	res := cache.RecordRead(filePath, startLine, endLine, content, string(nowMode))
+	if force {
+		// An explicit mode=full always delivers content: the record is updated
+		// but no stub or diff replaces the read.
+		return ToolResponse{}, false
+	}
 	switch res.Status {
 	case ReadDedupUnchanged:
 		msg := fmt.Sprintf(
@@ -184,4 +189,9 @@ func recordFullRead(ctx context.Context, filePath string) {
 	if bt := bounceTracker(ctx); bt != nil {
 		bt.RecordFull(filePath)
 	}
+}
+
+// isExplicitFullMode reports whether the caller explicitly asked for mode=full.
+func isExplicitFullMode(mode string) bool {
+	return strings.EqualFold(strings.TrimSpace(mode), "full")
 }

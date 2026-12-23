@@ -191,7 +191,7 @@ func (v *viewTool) Run(ctx context.Context, call ToolCall) (ToolResponse, error)
 
 	// Phase 2: collapse an unchanged (or diff a changed) re-read of the same window,
 	// fidelity-aware so a full read after an earlier compressed read is not masked.
-	if resp, handled := dedupViewRead(ctx, filePath, content, params.Offset, windowEnd, concrete); handled {
+	if resp, handled := dedupViewRead(ctx, filePath, content, params.Offset, windowEnd, concrete, isExplicitFullMode(params.Mode)); handled {
 		recordFileRead(filePath)
 		return resp, nil
 	}
@@ -551,7 +551,7 @@ func (v *viewTool) runWithACP(ctx context.Context, params ViewParams, acpConnInt
 	concrete := resolveViewMode(ctx, params.FilePath, len(content), params.Mode, false)
 
 	// Phase 2: fidelity-aware unchanged-re-read deduplication.
-	if resp, handled := dedupViewRead(ctx, params.FilePath, processedContent, params.Offset, endLine, concrete); handled {
+	if resp, handled := dedupViewRead(ctx, params.FilePath, processedContent, params.Offset, endLine, concrete, isExplicitFullMode(params.Mode)); handled {
 		recordFileRead(params.FilePath)
 		return resp, nil
 	}

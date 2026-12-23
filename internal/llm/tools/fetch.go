@@ -116,7 +116,7 @@ func (t *fetchTool) Info() ToolInfo {
 			},
 			"max_length": map[string]any{
 				"type":        "integer",
-				"description": "Maximum number of characters to return from the fetched content (0 = no limit). Useful for large pages.",
+				"description": "Maximum number of characters to return from the fetched content. Defaults to 50000 when omitted; pass a larger value to read more, or -1 for no limit.",
 			},
 		},
 		Required: []string{"url", "format"},
@@ -266,10 +266,17 @@ func (t *fetchTool) Run(ctx context.Context, call ToolCall) (ToolResponse, error
 	return applyFetchMaxLength(toolResp, params.MaxLength), nil
 }
 
-// applyFetchMaxLength truncates the response content if MaxLength is set.
+// DefaultFetchMaxLength is the character cap applied when max_length is omitted (0).
+// A negative max_length disables the cap.
+const DefaultFetchMaxLength = 50000
+
+// applyFetchMaxLength truncates the response content to maxLength (default DefaultFetchMaxLength).
 func applyFetchMaxLength(resp ToolResponse, maxLength int) ToolResponse {
+	if maxLength == 0 {
+		maxLength = DefaultFetchMaxLength
+	}
 	if maxLength > 0 && len(resp.Content) > maxLength {
-		resp.Content = resp.Content[:maxLength] + fmt.Sprintf("\n\n... [content truncated at %d chars, %d more chars available] ...", maxLength, len(resp.Content)-maxLength)
+		resp.Content = truncateUTF8(resp.Content, maxLength) + fmt.Sprintf("\n\n... [content truncated at %d chars, %d more chars available] ...", maxLength, len(resp.Content)-maxLength)
 	}
 	return resp
 }
@@ -339,9 +346,31 @@ func extractTextFromHTML(html string) (string, error) {
 	}
 
 	text := doc.Text()
-	text = strings.Join(strings.Fields(text), " ")
+	text = collapseTextWhitespace(text)
 
 	return text, nil
+}
+
+// collapseTextWhitespace normalizes whitespace but keeps line breaks: runs of
+// spaces/tabs within a line collapse to one space, blank-line runs collapse to
+// a single blank line.
+func collapseTextWhitespace(text string) string {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	var out []string
+	blank := false
+	for _, l := range strings.Split(text, "\n") {
+		l = strings.Join(strings.Fields(l), " ")
+		if l == "" {
+			if blank || len(out) == 0 {
+				continue
+			}
+			blank = true
+		} else {
+			blank = false
+		}
+		out = append(out, l)
+	}
+	return strings.TrimSpace(strings.Join(out, "\n"))
 }
 
 func convertHTMLToMarkdown(html string) (string, error) {
