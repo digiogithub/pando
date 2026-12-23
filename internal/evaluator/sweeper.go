@@ -89,7 +89,67 @@ func (s *EvaluatorService) Sweep(ctx context.Context, opts SweepOptions) (int, e
 			}
 		}
 	}
+	if done < opts.Limit && ctx.Err() == nil {
+		done += s.sweepGrown(ctx, cutoff, include, opts, opts.Limit-done)
+	}
 	return done, nil
+}
+
+// grownScoredLister is implemented by *db.Queries; other db.Querier
+// implementations simply do not get continued sessions re-scored by the sweep.
+type grownScoredLister interface {
+	ListGrownScoredSessions(ctx context.Context, arg db.ListGrownScoredSessionsParams) ([]string, error)
+}
+
+// sweepGrown re-scores idle sessions that continued for rescoreAfterUserTurns
+// more user turns since they were scored. A session the evaluator then skips
+// (the SQL count includes system updates, the exact count may fall short) is
+// remembered like a failure so it does not eat every later sweep; completion
+// triggers still re-score it.
+func (s *EvaluatorService) sweepGrown(ctx context.Context, cutoff, include int64, opts SweepOptions, limit int) int {
+	lister, ok := s.db.(grownScoredLister)
+	if !ok || limit <= 0 {
+		return 0
+	}
+	ids, err := lister.ListGrownScoredSessions(ctx, db.ListGrownScoredSessionsParams{
+		IdleBefore: cutoff, IncludeChildren: include,
+		MinNewUserTurns: rescoreAfterUserTurns, Limit: int64(limit) + s.failedCount(),
+	})
+	if err != nil {
+		slog.Debug("evaluator: list grown sessions failed", "err", err)
+		return 0
+	}
+	done := 0
+	for _, id := range ids {
+		if done >= limit || ctx.Err() != nil {
+			break
+		}
+		if _, bad := s.failed.Load(id); bad {
+			continue
+		}
+		evalCtx, cancel := context.WithTimeout(ctx, sweepEvaluationBudget)
+		res, err := s.EvaluateNow(evalCtx, id, EvaluateOptions{SkipJudge: opts.SkipJudge})
+		cancel()
+		switch {
+		case err != nil:
+			slog.Warn("evaluator: sweep re-score failed", "session_id", id, "err", err)
+			s.failed.Store(id, struct{}{})
+		case res.Skipped != "":
+			s.failed.Store(id, struct{}{})
+		default:
+			done++
+			if opts.OnResult != nil {
+				opts.OnResult(res)
+			}
+		}
+		if opts.Pause > 0 {
+			select {
+			case <-ctx.Done():
+			case <-time.After(opts.Pause):
+			}
+		}
+	}
+	return done
 }
 
 func (s *EvaluatorService) failedCount() int64 {

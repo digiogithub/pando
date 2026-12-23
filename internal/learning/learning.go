@@ -11,7 +11,10 @@
 // user/project skills and with the other session policies.
 //
 // The mode is enabled with /learning and disabled with /learning-finish. State is
-// session-scoped, ephemeral (process-bounded) and safe for concurrent sessions.
+// session-scoped and safe for concurrent sessions. It is kept in memory and,
+// when a data directory is configured, mirrored to a small JSON file
+// (learning_sessions.json) so the mode survives a restart and is shared by the
+// TUI, Web UI and ACP processes of the same data directory.
 // There is no configured default: a session that never invoked /learning behaves
 // exactly as before.
 package learning
@@ -33,8 +36,8 @@ type State struct {
 // ponytailModes so concurrent sessions never clobber each other's mode.
 //
 // Presence semantics: an entry exists only while the mode is enabled; disabling
-// deletes it. Entries are process-bounded (no session-close hook to hang cleanup
-// on yet), one small struct per session that opted in.
+// deletes it. One small struct per session that opted in; the persisted file
+// is the cross-process / cross-restart copy (see store.go).
 var sessions sync.Map // map[string]State
 
 // SetEnabled enables or disables Learning mode for a session. It is safe for
@@ -45,11 +48,13 @@ func SetEnabled(sessionID string, enabled bool) {
 	if sessionID == "" {
 		return
 	}
+	loaded.Store(sessionID, struct{}{})
 	if enabled {
 		sessions.Store(sessionID, State{Enabled: true})
-		return
+	} else {
+		sessions.Delete(sessionID)
 	}
-	sessions.Delete(sessionID)
+	persist(sessionID, enabled)
 }
 
 // Enabled reports whether Learning mode is active for a session.
@@ -60,7 +65,16 @@ func Enabled(sessionID string) bool {
 	}
 	value, ok := sessions.Load(sessionID)
 	if !ok {
-		return false
+		// First query of this session in this process: restore a mode enabled
+		// before a restart or by another process. Checked once per session.
+		if _, checked := loaded.LoadOrStore(sessionID, struct{}{}); checked {
+			return false
+		}
+		if !persistedEnabled(sessionID) {
+			return false
+		}
+		sessions.Store(sessionID, State{Enabled: true})
+		return true
 	}
 	state, ok := value.(State)
 	return ok && state.Enabled

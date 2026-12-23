@@ -33,7 +33,7 @@ Analyze the transcript and respond ONLY with a valid JSON object (no markdown, n
 {{- if .ActiveSkills}}
   "skill_patch": null,
 {{- end}}
-  "task_type": "one of: code, refactor, debug, explain, general",
+  "task_type": "one of: {{taskTypes .TaskTypes}}",
   "confidence": 0.0
 }
 
@@ -56,7 +56,8 @@ Focus on the following quality dimensions:
 
 6. **Context utilisation**: Did the agent make use of provided file references, error messages, and project context, or did it ignore them?
 
-If you identify a recurring pattern that caused quality issues, encode it as a concise rule in "new_skill" (e.g., "Never generate a shell script when the user explicitly requests a direct action; perform the action using available tools instead.").
+If you identify a pattern that caused quality issues and is likely to recur in future sessions, encode it as a concise rule in "new_skill" (e.g., "Never generate a shell script when the user explicitly requests a direct action; perform the action using available tools instead.").
+Write lessons, not logs: one durable rule plus one clause of why, phrased as guidance for future sessions. Do NOT capture negative claims about tools, environment or network failures, incident narration (dates, issue numbers, what happened today) or one-off details of this task. Leave "new_skill" empty when the only lesson is specific to this task.
 
 {{if .ActiveSkills -}}
 ACTIVE SKILLS in this session (SKILL.md files the agent used):
@@ -64,9 +65,12 @@ ACTIVE SKILLS in this session (SKILL.md files the agent used):
 {{end}}
 Prefer improving one of these skills over proposing a new rule: set "skill_patch" to
 {"skill": "<name from the list>", "old_string": "<exact excerpt of that SKILL.md>", "new_string": "<replacement>", "rationale": "<one sentence>"}
-instead of "new_skill". "old_string" must be copied verbatim and occur exactly once; leave it empty to append "new_string" at the end of the skill. Use null when no skill needs a change.
-Write lessons, not logs: one durable rule plus one clause of why, phrased as guidance for future sessions. Do NOT capture negative claims about tools, environment or network failures, incident narration (dates, issue numbers, what happened today) or one-off details of this task.
-
+instead of "new_skill". "old_string" must be copied verbatim from the skill text below and occur exactly once; leave it empty only to add a genuinely new section at the end of the skill. Use null when no skill needs a change.
+{{range .ActiveSkills}}{{if .Body}}
+--- BEGIN SKILL {{.Name}}{{if .Truncated}} (truncated){{end}} ---
+{{.Body}}
+--- END SKILL {{.Name}} ---
+{{end}}{{end}}
 {{end -}}
 TRANSCRIPT:
 {{.Transcript}}`
@@ -80,12 +84,36 @@ type JudgeMeta struct {
 	Transcript      string
 	// ActiveSkills are the patchable SKILL.md skills the session used.
 	ActiveSkills []JudgeSkillRef
+	// TaskTypes are the task labels the judge may answer with. They are the
+	// labels of the task classifier used for injection, so a learned rule
+	// lands in a task type that is actually injected. Empty means the default
+	// classifier labels.
+	TaskTypes []string
+}
+
+// defaultTaskTypes are the labels of the default task classifier patterns
+// (config.EvaluatorConfig.TaskPatterns) plus the "general" fallback.
+var defaultTaskTypes = []string{"code", "refactor", "debug", "explain", "test", "search", "general"}
+
+// judgeTemplateFuncs are the functions available to judge prompt templates.
+var judgeTemplateFuncs = template.FuncMap{
+	"taskTypes": func(types []string) string {
+		if len(types) == 0 {
+			types = defaultTaskTypes
+		}
+		return strings.Join(types, ", ")
+	},
 }
 
 // JudgeSkillRef names an active skill shown to the judge.
 type JudgeSkillRef struct {
 	Name string
 	Path string
+	// Body is the SKILL.md text shown to the judge so it can quote an exact
+	// old_string (capped, see maxJudgeSkillBodyBytes).
+	Body string
+	// Truncated reports that Body was cut at the cap.
+	Truncated bool
 }
 
 // renderJudgePrompt renders the judge prompt template with the given metadata.
@@ -93,7 +121,7 @@ func renderJudgePrompt(promptTemplate string, meta JudgeMeta) (string, error) {
 	if promptTemplate == "" {
 		promptTemplate = defaultJudgePrompt
 	}
-	t, err := template.New("judge").Parse(promptTemplate)
+	t, err := template.New("judge").Funcs(judgeTemplateFuncs).Parse(promptTemplate)
 	if err != nil {
 		return "", fmt.Errorf("judge prompt template parse: %w", err)
 	}
@@ -105,22 +133,38 @@ func renderJudgePrompt(promptTemplate string, meta JudgeMeta) (string, error) {
 }
 
 // parseJudgeOutput attempts to parse the LLM judge response as JudgeOutput JSON.
-// It's lenient: if JSON parsing fails, returns a partial result with reasoning only.
+// It's lenient: if JSON parsing fails, it returns a result with the raw text as
+// reasoning, confidence 0 and ParseError set, so the caller can log and record
+// the failure instead of mistaking it for a low-confidence verdict.
 func parseJudgeOutput(raw string) (*JudgeOutput, error) {
 	// Try to find JSON in the response (model might wrap it)
 	start := strings.Index(raw, "{")
 	end := strings.LastIndex(raw, "}")
 	if start == -1 || end == -1 || end <= start {
-		return &JudgeOutput{Reasoning: raw, Confidence: 0}, nil
+		msg := "no JSON object in judge response"
+		if strings.TrimSpace(raw) == "" {
+			msg = "empty judge response"
+		}
+		return &JudgeOutput{Reasoning: raw, Confidence: 0, ParseError: msg}, nil
 	}
 	jsonStr := raw[start : end+1]
 
 	var out JudgeOutput
 	if err := json.Unmarshal([]byte(jsonStr), &out); err != nil {
-		return &JudgeOutput{Reasoning: raw, Confidence: 0}, nil
+		return &JudgeOutput{Reasoning: raw, Confidence: 0, ParseError: "invalid judge JSON: " + err.Error()}, nil
 	}
+	out.ParseError = ""
 	return &out, nil
 }
+
+// judgeMaxOutputTokens is the judge's output budget. Reasoning models share it
+// with their thinking, so 1024 was often spent before any JSON was written.
+const judgeMaxOutputTokens = 4096
+
+// judgeSystemMessage asks for bare JSON on every provider. None of the
+// providers exposes a JSON response format yet, so this and the low reasoning
+// effort are the structured-output measures available.
+const judgeSystemMessage = "You are a strict session evaluator. Reply with exactly one JSON object and nothing else: no markdown fences, no prose before or after it."
 
 // Judge calls an LLM model to evaluate session quality.
 type Judge struct {
@@ -148,7 +192,7 @@ func newJudge(cfg config.EvaluatorConfig) (*Judge, error) {
 			Name:             string(cfg.Model),
 			Provider:         providerName,
 			APIModel:         string(cfg.Model),
-			DefaultMaxTokens: 1024,
+			DefaultMaxTokens: judgeMaxOutputTokens,
 		}
 	}
 
@@ -169,7 +213,14 @@ func newJudge(cfg config.EvaluatorConfig) (*Judge, error) {
 	p, err := provider.NewProvider(providerName,
 		provider.WithAPIKey(providerCfg.APIKey),
 		provider.WithModel(model),
-		provider.WithMaxTokens(1024),
+		provider.WithMaxTokens(judgeMaxOutputTokens),
+		provider.WithSystemMessage(judgeSystemMessage),
+		// Keep reasoning short so the budget goes to the JSON answer. Each
+		// provider applies its option only when the model can reason.
+		provider.WithOpenAIOptions(provider.WithReasoningEffort("low")),
+		provider.WithCopilotOptions(provider.WithCopilotReasoningEffort("low")),
+		provider.WithAnthropicOptions(provider.WithAnthropicReasoningEffort("low")),
+		provider.WithGeminiOptions(provider.WithGeminiReasoningEffort("low")),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("evaluator judge: create provider: %w", err)
@@ -230,6 +281,9 @@ func (j *Judge) EvaluateWithUsage(ctx context.Context, meta JudgeMeta, customPro
 	out, err := parseJudgeOutput(resp.Content)
 	if err != nil {
 		return nil, err
+	}
+	if out.ParseError != "" && resp.FinishReason == message.FinishReasonMaxTokens {
+		out.ParseError += " (output hit the max_tokens limit)"
 	}
 	res := &JudgeResult{
 		Output:           out,

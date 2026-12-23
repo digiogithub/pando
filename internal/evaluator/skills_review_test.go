@@ -312,7 +312,7 @@ func TestSkills_ApprovingBeyondMaxEvictsLowestRanked(t *testing.T) {
 	if len(approved) != 1 || approved[0].ID != "r1" {
 		t.Fatalf("expected only the newly approved skill to survive: %+v", approved)
 	}
-	if rej, _ := svc.ListSkills(ctx, evaluator.SkillStatusRejected, ""); len(rej) != 1 || rej[0].ID != "r0" {
+	if rej, _ := svc.ListSkills(ctx, evaluator.SkillStatusRejected, ""); len(rej) != 1 || rej[0].ID != "r0" || !strings.Contains(rej[0].StatusReason, "auto-evicted") {
 		t.Fatalf("evicted skill should be rejected: %+v", rej)
 	}
 }
@@ -422,7 +422,20 @@ func TestSkills_JudgePatchBecomesReviewableProposalNotLearnedRule(t *testing.T) 
 	bad := `{"reasoning":"r","key_points":["a"],"new_skill":"Prefer small focused commits when refactoring shared packages in jj.","task_type":"code","confidence":0.9,` +
 		`"skill_patch":{"skill":"using-jj","old_string":"does not exist","new_string":"x"}}`
 	judgeSession(t, svc, "bad", &patchJudge{out: bad})
-	if n := len(learnedFiles(t, wd)); n != 2 {
-		t.Fatalf("unusable patch should fall back to new_skill (have %d files)", n)
+	// An old_string that is not in the skill becomes an append proposal
+	// flagged as a fallback, not a free-floating learned rule.
+	if n := len(learnedFiles(t, wd)); n != 1 {
+		t.Fatalf("a non-matching old_string must become an append proposal, not a new rule (have %d files)", n)
+	}
+	props, _ = skills.NewProposalManager(wd, t.TempDir()).List(skills.ProposalPending)
+	var fallback *skills.Proposal
+	for i := range props {
+		if props[i].SourceSession == "bad" {
+			fallback = &props[i]
+		}
+	}
+	if fallback == nil || fallback.OldString != "" || !strings.Contains(fallback.Rationale, "append fallback") ||
+		!strings.Contains(fallback.Diff, "+x") {
+		t.Fatalf("fallback proposal = %+v", fallback)
 	}
 }

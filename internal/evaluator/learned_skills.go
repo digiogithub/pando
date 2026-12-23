@@ -62,6 +62,11 @@ type SkillFile struct {
 	Content string
 	// Path is the absolute file path.
 	Path string
+	// BaselineReward is the mean session reward when the rule was approved, the
+	// reference its own success rate is compared against (0 = unknown).
+	BaselineReward float64
+	// StatusReason explains an automatic status change (eviction, retirement).
+	StatusReason string
 }
 
 // skillFrontMatter is the YAML header of a skill file.
@@ -74,6 +79,10 @@ type skillFrontMatter struct {
 	SourceSession string  `yaml:"source_session,omitempty"`
 	JudgeModel    string  `yaml:"judge_model,omitempty"`
 	Created       string  `yaml:"created"`
+	// BaselineReward: mean session reward at approval time.
+	BaselineReward float64 `yaml:"baseline_reward,omitempty"`
+	// StatusReason: why the status was changed automatically.
+	StatusReason string `yaml:"status_reason,omitempty"`
 }
 
 // LearnedSkillsDir returns the directory holding the learned-skill files.
@@ -95,7 +104,8 @@ func (f SkillFile) Marshal() []byte {
 	fm, _ := yaml.Marshal(skillFrontMatter{
 		ID: f.ID, Title: f.Title, Status: f.Status, TaskType: f.TaskType,
 		Confidence: f.Confidence, SourceSession: f.SourceSession, JudgeModel: f.JudgeModel,
-		Created: created.UTC().Format(time.RFC3339),
+		Created:        created.UTC().Format(time.RFC3339),
+		BaselineReward: f.BaselineReward, StatusReason: f.StatusReason,
 	})
 	var b bytes.Buffer
 	b.WriteString("---\n")
@@ -129,6 +139,7 @@ func parseSkillFile(id string, data []byte) (SkillFile, error) {
 		ID: id, Title: fm.Title, Status: strings.ToLower(strings.TrimSpace(fm.Status)),
 		TaskType: fm.TaskType, Confidence: fm.Confidence, SourceSession: fm.SourceSession,
 		JudgeModel: fm.JudgeModel, Content: body,
+		BaselineReward: fm.BaselineReward, StatusReason: fm.StatusReason,
 	}
 	if !ValidSkillStatus(f.Status) {
 		f.Status = SkillStatusPending // an unknown status is never injected
@@ -242,6 +253,13 @@ func resolveSkillFile(files []SkillFile, id string) (SkillFile, error) {
 // SetSkillFileStatus sets the status of a learned-skill file (approve/reject).
 // It touches the file only; the database mirror is refreshed by the next sync.
 func SetSkillFileStatus(workDir, id, status string) (SkillFile, error) {
+	return updateSkillFile(workDir, id, status, nil)
+}
+
+// updateSkillFile sets the status of a learned-skill file and lets mutate
+// adjust the other fields (reason, baseline) before it is written. A manual
+// status change clears an earlier automatic StatusReason.
+func updateSkillFile(workDir, id, status string, mutate func(*SkillFile)) (SkillFile, error) {
 	if !ValidSkillStatus(status) {
 		return SkillFile{}, fmt.Errorf("invalid skill status %q", status)
 	}
@@ -253,10 +271,20 @@ func SetSkillFileStatus(workDir, id, status string) (SkillFile, error) {
 	if err != nil {
 		return SkillFile{}, err
 	}
-	if f.Status == status {
+	if f.Status == status && mutate == nil {
 		return f, nil
 	}
+	before := f
+	if f.Status != status {
+		f.StatusReason = ""
+	}
 	f.Status = status
+	if mutate != nil {
+		mutate(&f)
+	}
+	if f.Status == before.Status && f.StatusReason == before.StatusReason && f.BaselineReward == before.BaselineReward {
+		return f, nil
+	}
 	if _, err := writeSkillFile(workDir, f); err != nil {
 		return SkillFile{}, err
 	}
@@ -517,11 +545,7 @@ func (s *EvaluatorService) ListSkills(ctx context.Context, status, taskType stri
 		if taskType != "" && f.TaskType != taskType && f.TaskType != "general" {
 			continue
 		}
-		sk := Skill{
-			ID: f.ID, Title: f.Title, Content: f.Content, TaskType: f.TaskType,
-			Status: f.Status, Confidence: f.Confidence, JudgeModel: f.JudgeModel,
-			SourceSession: f.SourceSession, Created: f.Created,
-		}
+		sk := skillFromFile(f)
 		if r, ok := stats[f.ID]; ok {
 			sk.SuccessRate, sk.UsageCount, sk.EvalCount = r.SuccessRate, int(r.UsageCount), int(r.EvalCount)
 		}
@@ -550,7 +574,17 @@ func (s *EvaluatorService) ReviewSkill(ctx context.Context, id, status string) (
 	s.skillFileMu.Lock()
 	defer s.skillFileMu.Unlock()
 
-	f, err := SetSkillFileStatus(wd, id, status)
+	var mutate func(*SkillFile)
+	if status == SkillStatusApproved {
+		if baseline, ok := s.baselineReward(ctx); ok {
+			mutate = func(f *SkillFile) {
+				if f.BaselineReward == 0 {
+					f.BaselineReward = baseline
+				}
+			}
+		}
+	}
+	f, err := updateSkillFile(wd, id, status, mutate)
 	if err != nil {
 		return nil, err
 	}
@@ -560,53 +594,111 @@ func (s *EvaluatorService) ReviewSkill(ctx context.Context, id, status string) (
 	if status == SkillStatusApproved {
 		s.enforceSkillLimitLocked(ctx, wd, f.ID)
 	}
-	sk := Skill{ID: f.ID, Title: f.Title, Content: f.Content, TaskType: f.TaskType, Status: f.Status,
-		Confidence: f.Confidence, JudgeModel: f.JudgeModel, SourceSession: f.SourceSession, Created: f.Created}
+	sk := skillFromFile(f)
 	if r, err := s.db.GetSkill(ctx, f.ID); err == nil {
 		sk.SuccessRate, sk.UsageCount, sk.EvalCount = r.SuccessRate, int(r.UsageCount), int(r.EvalCount)
 	}
 	return &sk, nil
 }
 
+// skillFromFile converts a skill file to a Skill without statistics.
+func skillFromFile(f SkillFile) Skill {
+	return Skill{
+		ID: f.ID, Title: f.Title, Content: f.Content, TaskType: f.TaskType,
+		Status: f.Status, Confidence: f.Confidence, JudgeModel: f.JudgeModel,
+		SourceSession: f.SourceSession, Created: f.Created,
+		BaselineReward: f.BaselineReward, StatusReason: f.StatusReason,
+	}
+}
+
+// baselineReward returns the mean reward of all scored sessions, the reference
+// a newly approved rule is later compared against.
+func (s *EvaluatorService) baselineReward(ctx context.Context) (float64, bool) {
+	aggr, err := s.db.GetEvaluatorStats(ctx)
+	if err != nil || aggr.TotalEvaluations == 0 {
+		return 0, false
+	}
+	return aggr.AvgReward, true
+}
+
 // enforceSkillLimitLocked keeps the approved skills within MaxSkills, evicting
-// the lowest ranked one (success_rate, then usage) other than keep.
+// the lowest ranked one (see rankScore) other than keep.
 func (s *EvaluatorService) enforceSkillLimitLocked(ctx context.Context, wd, keep string) {
 	if s.cfg.MaxSkills <= 0 {
 		return
 	}
-	rows, err := s.db.ListAllActiveSkills(ctx) // success_rate DESC, usage_count DESC
+	rows, err := s.db.ListAllActiveSkills(ctx)
 	if err != nil {
 		return
 	}
-	for len(rows) > s.cfg.MaxSkills {
-		victim := rows[len(rows)-1]
-		rows = rows[:len(rows)-1]
-		if victim.ID == keep {
+	sortByRank(rows)
+	// keep never competes: it counts against the limit but is not a victim.
+	others := rows[:0:0]
+	kept := 0
+	for _, r := range rows {
+		if r.ID == keep {
+			kept = 1
 			continue
 		}
-		if _, err := SetSkillFileStatus(wd, victim.ID, SkillStatusRejected); err != nil {
+		others = append(others, r)
+	}
+	for len(others)+kept > s.cfg.MaxSkills && len(others) > 0 {
+		victim := others[len(others)-1]
+		others = others[:len(others)-1]
+		reason := fmt.Sprintf("auto-evicted %s: skill limit %d reached (mean reward %.2f over %d sessions)",
+			time.Now().UTC().Format("2006-01-02"), s.cfg.MaxSkills, victim.SuccessRate, victim.EvalCount)
+		if _, err := updateSkillFile(wd, victim.ID, SkillStatusRejected, func(f *SkillFile) { f.StatusReason = reason }); err != nil {
 			slog.Warn("evaluator: evict skill failed", "id", victim.ID, "err", err)
 			continue
 		}
-		slog.Info("evaluator: skill evicted (limit reached)", "id", victim.ID, "success_rate", victim.SuccessRate)
+		slog.Warn("evaluator: learned skill auto-rejected (limit reached)", "id", victim.ID, "reason", reason)
 	}
 	_ = s.syncLocked(ctx, wd)
 }
 
+const (
+	// pruneMinEvals is how many evaluated sessions a rule needs before it can
+	// be retired automatically.
+	pruneMinEvals = 5
+	// pruneMaxReward: a rule is retired only when its mean reward is below this...
+	pruneMaxReward = 0.3
+	// pruneMargin: ...and below its recorded baseline by at least this much, so
+	// a rule that merely co-occurred with a hard period is not retired.
+	pruneMargin = 0.1
+)
+
 // pruneUnderperformingLocked rejects approved skills that were evaluated enough
-// times and still average a low reward.
+// times and still average a low reward, below their approval baseline when one
+// was recorded. Every retirement is logged as a warning and the reason is
+// written into the skill file, so it shows up in the review lists.
 func (s *EvaluatorService) pruneUnderperformingLocked(ctx context.Context, wd string) {
 	rows, err := s.db.ListAllActiveSkills(ctx)
 	if err != nil {
 		return
 	}
+	baselines := map[string]float64{}
+	if files, err := ReadLearnedSkills(wd); err == nil {
+		for _, f := range files {
+			baselines[f.ID] = f.BaselineReward
+		}
+	}
 	changed := false
 	for _, r := range rows {
-		if r.EvalCount >= 5 && r.SuccessRate < 0.3 {
-			if _, err := SetSkillFileStatus(wd, r.ID, SkillStatusRejected); err == nil {
-				slog.Info("evaluator: underperforming skill rejected", "id", r.ID, "success_rate", r.SuccessRate)
-				changed = true
-			}
+		if r.EvalCount < pruneMinEvals || r.SuccessRate >= pruneMaxReward {
+			continue
+		}
+		baseline := baselines[r.ID]
+		if baseline > 0 && r.SuccessRate > baseline-pruneMargin {
+			continue
+		}
+		reason := fmt.Sprintf("auto-rejected %s: mean reward %.2f over %d sessions",
+			time.Now().UTC().Format("2006-01-02"), r.SuccessRate, r.EvalCount)
+		if baseline > 0 {
+			reason += fmt.Sprintf(" (baseline %.2f at approval)", baseline)
+		}
+		if _, err := updateSkillFile(wd, r.ID, SkillStatusRejected, func(f *SkillFile) { f.StatusReason = reason }); err == nil {
+			slog.Warn("evaluator: learned skill auto-rejected (underperforming)", "id", r.ID, "reason", reason)
+			changed = true
 		}
 	}
 	if changed {

@@ -322,6 +322,17 @@ func (s *EvaluatorService) loadFeedback(ctx context.Context, sessionID string) *
 	return &Feedback{Rating: m.Rating, Note: m.Note}
 }
 
+// loadGoalStatus returns the status of the session's latest /goal run, or ""
+// when the session ran no goal. Goal outcomes are the strongest success signal
+// available: the runner stops on an explicit completion or blocker.
+func (s *EvaluatorService) loadGoalStatus(ctx context.Context, sessionID string) string {
+	g, err := s.db.GetGoalBySession(ctx, sessionID)
+	if err != nil {
+		return ""
+	}
+	return g.Status
+}
+
 // ParseFeedbackRating normalises user input ("good", "bad", "+", "up", ...).
 func ParseFeedbackRating(s string) (string, bool) {
 	switch strings.ToLower(strings.TrimSpace(s)) {
@@ -380,13 +391,29 @@ func (s *EvaluatorService) runEvaluation(ctx context.Context, sessionID string, 
 // evaluate performs the actual evaluation logic.
 func (s *EvaluatorService) evaluate(ctx context.Context, sessionID string, opts EvaluateOptions) (*Result, error) {
 	res := &Result{SessionID: sessionID}
-	// Idempotency: skip if already evaluated, unless explicitly re-scoring.
+	// Idempotency: skip if already evaluated, unless explicitly re-scoring or
+	// the session continued for rescoreAfterUserTurns more user turns since it
+	// was scored (a session scored early, e.g. on a TUI switch-away, is not
+	// frozen at its first turns).
 	existing, scoreErr := s.db.GetSessionScore(ctx, sessionID)
 	rescoring := scoreErr == nil && opts.Rescore
+	grown := false
+	var msgs []message.Message
 	if scoreErr == nil && !rescoring {
-		slog.Debug("evaluator: session already evaluated, skipping", "session_id", sessionID)
-		res.Skipped = "already evaluated"
-		return res, nil
+		prev, ok := scoredUserTurns(existing.Components)
+		if ok {
+			var err error
+			if msgs, err = s.msgs.List(ctx, sessionID); err != nil {
+				return res, fmt.Errorf("evaluator: load messages: %w", err)
+			}
+			grown = countUserMessages(msgs)-prev >= rescoreAfterUserTurns
+		}
+		if !grown {
+			slog.Debug("evaluator: session already evaluated, skipping", "session_id", sessionID)
+			res.Skipped = "already evaluated"
+			return res, nil
+		}
+		rescoring = true
 	}
 
 	sess, sessErr := s.db.GetSessionByID(ctx, sessionID)
@@ -397,10 +424,13 @@ func (s *EvaluatorService) evaluate(ctx context.Context, sessionID string, opts 
 	}
 
 	// Load messages
-	msgs, err := s.msgs.List(ctx, sessionID)
-	if err != nil {
-		return res, fmt.Errorf("evaluator: load messages: %w", err)
+	if msgs == nil {
+		var err error
+		if msgs, err = s.msgs.List(ctx, sessionID); err != nil {
+			return res, fmt.Errorf("evaluator: load messages: %w", err)
+		}
 	}
+	var err error
 	if !opts.Force && countUserMessages(msgs) < minUserTurns {
 		slog.Debug("evaluator: skipping session with too few user turns", "session_id", sessionID)
 		res.Skipped = "fewer than 2 user messages"
@@ -432,6 +462,7 @@ func (s *EvaluatorService) evaluate(ctx context.Context, sessionID string, opts 
 		CompletionTokens: completionTokens,
 		Weights:          s.cfg.ResolvedWeights(),
 		Feedback:         s.loadFeedback(ctx, sessionID),
+		GoalStatus:       s.loadGoalStatus(ctx, sessionID),
 	})
 	res.Reward = reward
 
@@ -458,7 +489,13 @@ func (s *EvaluatorService) evaluate(ctx context.Context, sessionID string, opts 
 			"previous_reward", existing.Reward,
 			"reward", reward.Total,
 			"feedback", reward.Breakdown.Feedback,
+			"grown", grown,
 		)
+		// A continued session that was never judged may now be decisive. A
+		// judged one is not judged again (the daily budget counts score rows).
+		if grown && !existing.JudgeModel.Valid {
+			s.maybeJudge(ctx, res, msgs, reward, opts)
+		}
 		return res, nil
 	}
 
@@ -552,7 +589,8 @@ func (s *EvaluatorService) maybeJudge(ctx context.Context, res *Result, msgs []m
 		Corrections:     reward.UserCorrections,
 		Tokens:          reward.PromptTokens + reward.CompletionTokens,
 	}
-	meta.ActiveSkills = s.activePatchableSkills(ctx, res.SessionID)
+	meta.ActiveSkills = withSkillBodies(s.activePatchableSkills(ctx, res.SessionID))
+	meta.TaskTypes = s.taskTypes()
 	meta.Transcript = buildCappedTranscript(msgs, s.cfg.JudgePromptTemplate, meta, js.MaxTranscriptTokens)
 
 	jr, err := s.judge.EvaluateWithUsage(ctx, meta, s.cfg.JudgePromptTemplate)
@@ -565,6 +603,12 @@ func (s *EvaluatorService) maybeJudge(ctx context.Context, res *Result, msgs []m
 		return
 	}
 	out := jr.Output
+	if out.ParseError != "" {
+		slog.Warn("evaluator: judge answer could not be parsed", "session_id", res.SessionID, "err", out.ParseError,
+			"completion_tokens", jr.CompletionTokens)
+		s.recordJudgeError(fmt.Errorf("judge parse error (session %s): %s", res.SessionID, out.ParseError))
+	}
+	out.TaskType = s.normalizeTaskType(out.TaskType, msgs)
 	slog.Debug("evaluator: judge output", "session_id", res.SessionID, "confidence", out.Confidence, "task_type", out.TaskType)
 	res.Judged = true
 
@@ -800,8 +844,11 @@ func (s *EvaluatorService) applyRewardDelta(ctx context.Context, sessionID strin
 	}
 }
 
+// maxRankedSkillCandidates bounds the active rules ranked for one injection.
+const maxRankedSkillCandidates = 500
+
 // GetActiveSkills returns the approved skills for a task type, best ranked
-// first (success_rate, then usage). It has no side effects: injection
+// first (see selectRanked: Beta-prior mean reward, one exploration slot). It has no side effects: injection
 // accounting happens once per session in SessionSkills.
 func (s *EvaluatorService) GetActiveSkills(ctx context.Context, taskType string) ([]Skill, error) {
 	if s == nil || !s.cfg.Enabled || s.db == nil {
@@ -814,11 +861,12 @@ func (s *EvaluatorService) GetActiveSkills(ctx context.Context, taskType string)
 
 	rows, err := s.db.ListActiveSkillsByType(ctx, db.ListActiveSkillsByTypeParams{
 		TaskType: taskType,
-		Limit:    maxInjectedSkills,
+		Limit:    maxRankedSkillCandidates,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("evaluator: list active skills: %w", err)
 	}
+	rows = selectRanked(rows, maxInjectedSkills)
 	slog.Debug("evaluator: loaded active skills", "task_type", taskType, "count", len(rows))
 
 	skills := make([]Skill, 0, len(rows))
@@ -955,6 +1003,22 @@ func (s *EvaluatorService) GetStats(ctx context.Context) (*Stats, error) {
 
 // minUserTurns is the minimum number of user messages a session needs to be scored.
 const minUserTurns = 2
+
+// rescoreAfterUserTurns is how many user turns a scored session must gain
+// before a completion trigger or the idle sweep re-scores it.
+const rescoreAfterUserTurns = 4
+
+// scoredUserTurns returns the user-turn count recorded with a score
+// (session_scores.components), and false when the score predates it.
+func scoredUserTurns(components string) (int, bool) {
+	var b struct {
+		UserTurns *int `json:"userTurns"`
+	}
+	if json.Unmarshal([]byte(components), &b) != nil || b.UserTurns == nil {
+		return 0, false
+	}
+	return *b.UserTurns, true
+}
 
 func countUserMessages(msgs []message.Message) int {
 	n := 0

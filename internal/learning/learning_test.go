@@ -151,3 +151,35 @@ func TestActivationMessage(t *testing.T) {
 		t.Fatalf("expected the trimmed focus to be echoed, got:\n%s", withFocus)
 	}
 }
+
+func TestModePersistsAcrossRestart(t *testing.T) {
+	statePathOverride = t.TempDir() + "/learning_sessions.json"
+	t.Cleanup(func() { statePathOverride = "" })
+	const id = "session-persist"
+
+	SetEnabled(id, true)
+	// Simulate a restart: drop the in-memory state.
+	sessions.Delete(id)
+	loaded.Delete(id)
+	if !Enabled(id) {
+		t.Fatal("mode must be restored from the state file after a restart")
+	}
+
+	SetEnabled(id, false)
+	sessions.Delete(id)
+	loaded.Delete(id)
+	if Enabled(id) {
+		t.Fatal("a finished mode must not come back after a restart")
+	}
+}
+
+func TestPersistBoundsFile(t *testing.T) {
+	statePathOverride = t.TempDir() + "/learning_sessions.json"
+	t.Cleanup(func() { statePathOverride = "" })
+	for i := 0; i < maxPersistedSessions+5; i++ {
+		persist(fmt.Sprintf("s-%d", i), true)
+	}
+	if n := len(readState(statePathOverride)); n != maxPersistedSessions {
+		t.Fatalf("persisted sessions = %d, want %d", n, maxPersistedSessions)
+	}
+}

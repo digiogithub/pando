@@ -1173,6 +1173,11 @@ type EvaluatorWeights struct {
 	Turns float64 `toml:"turns" json:"turns"`
 	// EndState weighs whether the session did not end right after an error.
 	EndState float64 `toml:"endState" json:"endState"`
+	// Goal weighs the outcome of a /goal run in the session (completed,
+	// blocked, stalled, failed, timeout). 0 uses the default weight even when
+	// the other weights are set explicitly (configs written before this
+	// component existed); a negative value disables the component.
+	Goal float64 `toml:"goal" json:"goal"`
 }
 
 // IsZero reports whether no weight is set.
@@ -1189,8 +1194,13 @@ func DefaultEvaluatorWeights() EvaluatorWeights {
 		Repetition: 0.05,
 		Turns:      0.05,
 		EndState:   0.1,
+		Goal:       defaultGoalWeight,
 	}
 }
+
+// defaultGoalWeight is the reward weight of a /goal outcome. It is high: an
+// explicit completion or blocker is the strongest success signal there is.
+const defaultGoalWeight = 0.5
 
 // ResolvedWeights returns the effective reward weights. When Weights is unset
 // the legacy AlphaWeight/BetaWeight keys become the success/tokens weights
@@ -1198,7 +1208,11 @@ func DefaultEvaluatorWeights() EvaluatorWeights {
 // configs migrate without edits.
 func (c EvaluatorConfig) ResolvedWeights() EvaluatorWeights {
 	if !c.Weights.IsZero() {
-		return c.Weights
+		w := c.Weights
+		if w.Goal == 0 {
+			w.Goal = defaultGoalWeight
+		}
+		return w
 	}
 	w := DefaultEvaluatorWeights()
 	w.Success, w.Tokens = 0.8, 0.2
@@ -6088,7 +6102,7 @@ func ensureAgentDefaults() {
 }
 
 // ensureEvaluatorDefaultModel seeds evaluator.model from the coder agent's
-// model the first time no evaluator model has ever been selected. With persist
+// provider (a small model of it, see defaultJudgeModel) the first time no evaluator model has ever been selected. With persist
 // true (the user just selected the coder model) the choice is also written to
 // the config file; with persist false (the load path) it stays in memory, so
 // merely starting a command never rewrites, re-encodes or newly encrypts a
@@ -6109,23 +6123,65 @@ func ensureEvaluatorDefaultModel(persist bool) {
 		return
 	}
 
-	model, ok := models.SupportedModels()[coderModel]
+	coder, ok := models.SupportedModels()[coderModel]
 	if !ok {
 		return
 	}
+	model := defaultJudgeModel(coder)
 
-	cfg.Evaluator.Model = coderModel
+	cfg.Evaluator.Model = model.ID
 	cfg.Evaluator.Provider = string(model.Provider)
 
 	if !persist {
 		return
 	}
 	if err := updateCfgFile(func(config *Config) {
-		config.Evaluator.Model = coderModel
+		config.Evaluator.Model = model.ID
 		config.Evaluator.Provider = string(model.Provider)
 	}); err != nil {
 		logging.Warn("failed to persist default evaluator model", "error", err)
 	}
+}
+
+// defaultJudgeModel picks the evaluator judge model when none is configured.
+// The judge is a short, frequent JSON call, so a small/fast model is enough:
+// the title agent's model when it is an explicitly chosen small model, else the
+// most capable small chat model of the coder's provider (Haiku, gpt-*-mini,
+// Gemini Flash...), else the coder model itself. The decision model is not a
+// candidate: it serves the /v1/systemone router API, not chat completions.
+func defaultJudgeModel(coder models.Model) models.Model {
+	supported := models.SupportedModels()
+	if title := cfg.Agents[AgentTitle].Model; strings.TrimSpace(string(title)) != "" && title != coder.ID {
+		if m, ok := supported[title]; ok && isSmallModel(m) && !isNonChatModel(m) && providerUsableForDefaults(m.Provider) {
+			return m
+		}
+	}
+	if isSmallModel(coder) {
+		return coder
+	}
+	if m, ok := smallModelForProvider(coder.Provider); ok {
+		return m
+	}
+	return coder
+}
+
+// smallModelForProvider returns the most capable small chat model of a
+// provider: largest context window, then the more expensive one, then by id,
+// so the same catalog always yields the same pick.
+func smallModelForProvider(provider models.ModelProvider) (models.Model, bool) {
+	var best models.Model
+	found := false
+	for _, m := range models.SupportedModels() {
+		if m.Provider != provider || !isSmallModel(m) || isNonChatModel(m) {
+			continue
+		}
+		if !found || m.ContextWindow > best.ContextWindow ||
+			(m.ContextWindow == best.ContextWindow && (m.CostPer1MOut > best.CostPer1MOut ||
+				(m.CostPer1MOut == best.CostPer1MOut && m.ID < best.ID))) {
+			best, found = m, true
+		}
+	}
+	return best, found
 }
 
 func firstModelForProvider(provider models.ModelProvider) (models.Model, bool) {

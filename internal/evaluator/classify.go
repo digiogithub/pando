@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/digiogithub/pando/internal/config"
+	"github.com/digiogithub/pando/internal/message"
 )
 
 // compiledPattern holds a pre-compiled regex and its associated task type.
@@ -38,6 +39,47 @@ func (s *EvaluatorService) ClassifyTask(text string) string {
 	for _, cp := range s.taskPatterns {
 		if cp.re.MatchString(lower) {
 			return cp.taskType
+		}
+	}
+	return "general"
+}
+
+// taskTypes returns the task labels the classifier can produce, in pattern
+// order, plus "general". The judge must answer with one of them so a learned
+// rule is filed under a task type that injection actually looks up.
+func (s *EvaluatorService) taskTypes() []string {
+	if s == nil || len(s.taskPatterns) == 0 {
+		return append([]string(nil), defaultTaskTypes...)
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, cp := range s.taskPatterns {
+		t := strings.ToLower(strings.TrimSpace(cp.taskType))
+		if t == "" || seen[t] {
+			continue
+		}
+		seen[t] = true
+		out = append(out, t)
+	}
+	if !seen["general"] {
+		out = append(out, "general")
+	}
+	return out
+}
+
+// normalizeTaskType maps the judge's task label onto the classifier taxonomy:
+// a known label is kept, anything else is replaced by the classifier's label
+// for the session's first user message (the label injection will use).
+func (s *EvaluatorService) normalizeTaskType(judged string, msgs []message.Message) string {
+	judged = strings.ToLower(strings.TrimSpace(judged))
+	for _, t := range s.taskTypes() {
+		if t == judged {
+			return judged
+		}
+	}
+	for _, m := range msgs {
+		if m.Role == message.User && !m.IsSystemUpdate() {
+			return s.ClassifyTask(m.Content().String())
 		}
 	}
 	return "general"

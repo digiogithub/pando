@@ -20,6 +20,8 @@ const (
 	ComponentRepetition = "repetition"
 	ComponentTurns      = "turns"
 	ComponentEndState   = "endState"
+	// ComponentGoal scores the outcome of a /goal run in the session.
+	ComponentGoal = "goal"
 	// ComponentFeedback is informational: explicit feedback overrides the total.
 	ComponentFeedback = "feedback"
 )
@@ -102,6 +104,8 @@ type Breakdown struct {
 	PatternHits []PatternHit `json:"patternHits,omitempty"`
 	// Feedback is the explicit user rating ("good"/"bad") when present.
 	Feedback     string `json:"feedback,omitempty"`
+	// GoalStatus is the terminal status of the session's latest /goal run.
+	GoalStatus string `json:"goalStatus,omitempty"`
 	FeedbackNote string `json:"feedbackNote,omitempty"`
 	// Raw counters behind the components.
 	UserTurns  int `json:"userTurns"`
@@ -139,6 +143,24 @@ type rewardInput struct {
 	CompletionTokens int64
 	Weights          config.EvaluatorWeights
 	Feedback         *Feedback
+	// GoalStatus is the status of the session's latest goal run ("" = none).
+	GoalStatus string
+}
+
+// goalOutcomeScore maps a goal-runner status to a reward component. Running
+// and cancelled goals carry no quality signal (the user stopped it, or it is
+// not finished) and are not scored.
+func goalOutcomeScore(status string) (float64, bool) {
+	switch status {
+	case "completed":
+		return 1.0, true
+	case "blocked":
+		// Blocked can be legitimate (needs input), so not the worst score.
+		return 0.25, true
+	case "stalled", "failed", "timeout":
+		return 0.0, true
+	}
+	return 0, false
 }
 
 // calculateReward computes the reward of a session as the weighted mean of the
@@ -236,7 +258,14 @@ func calculateReward(in rewardInput) RewardResult {
 		avail[ComponentTurns] = true
 	}
 
+	if v, ok := goalOutcomeScore(in.GoalStatus); ok {
+		bd.Components[ComponentGoal] = v
+		bd.GoalStatus = in.GoalStatus
+		avail[ComponentGoal] = true
+	}
+
 	weights := map[string]float64{
+		ComponentGoal:       in.Weights.Goal,
 		ComponentSuccess:    in.Weights.Success,
 		ComponentTokens:     in.Weights.Tokens,
 		ComponentToolErrors: in.Weights.ToolErrors,
@@ -348,7 +377,7 @@ type messageInfo struct {
 // componentSummary renders the measured components for human-readable output
 // (", components: toolErrors 0.80, ..."), or "" when there are none.
 func (b Breakdown) componentSummary() string {
-	order := []string{ComponentToolErrors, ComponentCancels, ComponentRepetition, ComponentTurns, ComponentEndState, ComponentFeedback}
+	order := []string{ComponentToolErrors, ComponentCancels, ComponentRepetition, ComponentTurns, ComponentEndState, ComponentGoal, ComponentFeedback}
 	var parts []string
 	for _, name := range order {
 		if v, ok := b.Components[name]; ok {

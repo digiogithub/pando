@@ -26,6 +26,11 @@ type Skill struct {
 	JudgeModel    string
 	SourceSession string
 	Created       time.Time
+	// BaselineReward is the mean session reward recorded when the rule was
+	// approved (0 = unknown); compare SuccessRate against it.
+	BaselineReward float64
+	// StatusReason explains an automatic status change (eviction, retirement).
+	StatusReason string
 }
 
 // TemplateStats holds the UCB statistics of one prompt variant (for UI display).
@@ -130,6 +135,9 @@ type JudgeOutput struct {
 	SkillPatch *SkillPatch `json:"skill_patch,omitempty"`
 	TaskType   string      `json:"task_type"`
 	Confidence float64     `json:"confidence"`
+	// ParseError is set when the judge answer could not be parsed as JSON; the
+	// verdict is then unusable (confidence 0) and the failure is recorded.
+	ParseError string `json:"parse_error,omitempty"`
 }
 
 // contextKey is used for context values.
