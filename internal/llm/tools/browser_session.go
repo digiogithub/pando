@@ -156,7 +156,10 @@ func GetOrCreateBrowserSession(sessionID string) (*browserSession, error) {
 		}
 		profileDir := strings.TrimSpace(resolvedInstall.ProfileDir)
 		var err error
-		ctx, ctxCancel, allocCtx, allocCancel, tempDir, err = startBrowserProcess(resolvedInstall.Executable, cfg.BrowserHeadless, userDataDir, profileDir, debugPort)
+		// userDataDir may be the user's real profile: it is never recorded as
+		// tempDir (RemoveAll'd on close). Only startBrowserWithTempProfile owns
+		// a deletable dir, which is why startBrowserProcess returns no path.
+		ctx, ctxCancel, allocCtx, allocCancel, err = startBrowserProcess(resolvedInstall.Executable, cfg.BrowserHeadless, userDataDir, profileDir, debugPort)
 		if err != nil {
 			if userDataDir != "" && isBrowserProfileLockError(err) {
 				fallbackCtx, fallbackCancel, fallbackAllocCtx, fallbackAllocCancel, fallbackTempDir, fallbackErr := startBrowserWithTempProfile(resolvedInstall.Executable, cfg.BrowserHeadless, debugPort)
@@ -216,7 +219,7 @@ func isBrowserProfileLockError(err error) bool {
 	return strings.Contains(msg, "process_singleton") || strings.Contains(msg, "singletonlock") || strings.Contains(msg, "singletonsocket") || strings.Contains(msg, "profile appears to be in use") || strings.Contains(msg, "user data directory is already in use")
 }
 
-func startBrowserProcess(executable string, headless bool, userDataDir, profileDir string, debugPort int) (context.Context, context.CancelFunc, context.Context, context.CancelFunc, string, error) {
+func startBrowserProcess(executable string, headless bool, userDataDir, profileDir string, debugPort int) (context.Context, context.CancelFunc, context.Context, context.CancelFunc, error) {
 	opts := append(chromedp.DefaultExecAllocatorOptions[:],
 		chromedp.ExecPath(executable),
 		chromedp.Flag("headless", headless),
@@ -241,9 +244,9 @@ func startBrowserProcess(executable string, headless bool, userDataDir, profileD
 	if err := chromedp.Run(ctx); err != nil {
 		ctxCancel()
 		allocCancel()
-		return nil, nil, nil, nil, "", err
+		return nil, nil, nil, nil, err
 	}
-	return ctx, ctxCancel, allocCtx, allocCancel, userDataDir, nil
+	return ctx, ctxCancel, allocCtx, allocCancel, nil
 }
 
 func startBrowserWithTempProfile(executable string, headless bool, debugPort int) (context.Context, context.CancelFunc, context.Context, context.CancelFunc, string, error) {
@@ -251,7 +254,7 @@ func startBrowserWithTempProfile(executable string, headless bool, debugPort int
 	if err != nil {
 		return nil, nil, nil, nil, "", err
 	}
-	ctx, ctxCancel, allocCtx, allocCancel, _, err := startBrowserProcess(executable, headless, tempDir, "", debugPort)
+	ctx, ctxCancel, allocCtx, allocCancel, err := startBrowserProcess(executable, headless, tempDir, "", debugPort)
 	if err != nil {
 		_ = os.RemoveAll(tempDir)
 		return nil, nil, nil, nil, "", err
