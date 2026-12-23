@@ -10,6 +10,10 @@ import (
 	"github.com/digiogithub/pando/pkg/product"
 )
 
+// AgentsSkillsDir is the cross-harness repo skills directory (relative to the
+// working directory) shared with other coding agents.
+var AgentsSkillsDir = filepath.Join(".agents", "skills")
+
 // DiscoveryPaths returns the ordered list of skill search paths (highest precedence first).
 func DiscoveryPaths(workDir string) []string {
 	home, _ := os.UserHomeDir()
@@ -17,6 +21,7 @@ func DiscoveryPaths(workDir string) []string {
 	return []string{
 		filepath.Join(home, product.DirName(), "skills"),
 		filepath.Join(workDir, product.DirName(), "skills"),
+		filepath.Join(workDir, AgentsSkillsDir),
 		filepath.Join(home, ".claude", "skills"),
 		filepath.Join(workDir, ".claude", "skills"),
 	}

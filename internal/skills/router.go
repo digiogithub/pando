@@ -25,7 +25,7 @@ func MatchSkillToPrompt(metadata SkillMetadata, prompt string) bool {
 			continue
 		}
 
-		if strings.Contains(promptLower, normalizedTrigger) {
+		if containsWords(promptLower, normalizedTrigger) {
 			return true
 		}
 
@@ -36,7 +36,7 @@ func MatchSkillToPrompt(metadata SkillMetadata, prompt string) bool {
 
 		matched := true
 		for _, word := range words {
-			if !strings.Contains(promptLower, word) {
+			if !containsWords(promptLower, word) {
 				matched = false
 				break
 			}
@@ -81,4 +81,10 @@ func significantSkillWords(text string) []string {
 		filtered = append(filtered, word)
 	}
 	return filtered
+}
+
+// containsWords reports whether needle occurs in haystack on word boundaries
+// (both are space-separated normalised text), so "test" does not match "latest".
+func containsWords(haystack, needle string) bool {
+	return strings.Contains(" "+haystack+" ", " "+needle+" ")
 }

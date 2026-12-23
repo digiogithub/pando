@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/digiogithub/pando/internal/db"
 	"github.com/digiogithub/pando/internal/logging"
@@ -364,10 +365,20 @@ func (s *KBStore) GetMemoriesForInjection(ctx context.Context, query string, lim
 
 	var searchResults []MemoryResult
 	if query != "" {
-		hits, err := s.SearchDocumentsWithOptions(ctx, query, limit*2, SearchOptions{Tags: []string{"memory"}})
+		hits, err := s.SearchDocumentsWithOptions(ctx, query, limit*6, SearchOptions{Tags: []string{"memory"}, ExcludeOutdated: true})
 		if err != nil {
 			return nil, fmt.Errorf("kb: memory injection search: %w", err)
 		}
+
+		// The "memory" tag also marks documents ABOUT memory (plans, analyses).
+		// Only real memories (written through the memory subsystem) qualify.
+		realHits := hits[:0:0]
+		for _, r := range hits {
+			if isRealMemory(r.Document) {
+				realHits = append(realHits, r)
+			}
+		}
+		hits = realHits
 
 		// A memory's whole point is its content: unlike a generic KB search
 		// hit, formatMemoryLine and the recall tool render Document.Content
@@ -387,14 +398,30 @@ func (s *KBStore) GetMemoriesForInjection(ctx context.Context, query string, lim
 			return nil, err
 		}
 
+		// RRF scores live around 0.016-0.033; min-max normalise them over the
+		// candidates so relevance is comparable to the recency/hits terms.
+		minScore, maxScore := 0.0, 0.0
+		for i, r := range hits {
+			if i == 0 || r.Score < minScore {
+				minScore = r.Score
+			}
+			if i == 0 || r.Score > maxScore {
+				maxScore = r.Score
+			}
+		}
+
 		now := time.Now().UTC()
 		for _, r := range hits {
+			relevance := 1.0
+			if maxScore > minScore {
+				relevance = (r.Score - minScore) / (maxScore - minScore)
+			}
 			ageDays := now.Sub(r.Document.UpdatedAt).Hours() / 24.0
 			hitNorm := float64(r.Document.Hits) / 100.0
 			if hitNorm > 1.0 {
 				hitNorm = 1.0
 			}
-			score := 0.6*r.Score + 0.3*(1.0/(ageDays+1.0)) + 0.1*hitNorm
+			score := 0.7*relevance + 0.15*(1.0/(ageDays+1.0)) + 0.1*hitNorm
 			doc := r.Document
 			doc.Content = contentByID[doc.ID]
 			searchResults = append(searchResults, MemoryResult{
@@ -496,18 +523,47 @@ func (s *KBStore) GetMemoriesForInjection(ctx context.Context, query string, lim
 	// Enforce character budget when maxChars > 0.
 	if maxChars > 0 {
 		total := 0
-		cutoff := len(merged)
-		for i, r := range merged {
-			total += len(r.Document.Content)
-			if total > maxChars {
-				cutoff = i
-				break
+		kept := merged[:0:0]
+		for _, r := range merged {
+			n := renderedMemoryLen(r.Document)
+			if total+n > maxChars {
+				continue // skip an oversized item, keep looking for smaller ones
 			}
+			total += n
+			kept = append(kept, r)
 		}
-		merged = merged[:cutoff]
+		merged = kept
 	}
 
 	return merged, nil
+}
+
+// memoryLineMaxRunes mirrors the cap applied by the injected line renderer
+// (rag.formatMemoryLine), which truncates content to ~200 runes.
+const memoryLineMaxRunes = 200
+
+// renderedMemoryLen estimates the size of the line actually injected for a
+// memory: content capped at memoryLineMaxRunes plus the key prefix and
+// annotation overhead.
+func renderedMemoryLen(d Document) int {
+	n := utf8.RuneCountInString(d.Content)
+	if n > memoryLineMaxRunes {
+		n = memoryLineMaxRunes
+	}
+	if d.MemoryKey != "" {
+		n += len(d.MemoryKey) + 8
+	}
+	if d.MemoryScope != "" {
+		n += len(d.MemoryScope) + 10
+	}
+	return n
+}
+
+// isRealMemory reports whether a document was written through the memory
+// subsystem (remember / kb_add_document with a key) rather than merely being
+// tagged "memory": it has a memory key or lives under the memory/ path.
+func isRealMemory(d Document) bool {
+	return d.MemoryKey != "" || strings.HasPrefix(d.FilePath, "memory/")
 }
 
 // memory_scope and source are NOT NULL DEFAULT '' (20260611000001_add_kb_memory.sql),

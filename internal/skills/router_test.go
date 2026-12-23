@@ -30,3 +30,15 @@ func TestMatchSkillToPromptSkipsDisabledOrEmptySkills(t *testing.T) {
 		t.Fatalf("expected disabled skill to never match")
 	}
 }
+
+func TestMatchSkillToPromptUsesWordBoundaries(t *testing.T) {
+	t.Parallel()
+
+	md := SkillMetadata{Name: "testing", WhenToUse: "test, lint"}
+	if MatchSkillToPrompt(md, "show me the latest version, it's a splinter") {
+		t.Fatalf("substring must not match")
+	}
+	if !MatchSkillToPrompt(md, "please run the test suite") {
+		t.Fatalf("whole word must match")
+	}
+}

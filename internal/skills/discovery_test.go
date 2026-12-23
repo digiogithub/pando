@@ -17,6 +17,7 @@ func TestDiscoveryPaths(t *testing.T) {
 	want := []string{
 		filepath.Join(home, ".pando", "skills"),
 		filepath.Join(workDir, ".pando", "skills"),
+		filepath.Join(workDir, ".agents", "skills"),
 		filepath.Join(home, ".claude", "skills"),
 		filepath.Join(workDir, ".claude", "skills"),
 	}

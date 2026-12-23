@@ -257,3 +257,11 @@ func mustRead(t *testing.T, p string) []byte {
 	}
 	return b
 }
+
+func TestClassifyAcceptsRepoAgentsSkills(t *testing.T) {
+	e := newPropEnv(t)
+	p := writeSkill(t, filepath.Join(e.work, ".agents", "skills"), "repo-skill", "", "body\n")
+	if _, err := e.m.Classify(p); err != nil {
+		t.Fatalf("Classify(.agents/skills) = %v", err)
+	}
+}

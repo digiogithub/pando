@@ -228,6 +228,8 @@ func (m *ProposalManager) Classify(skillPath string) (string, error) {
 		root, owner = m.projectRoot(), m.projectRoot()
 	case m.WorkDir != "" && within(skillPath, filepath.Join(m.WorkDir, ".claude", "skills")):
 		root, owner = m.projectRoot(), filepath.Join(m.WorkDir, ".claude", "skills")
+	case m.WorkDir != "" && within(skillPath, filepath.Join(m.WorkDir, AgentsSkillsDir)):
+		root, owner = m.projectRoot(), filepath.Join(m.WorkDir, AgentsSkillsDir)
 	case within(skillPath, m.globalRoot()):
 		root, owner = m.globalRoot(), m.globalRoot()
 	default:

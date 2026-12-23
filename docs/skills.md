@@ -1,7 +1,7 @@
 # SKILL.md skills: loading, usage and reviewable patches
 
 Pando discovers `SKILL.md` skills (Claude-compatible) from, highest precedence first:
-`~/.pando/skills`, `<project>/.pando/skills`, `~/.claude/skills`, `<project>/.claude/skills`
+`~/.pando/skills`, `<project>/.pando/skills`, `<project>/.agents/skills`, `~/.claude/skills`, `<project>/.claude/skills`
 and any `skills.paths` entries of the configuration.
 
 ## How a skill is loaded
@@ -13,7 +13,7 @@ and any `skills.paths` entries of the configuration.
   registered once when the agent is built, only for the coder and task agents and only when at
   least one model-invocable skill exists, so the tool list stays stable for prompt caching.
   Results are capped at 64 KB.
-- **Keyword auto-activation**: skills with `when-to-use` are still injected automatically when
+- **Keyword auto-activation**: skills with `when-to-use` (or `when_to_use`; whole-word matching) are still injected automatically when
   the prompt matches (source `auto`).
 
 ## Usage tracking
@@ -43,7 +43,7 @@ pando skills rollback <ledger-id>           # restore the previous content byte 
 ```
 
 Proposals are files: `<project>/.pando/skills/proposals/<id>.md` for project skills
-(`.pando/skills` and `.claude/skills`) and `~/.pando/skills/proposals/<id>.md` for global
+(`.pando/skills`, `.agents/skills` and `.claude/skills`) and `~/.pando/skills/proposals/<id>.md` for global
 `~/.pando/skills` skills. The frontmatter holds the exact `old_string`/`new_string`, the
 `base_sha256` of the skill, origin, source session and model; the body is the diff. Every apply or
 rollback is appended to `.ledger.jsonl` next to the proposals directory, with the previous

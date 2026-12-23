@@ -46,3 +46,19 @@ Second paragraph here.
 		t.Fatalf("unexpected instructions %q", skill.Instructions)
 	}
 }
+
+func TestParseSkillContentWhenToUseUnderscoreAlias(t *testing.T) {
+	t.Parallel()
+
+	s, err := ParseSkillContent("---\nname: a\nwhen_to_use: deploy app\n---\nbody\n", "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Metadata.WhenToUse != "deploy app" {
+		t.Fatalf("WhenToUse = %q", s.Metadata.WhenToUse)
+	}
+	s, _ = ParseSkillContent("---\nname: a\nwhen-to-use: hyphen\nwhen_to_use: under\n---\nbody\n", "a")
+	if s.Metadata.WhenToUse != "hyphen" {
+		t.Fatalf("hyphen form must win, got %q", s.Metadata.WhenToUse)
+	}
+}

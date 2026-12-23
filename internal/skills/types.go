@@ -8,15 +8,17 @@ import (
 )
 
 type SkillMetadata struct {
-	Name                   string `yaml:"name"`
-	Description            string `yaml:"description"`
-	Version                string `yaml:"version"`
-	Author                 string `yaml:"author"`
-	License                string `yaml:"license"`
-	Compatibility          string `yaml:"compatibility"`
-	AllowedTools           string `yaml:"allowed-tools"`
-	UserInvocable          bool   `yaml:"user-invocable"`
-	WhenToUse              string `yaml:"when-to-use"`
+	Name          string `yaml:"name"`
+	Description   string `yaml:"description"`
+	Version       string `yaml:"version"`
+	Author        string `yaml:"author"`
+	License       string `yaml:"license"`
+	Compatibility string `yaml:"compatibility"`
+	AllowedTools  string `yaml:"allowed-tools"`
+	UserInvocable bool   `yaml:"user-invocable"`
+	WhenToUse     string `yaml:"when-to-use"`
+	// WhenToUseAlt accepts the Claude Code spelling `when_to_use`.
+	WhenToUseAlt           string `yaml:"when_to_use"`
 	WhenNotToUse           string `yaml:"when-not-to-use"`
 	DisableModelInvocation bool   `yaml:"disable-model-invocation"`
 	// Locked marks a skill that skill-patch proposals must never target.

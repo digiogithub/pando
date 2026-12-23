@@ -52,6 +52,9 @@ func ParseSkillContent(content, defaultName string) (*Skill, error) {
 		}
 	}
 
+	if metadata.WhenToUse == "" {
+		metadata.WhenToUse = metadata.WhenToUseAlt
+	}
 	instructions := strings.TrimSpace(body)
 	if metadata.Name == "" {
 		metadata.Name = defaultName
