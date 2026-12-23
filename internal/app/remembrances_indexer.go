@@ -417,8 +417,10 @@ func extractMessageSearchParts(msg message.Message) []string {
 const sessionHistoryWarmDelay = 20 * time.Second
 
 // initSessionHistorySemantic gives session_history hybrid ranking: it attaches
-// a message-aligned semantic index, backed by the remembrances document
-// embedder, to the process-wide history searcher. Embedding stays lazy (a
+// a message-aligned semantic index to the process-wide history searcher. The
+// index uses the remembrances document embedder unless sessionSearch selects
+// another model (for example a multilingual one), in which case a dedicated
+// embedder is built for session search only. Embedding stays lazy (a
 // session is embedded on its first semantic search); afterwards the session's
 // new messages are embedded in the background once it has been quiet for
 // sessionHistoryWarmDelay, so the next search finds the vectors ready.
@@ -426,7 +428,19 @@ func (app *App) initSessionHistorySemantic(ctx context.Context, svc *rag.Remembr
 	if svc == nil || cfg == nil {
 		return
 	}
-	emb := svc.DocumentEmbedder()
+	var ss config.SessionSearchConfig
+	if appCfg := config.Get(); appCfg != nil {
+		ss = appCfg.SessionSearch
+	}
+	if !ss.SemanticEnabled() {
+		logging.Info("session_history: semantic ranking disabled (sessionSearch.semantic=false)")
+		return
+	}
+	emb, modelID, err := sessionHistoryEmbedder(svc, cfg, ss)
+	if err != nil {
+		logging.Warn("session_history: cannot create the session search embedder, lexical only", "error", err)
+		return
+	}
 	if emb == nil {
 		return
 	}
@@ -440,7 +454,7 @@ func (app *App) initSessionHistorySemantic(ctx context.Context, svc *rag.Remembr
 	app.cancelFuncsMutex.Unlock()
 
 	idx := sessionhistory.NewSemanticIndex(subCtx, app.rwConn, emb, sessionhistory.SemanticConfig{
-		Model: sessionHistoryEmbeddingModel(cfg),
+		Model: modelID,
 	})
 	searcher.SetSemantic(idx)
 	logging.Info("session_history: hybrid ranking enabled", "model", idx.Model())
@@ -476,13 +490,36 @@ func (app *App) initSessionHistorySemantic(ctx context.Context, svc *rag.Remembr
 	}()
 }
 
-// sessionHistoryEmbeddingModel identifies the document embedder; vectors of
-// another identity are re-embedded.
-func sessionHistoryEmbeddingModel(cfg *config.RemembrancesConfig) string {
-	provider := strings.ToLower(strings.TrimSpace(cfg.DocumentEmbeddingProvider))
-	model := strings.TrimSpace(cfg.DocumentEmbeddingModel)
-	if model == "" {
-		model = embeddings.GetDefaultModel(provider)
+// sessionHistoryEmbeddingModel identifies the session search embedder
+// (provider/model) for a remembrances config and the sessionSearch block;
+// vectors of another identity are ignored and re-embedded lazily.
+func sessionHistoryEmbeddingModel(cfg *config.RemembrancesConfig, ss config.SessionSearchConfig) string {
+	settings, _ := ss.ResolveEmbedder(*cfg, embeddings.GetDefaultModel)
+	return settings.ID()
+}
+
+// newSessionSearchEmbedder builds a dedicated session search embedder; tests
+// replace it.
+var newSessionSearchEmbedder = rag.NewEmbedderFromSettings
+
+// sessionHistoryEmbedder returns the embedder for session search and its model
+// identity: the remembrances document embedder when sessionSearch does not
+// pick another model, else a dedicated one.
+func sessionHistoryEmbedder(svc *rag.RemembrancesService, cfg *config.RemembrancesConfig, ss config.SessionSearchConfig) (sessionhistory.Embedder, string, error) {
+	settings, shared := ss.ResolveEmbedder(*cfg, embeddings.GetDefaultModel)
+	if shared {
+		doc := svc.DocumentEmbedder()
+		if doc == nil {
+			return nil, "", nil
+		}
+		return doc, settings.ID(), nil
 	}
-	return provider + "/" + model
+	emb, err := newSessionSearchEmbedder(settings)
+	if err != nil {
+		return nil, "", fmt.Errorf("%s: %w", settings.ID(), err)
+	}
+	if emb == nil {
+		return nil, "", nil
+	}
+	return emb, settings.ID(), nil
 }

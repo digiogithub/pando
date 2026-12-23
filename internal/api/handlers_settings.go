@@ -54,6 +54,10 @@ type SettingsResponse struct {
 	// CavemanDefaultMode is the global output-brevity default ("" = off, or
 	// lite|full|ultra). Sessions that ran /caveman keep their own choice.
 	CavemanDefaultMode string `json:"caveman_default_mode"`
+	// SessionSearchEmbeddingModel is sessionSearch.embeddingModel: the
+	// embedding model of session_history's semantic leg ("" = the remembrances
+	// document model). Applies on restart.
+	SessionSearchEmbeddingModel string `json:"session_search_embedding_model"`
 
 	// Telemetry: opt-in remote logs/diagnostics shipping to Better Stack. Off
 	// by default and GLOBAL-only (see internal/config.TelemetryConfig).
@@ -133,6 +137,9 @@ type SettingsUpdateRequest struct {
 	JudgeModel                 *string `json:"judge_model,omitempty"`
 	OutputFilterEnabled        *bool   `json:"output_filter_enabled,omitempty"`
 	CavemanDefaultMode         *string `json:"caveman_default_mode,omitempty"`
+	// SessionSearchEmbeddingModel sets sessionSearch.embeddingModel ("" =
+	// reuse the remembrances document model). Applies on restart.
+	SessionSearchEmbeddingModel *string `json:"session_search_embedding_model,omitempty"`
 
 	// TelemetryEnabled toggles opt-in remote logs/diagnostics shipping.
 	// Rejected (config untouched) when internal/telemetry.Available() is
@@ -216,30 +223,31 @@ func buildSettingsResponse() (*SettingsResponse, error) {
 	}
 
 	return &SettingsResponse{
-		HomeDirectory:              homeDir,
-		WorkingDirectory:           cfg.WorkingDir,
-		DefaultModel:               defaultModel,
-		DefaultProvider:            defaultProvider,
-		Theme:                      cfg.TUI.Theme,
-		Debug:                      cfg.Debug,
-		LogFile:                    cfg.LogFile,
-		AutoCompact:                cfg.AutoCompact,
-		ContextStrategy:            config.ResolveContextStrategy(cfg.ContextStrategy, config.Agent{}),
-		ContextBudgetTokens:        config.ResolveContextBudgetTokens(cfg.ContextBudgetTokens, config.Agent{}),
-		ToolResultClearing:         config.ResolveToolResultClearing(cfg.ToolResultClearing, config.Agent{}),
-		SkillsEnabled:              cfg.Skills.Enabled,
-		DataDirectory:              cfg.Data.Directory,
-		ShowHiddenFiles:            cfg.TUI.ShowHiddenFiles,
-		NerdFonts:                  cfg.NerdFontsEnabled(),
-		DesktopTrayOnMinimizeClose: cfg.Desktop.TrayOnMinimizeClose,
-		LLMCacheEnabled:            cfg.LLMCache.Enabled,
-		ModelsDevEnabled:           cfg.ModelsDev.Enabled,
-		ImageAutoResize:            cfg.Image.AutoResize,
-		ImageUseFilesAPI:           cfg.Image.UseFilesAPI,
-		EvaluatorEnabled:           cfg.Evaluator.Enabled,
-		JudgeModel:                 string(cfg.Evaluator.Model),
-		OutputFilterEnabled:        !cfg.Bash.OutputFilterDisabled,
-		CavemanDefaultMode:         cfg.CavemanDefaultMode(),
+		HomeDirectory:               homeDir,
+		WorkingDirectory:            cfg.WorkingDir,
+		DefaultModel:                defaultModel,
+		DefaultProvider:             defaultProvider,
+		Theme:                       cfg.TUI.Theme,
+		Debug:                       cfg.Debug,
+		LogFile:                     cfg.LogFile,
+		AutoCompact:                 cfg.AutoCompact,
+		ContextStrategy:             config.ResolveContextStrategy(cfg.ContextStrategy, config.Agent{}),
+		ContextBudgetTokens:         config.ResolveContextBudgetTokens(cfg.ContextBudgetTokens, config.Agent{}),
+		ToolResultClearing:          config.ResolveToolResultClearing(cfg.ToolResultClearing, config.Agent{}),
+		SkillsEnabled:               cfg.Skills.Enabled,
+		DataDirectory:               cfg.Data.Directory,
+		ShowHiddenFiles:             cfg.TUI.ShowHiddenFiles,
+		NerdFonts:                   cfg.NerdFontsEnabled(),
+		DesktopTrayOnMinimizeClose:  cfg.Desktop.TrayOnMinimizeClose,
+		LLMCacheEnabled:             cfg.LLMCache.Enabled,
+		ModelsDevEnabled:            cfg.ModelsDev.Enabled,
+		ImageAutoResize:             cfg.Image.AutoResize,
+		ImageUseFilesAPI:            cfg.Image.UseFilesAPI,
+		EvaluatorEnabled:            cfg.Evaluator.Enabled,
+		JudgeModel:                  string(cfg.Evaluator.Model),
+		OutputFilterEnabled:         !cfg.Bash.OutputFilterDisabled,
+		CavemanDefaultMode:          cfg.CavemanDefaultMode(),
+		SessionSearchEmbeddingModel: cfg.SessionSearch.EmbeddingModel,
 
 		TelemetryEnabled:   cfg.Telemetry.Enabled,
 		TelemetryDebugID:   config.TelemetryDebugIDDisplay(),
@@ -550,6 +558,13 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		bashCfg.OutputFilterDisabled = !*req.OutputFilterEnabled
 		if err := config.UpdateBash(bashCfg); err != nil {
 			writeConfigError(w, http.StatusInternalServerError, "failed to update output filter setting", err)
+			return
+		}
+	}
+
+	if req.SessionSearchEmbeddingModel != nil {
+		if err := config.UpdateSessionSearchEmbeddingModel(*req.SessionSearchEmbeddingModel); err != nil {
+			writeConfigError(w, http.StatusInternalServerError, "failed to update session search embedding model", err)
 			return
 		}
 	}

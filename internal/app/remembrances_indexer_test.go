@@ -20,6 +20,7 @@ import (
 	"github.com/digiogithub/pando/internal/rag/embeddings"
 	"github.com/digiogithub/pando/internal/rag/events"
 	"github.com/digiogithub/pando/internal/session"
+	sessionhistory "github.com/digiogithub/pando/internal/session/history"
 
 	_ "github.com/digiogithub/pando/internal/db"
 )
@@ -329,9 +330,64 @@ func TestSessionHistoryEmbeddingModel(t *testing.T) {
 		{"openai-compatible", " bge-m3 ", "openai-compatible/bge-m3"},
 	}
 	for _, c := range cases {
-		got := sessionHistoryEmbeddingModel(&config.RemembrancesConfig{DocumentEmbeddingProvider: c.provider, DocumentEmbeddingModel: c.model})
+		got := sessionHistoryEmbeddingModel(&config.RemembrancesConfig{DocumentEmbeddingProvider: c.provider, DocumentEmbeddingModel: c.model}, config.SessionSearchConfig{})
 		if got != c.want {
 			t.Errorf("%s/%s: got %q, want %q", c.provider, c.model, got, c.want)
 		}
 	}
 }
+
+// TestSessionHistoryEmbedderSelection: without sessionSearch the remembrances
+// document embedder instance is reused; with sessionSearch.embeddingModel a
+// dedicated embedder is built and the stored model id changes, so the index
+// re-embeds instead of mixing vectors.
+func TestSessionHistoryEmbedderSelection(t *testing.T) {
+	rem := &config.RemembrancesConfig{DocumentEmbeddingProvider: "ollama", DocumentEmbeddingModel: "nomic-embed-text", DocumentEmbeddingBaseURL: "http://gpu:11434"}
+	svc := &rag.RemembrancesService{}
+	doc := &stubSessionEmbedder{name: "doc"}
+	svc.SetDocumentEmbedder(doc)
+
+	var built []config.EmbedderSettings
+	orig := newSessionSearchEmbedder
+	newSessionSearchEmbedder = func(s config.EmbedderSettings) (embeddings.Embedder, error) {
+		built = append(built, s)
+		return &stubSessionEmbedder{name: s.Model}, nil
+	}
+	t.Cleanup(func() { newSessionSearchEmbedder = orig })
+
+	emb, id, err := sessionHistoryEmbedder(svc, rem, config.SessionSearchConfig{})
+	if err != nil || emb != sessionhistoryEmbedder(doc) || id != "ollama/nomic-embed-text" || len(built) != 0 {
+		t.Fatalf("default: emb=%v id=%q err=%v built=%v", emb, id, err, built)
+	}
+	// Naming the same model explicitly is still the shared embedder.
+	if emb, _, _ = sessionHistoryEmbedder(svc, rem, config.SessionSearchConfig{EmbeddingModel: "nomic-embed-text"}); emb != sessionhistoryEmbedder(doc) || len(built) != 0 {
+		t.Fatal("same model should reuse the document embedder")
+	}
+
+	emb, id, err = sessionHistoryEmbedder(svc, rem, config.SessionSearchConfig{EmbeddingModel: "bge-m3"})
+	if err != nil || id != "ollama/bge-m3" || len(built) != 1 {
+		t.Fatalf("multilingual: id=%q err=%v built=%v", id, err, built)
+	}
+	if got := built[0]; got.Provider != "ollama" || got.Model != "bge-m3" || got.BaseURL != "http://gpu:11434" {
+		t.Fatalf("dedicated settings must inherit the ollama URL: %+v", got)
+	}
+	if emb.(*stubSessionEmbedder).name != "bge-m3" {
+		t.Fatalf("wrong embedder: %v", emb)
+	}
+}
+
+type stubSessionEmbedder struct{ name string }
+
+func (s *stubSessionEmbedder) EmbedDocuments(_ context.Context, texts []string) ([][]float32, error) {
+	out := make([][]float32, len(texts))
+	for i := range out {
+		out[i] = []float32{1}
+	}
+	return out, nil
+}
+func (s *stubSessionEmbedder) EmbedQuery(context.Context, string) ([]float32, error) {
+	return []float32{1}, nil
+}
+func (s *stubSessionEmbedder) Dimension() int { return 1 }
+
+func sessionhistoryEmbedder(e embeddings.Embedder) sessionhistory.Embedder { return e }

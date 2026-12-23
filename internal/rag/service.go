@@ -163,3 +163,13 @@ func resolveProviderCredentials(provider string) (apiKey, baseURL string) {
 	}
 	return "", ""
 }
+
+// NewEmbedderFromSettings builds an embedder from resolved settings the way
+// NewRemembrancesService builds the document embedder: provider credentials
+// and base URL come from the app config unless the settings carry their own
+// (openai-compatible, or an ollama base URL override). Session search uses it
+// for its own embedding model (config.SessionSearchConfig).
+func NewEmbedderFromSettings(s config.EmbedderSettings) (embeddings.Embedder, error) {
+	apiKey, baseURL := resolveEmbedderCredentials(s.Provider, s.APIKey, s.BaseURL)
+	return embeddings.NewEmbedder(s.Provider, s.Model, apiKey, baseURL)
+}

@@ -347,3 +347,87 @@ func TestChunkSpans(t *testing.T) {
 		t.Fatal("empty input")
 	}
 }
+
+// failAfterEmbedder embeds `left` texts, then fails, to leave a session half
+// re-embedded.
+type failAfterEmbedder struct {
+	*bowEmbedder
+	left atomic.Int64
+}
+
+func (e *failAfterEmbedder) EmbedDocuments(ctx context.Context, texts []string) ([][]float32, error) {
+	if e.left.Add(-int64(len(texts))) < 0 {
+		return nil, errors.New("embedding backend unavailable")
+	}
+	return e.bowEmbedder.EmbedDocuments(ctx, texts)
+}
+
+// TestSemanticModelSwitchLazyNoMix: switching the session search model (the
+// sessionSearch.embeddingModel option) embeds nothing until the session is
+// searched; a half re-embedded session is searched with vectors of the new
+// model only (the SQL filter), and the next pass finishes the switch, reusing
+// what the interrupted pass already wrote.
+func TestSemanticModelSwitchLazyNoMix(t *testing.T) {
+	conn := openDB(t, 0)
+	ctx := context.Background()
+	newSession(t, conn, "s1")
+	for i, txt := range []string{"deploy the parser", "the parser is deployed", "rollback the lexer", "lexer rolled back"} {
+		addMsg(t, conn, "s1", "m"+string(rune('1'+i)), "user", textParts(txt), int64(10+i))
+	}
+	old := NewSemanticIndex(ctx, conn, &bowEmbedder{}, SemanticConfig{Model: "ollama/nomic-embed-text"})
+	if _, err := old.Sync(ctx, "s1"); err != nil {
+		t.Fatal(err)
+	}
+	s := NewSQLiteSearcher(conn)
+
+	// New model: nothing is embedded until a search asks for it.
+	newEmb := &failAfterEmbedder{bowEmbedder: &bowEmbedder{}}
+	newEmb.left.Store(2)
+	idx := NewSemanticIndex(ctx, conn, newEmb, SemanticConfig{Model: "ollama/bge-m3", BatchSize: 1})
+	time.Sleep(20 * time.Millisecond)
+	if newEmb.docs.Load() != 0 || countRows(t, s, `SELECT COUNT(*) FROM message_embeddings WHERE model = 'ollama/bge-m3'`) != 0 {
+		t.Fatal("switching the model embedded eagerly")
+	}
+	if done, _ := idx.Progress(ctx, "s1"); done != 0 {
+		t.Fatalf("progress counts old-model vectors: %d", done)
+	}
+
+	// Interrupted pass: two messages carry the new model, two the old one.
+	if _, err := idx.Sync(ctx, "s1"); err == nil {
+		t.Fatal("expected the backend failure")
+	}
+	if n := countRows(t, s, `SELECT COUNT(*) FROM message_embeddings WHERE model = 'ollama/bge-m3'`); n != 2 {
+		t.Fatalf("new-model rows after interruption: %d", n)
+	}
+	if n := countRows(t, s, `SELECT COUNT(*) FROM message_embeddings WHERE model = 'ollama/nomic-embed-text'`); n != 2 {
+		t.Fatalf("old-model rows after interruption: %d", n)
+	}
+	q, _ := newEmb.EmbedQuery(ctx, "lexer")
+	hits, err := idx.search(ctx, "s1", q, vecFilter{roles: []string{"user"}}, 10)
+	if err != nil || len(hits) != 2 {
+		t.Fatalf("search must see only new-model vectors: %+v %v", hits, err)
+	}
+	for _, h := range hits {
+		if h.messageID != "m1" && h.messageID != "m2" {
+			t.Fatalf("old-model vector used: %s", h.messageID)
+		}
+	}
+	// A wrong-dimension query matches nothing rather than mixing.
+	if hits, _ := idx.search(ctx, "s1", q[:64], vecFilter{roles: []string{"user"}}, 10); len(hits) != 0 {
+		t.Fatalf("dimension filter: %+v", hits)
+	}
+
+	// Next pass completes the switch and reuses the two vectors already written.
+	newEmb.left.Store(100)
+	before := newEmb.docs.Load()
+	st, err := idx.Sync(ctx, "s1")
+	if err != nil || newEmb.docs.Load()-before != 2 || st.Reused != 0 {
+		t.Fatalf("resume: %+v %v (embedded %d)", st, err, newEmb.docs.Load()-before)
+	}
+	if n := countRows(t, s, `SELECT COUNT(*) FROM message_embeddings WHERE model <> 'ollama/bge-m3'`); n != 0 {
+		t.Fatalf("old-model rows left: %d", n)
+	}
+	if done, _ := idx.Progress(ctx, "s1"); done != 4 {
+		t.Fatalf("progress %d", done)
+	}
+}

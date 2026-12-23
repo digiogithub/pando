@@ -1645,8 +1645,10 @@ type Config struct {
 	// SessionCron gates the session-scoped scheduler (cron_create & co, /loop).
 	SessionCron SessionCronConfig `json:"sessionCron,omitempty" toml:"SessionCron"`
 	// Voice configures the "voice" chat request profile.
-	Voice             VoiceConfig             `json:"voice,omitempty" toml:"Voice"`
-	Remembrances      RemembrancesConfig      `json:"remembrances,omitempty"`
+	Voice        VoiceConfig        `json:"voice,omitempty" toml:"Voice"`
+	Remembrances RemembrancesConfig `json:"remembrances,omitempty"`
+	// SessionSearch configures session_history's semantic leg (see session_search.go).
+	SessionSearch     SessionSearchConfig     `json:"sessionSearch,omitempty" toml:"SessionSearch"`
 	Server            APIServerConfig         `json:"server,omitempty"`
 	Lua               LuaConfig               `json:"lua,omitempty"`
 	MCPGateway        MCPGatewayConfig        `json:"mcpGateway,omitempty"`

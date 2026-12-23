@@ -128,6 +128,23 @@ Both can be changed from **Settings > General** in the TUI or with `PUT /api/v1/
 (`providerAccounts[].anthropicContextManagement`) stays off by default; client-side clearing
 supersedes it.
 
+## Session search embedding model (`sessionSearch`)
+
+`session_history` ranks hybrid (lexical + vectors) when remembrances is enabled, using
+the remembrances document embedder (`nomic-embed-text` by default, English-only). To use
+another model for session search only, for example a multilingual one so a Spanish query
+finds an English message:
+
+```json
+{ "sessionSearch": { "embeddingModel": "bge-m3" } }
+```
+
+`embeddingProvider`, `embeddingBaseURL` and `embeddingAPIKey` default to the remembrances
+document settings; `semantic: false` makes session search lexical only. Also exposed as
+`session_search_embedding_model` in `GET/PUT /api/v1/settings`. Applies on restart;
+sessions are re-embedded lazily on their next search and vectors of different models are
+never mixed. Size, speed and scorecards: [session-history.md](session-history.md).
+
 ## Provider accounts
 
 `providerAccounts` (TOML: `[[providerAccounts]]`) declares named provider accounts. Each has an
