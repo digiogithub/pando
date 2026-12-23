@@ -98,21 +98,15 @@ func (e *editTool) Run(ctx context.Context, call ToolCall) (ToolResponse, error)
 	var response ToolResponse
 	var err error
 
-	if params.OldString == "" {
+	// Exactly one operation runs: create, delete or replace.
+	switch {
+	case params.OldString == "":
 		response, err = e.createNewFile(ctx, params.FilePath, params.NewString)
-		if err != nil {
-			return response, err
-		}
-	}
-
-	if params.NewString == "" {
+	case params.NewString == "":
 		response, err = e.deleteContent(ctx, params.FilePath, params.OldString)
-		if err != nil {
-			return response, err
-		}
+	default:
+		response, err = e.replaceContent(ctx, params.FilePath, params.OldString, params.NewString)
 	}
-
-	response, err = e.replaceContent(ctx, params.FilePath, params.OldString, params.NewString)
 	if err != nil {
 		return response, err
 	}
@@ -250,12 +244,9 @@ func (e *editTool) deleteContent(ctx context.Context, filePath, oldString string
 
 	oldContent := string(content)
 
-	newContent, strategyUsed, ok := matchAndReplace(oldContent, oldString, "")
-	if !ok {
-		return NewTextErrorResponse("old_string not found in file. Make sure it matches the file contents (including whitespace and line breaks). Tip: include more context lines to help identify the exact location."), nil
-	}
-	if strategyUsed != "exact" {
-		logging.Debug("edit used fuzzy strategy for delete", "strategy", strategyUsed, "file", filePath)
+	newContent, errResp, failed := resolveEditMatch(oldContent, oldString, "", filePath)
+	if failed {
+		return errResp, nil
 	}
 
 	sessionID, messageID := GetContextValues(ctx)
@@ -303,15 +294,14 @@ func (e *editTool) deleteContent(ctx context.Context, filePath, oldString string
 			if _, err = e.files.Create(ctx, sessionID, filePath, oldContent); err != nil {
 				return fmt.Errorf("error creating file history: %w", err)
 			}
-		}
-		if file.Content != oldContent {
+		} else if file.Content != oldContent {
 			// User manually changed the content — store an intermediate version
 			if _, err = e.files.CreateVersion(ctx, sessionID, filePath, oldContent); err != nil {
 				logging.Debug("Error creating file history version", "error", err)
 			}
 		}
 		// Store the new version
-		if _, err = e.files.CreateVersion(ctx, sessionID, filePath, ""); err != nil {
+		if _, err = e.files.CreateVersion(ctx, sessionID, filePath, newContent); err != nil {
 			logging.Debug("Error creating file history version", "error", err)
 		}
 
@@ -368,12 +358,9 @@ func (e *editTool) replaceContent(ctx context.Context, filePath, oldString, newS
 
 	oldContent := string(content)
 
-	newContent, strategyUsed, ok := matchAndReplace(oldContent, oldString, newString)
-	if !ok {
-		return NewTextErrorResponse("old_string not found in file. Make sure it matches the file contents (including whitespace and line breaks). Tip: include more context lines to help identify the exact location."), nil
-	}
-	if strategyUsed != "exact" {
-		logging.Debug("edit used fuzzy strategy", "strategy", strategyUsed, "file", filePath)
+	newContent, errResp, failed := resolveEditMatch(oldContent, oldString, newString, filePath)
+	if failed {
+		return errResp, nil
 	}
 
 	if oldContent == newContent {
@@ -422,8 +409,7 @@ func (e *editTool) replaceContent(ctx context.Context, filePath, oldString, newS
 			if _, err = e.files.Create(ctx, sessionID, filePath, oldContent); err != nil {
 				return fmt.Errorf("error creating file history: %w", err)
 			}
-		}
-		if file.Content != oldContent {
+		} else if file.Content != oldContent {
 			// User manually changed the content — store an intermediate version
 			if _, err = e.files.CreateVersion(ctx, sessionID, filePath, oldContent); err != nil {
 				logging.Debug("Error creating file history version", "error", err)
@@ -452,15 +438,19 @@ func (e *editTool) replaceContent(ctx context.Context, filePath, oldString, newS
 		}), nil
 }
 
-// matchAndReplace tries to find oldString in content and replace it with newString
-// using a cascade of increasingly flexible strategies.
-// Returns (newContent, strategyUsed, true) on success, or ("", "", false) on failure.
-func matchAndReplace(content, oldString, newString string) (string, string, bool) {
-	strategies := defaultStrategies()
-	for _, s := range strategies {
-		if result, ok := s.Apply(content, oldString, newString); ok {
-			return result, s.Name(), true
-		}
+// resolveEditMatch locates oldString in content and returns the edited
+// content. On failure it returns the error response to send to the model and
+// failed=true: "not found" and "ambiguous" are reported distinctly.
+func resolveEditMatch(content, oldString, newString, filePath string) (string, ToolResponse, bool) {
+	m := matchAndReplace(content, oldString, newString)
+	switch {
+	case m.count == 0:
+		return "", NewTextErrorResponse("old_string not found in file. Make sure it matches the file contents (including whitespace and line breaks). Tip: include more context lines to help identify the exact location."), true
+	case m.count > 1:
+		return "", NewTextErrorResponse(ambiguousMatchMessage(m)), true
 	}
-	return "", "", false
+	if m.strategy != "exact" {
+		logging.Debug("edit used fuzzy strategy", "strategy", m.strategy, "file", filePath)
+	}
+	return m.content, ToolResponse{}, false
 }
