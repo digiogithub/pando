@@ -32,7 +32,7 @@ var goldenCases = []goldenCase{
 	{"copilot_claude-sonnet-5-5", models.ProviderCopilot, "claude-sonnet-5-5", "providers/anthropic/claude-5"},
 	{"copilot_gpt-5.4", models.ProviderCopilot, "gpt-5.4", "providers/openai/gpt-5"},
 	{"gemini_gemini-3-pro", models.ProviderGemini, "gemini-3-pro", "providers/gemini/gemini-3"},
-	{"ollama_qwen", models.ProviderOllama, "qwen", "providers/ollama"},
+	{"ollama_qwen", models.ProviderOllama, "qwen", "providers/generic"},
 }
 
 func buildGolden(t *testing.T, c goldenCase) string {

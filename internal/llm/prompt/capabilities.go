@@ -43,7 +43,7 @@ func (d *CapabilityDetector) Detect() map[string]bool {
 		}
 	}
 
-	webSearchKeywords := []string{"brave_search", "perplexity_search", "exa_search", "web_search", "fetch"}
+	webSearchKeywords := []string{"brave_search", "perplexity_search", "exa_search", "web_search"}
 	codeIndexKeywords := []string{
 		"code_hybrid_search",
 		"code_find_symbol",

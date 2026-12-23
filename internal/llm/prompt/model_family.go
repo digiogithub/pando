@@ -69,20 +69,27 @@ func classifyByRules(rules []familyRule, model string) ModelFamily {
 // "claude-opus-4-5" are the same.
 var anthropicFamilyRules = []familyRule{
 	{substrings: []string{"claude-opus-5", "claude-sonnet-5", "claude-haiku-5", "claude-fable", "claude-mythos", "claude-5"}, family: FamilyClaude5},
-	{substrings: []string{"claude-opus-4", "claude-sonnet-4", "claude-haiku-4", "claude-4", "claude-3-7"}, family: FamilyClaude4},
-	{substrings: []string{"claude"}, family: FamilyClaude3},
+	{substrings: []string{"claude-opus-4", "claude-sonnet-4", "claude-haiku-4", "claude-4", "claude-3-7", "claude-sonnet-3-7"}, family: FamilyClaude4},
+	// Only known legacy generations map to the Claude 3 template.
+	{substrings: []string{"claude-3", "claude-2", "claude-instant", "claude-opus-3", "claude-sonnet-3", "claude-haiku-3"}, family: FamilyClaude3},
+	// Unknown future ids belong to the newest generation, not the oldest.
+	{substrings: []string{"claude"}, family: FamilyClaude5},
 }
 
 var openAIFamilyRules = []familyRule{
 	// o-series is matched by isOSeriesModel before this table.
 	{prefixes: []string{"gpt-6", "gpt-latest", "chatgpt-latest"}, family: FamilyGPT6},
 	{prefixes: []string{"gpt-5"}, family: FamilyGPT5},
-	{prefixes: []string{"gpt-"}, family: FamilyGPT},
+	{prefixes: []string{"gpt-4", "gpt-3", "gpt-oss", "chatgpt-4"}, family: FamilyGPT},
+	// Unknown future ids belong to the newest generation.
+	{prefixes: []string{"gpt-", "chatgpt-"}, family: FamilyGPT6},
 }
 
 var geminiFamilyRules = []familyRule{
 	{substrings: []string{"gemini-3"}, family: FamilyGemini3},
-	{substrings: []string{"gemini"}, family: FamilyGemini},
+	{substrings: []string{"gemini-1", "gemini-2", "gemini-pro", "gemini-flash"}, family: FamilyGemini},
+	// Unknown future ids belong to the newest generation.
+	{substrings: []string{"gemini"}, family: FamilyGemini3},
 }
 
 func normalizeModelID(model string) string {
@@ -115,11 +122,39 @@ func templateVendor(provider, model string) string {
 			return vendorAnthropic
 		case strings.Contains(m, "gemini"):
 			return vendorGemini
-		case isOSeriesModel(m) || strings.HasPrefix(m, "gpt-") || strings.HasPrefix(m, "chatgpt-"):
+		case isOpenAIModelID(m):
+			return vendorOpenAI
+		}
+	default:
+		// OpenRouter, xAI, Groq, Ollama, llama.cpp and OpenAI-compatible
+		// endpoints serve models of any vendor: classify by the model id.
+		switch {
+		case strings.Contains(m, "claude"):
+			return vendorAnthropic
+		case strings.Contains(m, "gemini"):
+			return vendorGemini
+		case isOpenAIModelID(modelBaseName(m)):
 			return vendorOpenAI
 		}
 	}
 	return ""
+}
+
+// modelBaseName strips an aggregator namespace ("openai/gpt-6" -> "gpt-6").
+func modelBaseName(m string) string {
+	if i := strings.LastIndex(m, "/"); i >= 0 {
+		return m[i+1:]
+	}
+	return m
+}
+
+// isOpenAIModelID reports whether a normalised model id names a hosted OpenAI
+// model (GPT, ChatGPT or o-series). Open-weight gpt-oss is excluded.
+func isOpenAIModelID(m string) bool {
+	if strings.HasPrefix(m, "gpt-oss") {
+		return false
+	}
+	return isOSeriesModel(m) || strings.HasPrefix(m, "gpt-") || strings.HasPrefix(m, "chatgpt-")
 }
 
 // ClassifyModelFamily determines the model family from the provider and model
@@ -132,6 +167,7 @@ func ClassifyModelFamily(provider, model string) ModelFamily {
 	case vendorAnthropic:
 		return classifyByRules(anthropicFamilyRules, m)
 	case vendorOpenAI:
+		m = modelBaseName(m)
 		if isOSeriesModel(m) {
 			return FamilyOSeries
 		}

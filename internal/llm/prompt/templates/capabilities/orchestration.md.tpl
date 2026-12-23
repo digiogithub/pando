@@ -7,12 +7,12 @@ When you do delegate, give each sub-agent a self-contained prompt with the goal,
 ## Engines and models
 | Engine | Model format | Examples |
 |--------|-------------|----------|
-| **pando** (default) | `provider.model` | `copilot.gpt-5.4`, `anthropic.claude-sonnet-4-5`, `google.gemini-2.5-pro` |
+| **pando** (default) | `provider.model` | `<provider>.<model id>`, using a model the user named |
 | **claude** | short name | `sonnet`, `opus`, `haiku` |
-| **copilot** | short name | `gpt-5.4`, `gpt-5-mini` |
-| **gemini** | short name | `gemini-2.5-pro`, `gemini-2.0-flash` |
-| **opencode** | short name | `gpt-5.4`, `claude-sonnet` |
-| **mistral** | short name | `mistral-large`, `codestral` |
+| **copilot** | short name | the engine's own model names |
+| **gemini** | short name | the engine's own model names |
+| **opencode** | short name | the engine's own model names |
+| **mistral** | short name | the engine's own model names |
 
 `engine=pando` runs another Pando instance as a CLI subprocess (it is not an ACP agent). A model name containing "copilot" only selects the Copilot provider inside Pando; it does not mean the copilot engine. Omit `model` to use the engine's default, and pass a model only when the user names one. Use the other engines only when their CLI features are needed.
 

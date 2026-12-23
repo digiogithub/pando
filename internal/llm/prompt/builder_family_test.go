@@ -154,3 +154,31 @@ func TestBuildPromptPassesModelToFamilyClassification(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, out, "Claude 5")
 }
+
+func TestUnknownModelUsesGenericTemplate(t *testing.T) {
+	data := &PromptData{Provider: "openrouter", Model: "qwen/qwen3-coder", ModelFamily: ClassifyModelFamily("openrouter", "qwen/qwen3-coder")}
+	b := NewPromptBuilder("coder", "openrouter", data, nil)
+	assert.Equal(t, "providers/generic", b.selectProvider(context.Background()))
+
+	data = &PromptData{Provider: "openrouter", Model: "anthropic/claude-opus-5-5", ModelFamily: ClassifyModelFamily("openrouter", "anthropic/claude-opus-5-5")}
+	b = NewPromptBuilder("coder", "openrouter", data, nil)
+	assert.Equal(t, "providers/anthropic/claude-5", b.selectProvider(context.Background()))
+}
+
+func TestUtilityAgentsGetMinimalPrompt(t *testing.T) {
+	for _, agent := range []string{"title", "summarizer", "persona-selector", "cli-assist"} {
+		data := &PromptData{
+			AgentName: agent, Provider: "openai", Model: "gpt-6.2", ModelFamily: FamilyGPT6,
+			WorkingDir: "/test", Platform: "linux", Date: "2026-12-23",
+			HasWebSearch: true, HasOrchestration: true,
+			ContextFiles: []ContextFile{{Path: "AGENTS.md", Content: "PROJECT-CONTEXT-MARKER"}},
+		}
+		out, err := NewPromptBuilder(agent, "openai", data, nil).Build(context.Background())
+		assert.NoError(t, err)
+		assert.NotEmpty(t, out, agent)
+		assert.NotContains(t, out, "Pando", agent)
+		assert.NotContains(t, out, "PROJECT-CONTEXT-MARKER", agent)
+		assert.NotContains(t, out, "# Doing tasks", agent)
+		assert.Less(t, len(out), 1200, agent)
+	}
+}

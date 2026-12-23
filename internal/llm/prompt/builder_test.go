@@ -36,7 +36,7 @@ func TestTemplateRegistryEmbedded(t *testing.T) {
 		"base/workflow", "base/tool_guidance",
 		"agents/coder", "agents/task", "agents/planner",
 		"agents/explorer", "agents/title", "agents/summarizer",
-		"providers/anthropic", "providers/openai", "providers/gemini", "providers/ollama",
+		"providers/anthropic", "providers/openai", "providers/gemini", "providers/generic",
 		"capabilities/remembrances", "capabilities/orchestration",
 		"capabilities/web_search", "capabilities/code_indexing", "capabilities/lsp",
 		"context/git", "context/project", "context/skills", "context/mcp_instructions",

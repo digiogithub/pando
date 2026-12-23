@@ -97,6 +97,9 @@ func NewPromptBuilder(agentName string, provider string, data *PromptData, luaMg
 // Build composes the final system prompt by rendering all applicable template
 // sections and joining them together.
 func (b *PromptBuilder) Build(ctx context.Context) (string, error) {
+	if isUtilityAgent(b.agentName) {
+		return b.buildUtility(ctx), nil
+	}
 	var sections []PromptSection
 
 	// 1. Base identity
@@ -232,6 +235,43 @@ func (b *PromptBuilder) Build(ctx context.Context) (string, error) {
 		}
 	}
 
+	return b.finish(ctx, sections), nil
+}
+
+// utilityFallbackPrompt is used for utility agents that have no template of their own.
+const utilityFallbackPrompt = "You are a helpful assistant."
+
+// isUtilityAgent reports whether the agent runs a single auxiliary task with no
+// tools (title, summarizer, persona selector, CLI assist). These agents receive
+// only their own task prompt: the coder workflow, conventions, capability
+// sections, provider template and project context files would only cost tokens
+// on every request.
+func isUtilityAgent(name string) bool {
+	switch config.AgentName(strings.ToLower(name)) {
+	case config.AgentTitle, config.AgentSummarizer, config.AgentPersonaSelector, config.AgentCLIAssist:
+		return true
+	}
+	return false
+}
+
+// buildUtility composes the minimal prompt of a utility agent.
+func (b *PromptBuilder) buildUtility(ctx context.Context) string {
+	agentName := strings.ToLower(b.agentName)
+	var sections []PromptSection
+	if b.registry.Exists("agents/" + agentName) {
+		if s := b.renderSection(ctx, "agents/"+agentName); strings.TrimSpace(s.Content) != "" {
+			sections = append(sections, s)
+		}
+	}
+	if len(sections) == 0 {
+		sections = append(sections, PromptSection{Name: "agents/" + agentName, Content: utilityFallbackPrompt})
+	}
+	return b.finish(ctx, sections)
+}
+
+// finish applies the compose hook, joins the non-empty sections and applies the
+// system prompt hook.
+func (b *PromptBuilder) finish(ctx context.Context, sections []PromptSection) string {
 	// 10. Apply Lua hook_prompt_compose (reorder/add/remove sections)
 	sections = b.applyComposeHook(ctx, sections)
 
@@ -248,7 +288,7 @@ func (b *PromptBuilder) Build(ctx context.Context) (string, error) {
 	// 12. Apply Lua hook_system_prompt
 	finalPrompt = b.applyLuaSystemPromptHook(ctx, finalPrompt)
 
-	return finalPrompt, nil
+	return finalPrompt
 }
 
 // renderSection renders a single template section and applies the Lua
@@ -405,9 +445,12 @@ func (b *PromptBuilder) selectProvider(ctx context.Context) string {
 		return t
 	}
 	if vendor != "" {
-		return "providers/" + vendor
+		if t := "providers/" + vendor; b.registry.Exists(t) {
+			return t
+		}
 	}
-	return "providers/" + providerName
+	// Unknown provider and model: short model-agnostic guidance.
+	return "providers/generic"
 }
 
 // applyComposeHook applies Lua hook_prompt_compose to allow reordering,

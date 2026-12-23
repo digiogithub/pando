@@ -47,7 +47,6 @@ func TestCapabilityDetectorWebSearch(t *testing.T) {
 		{"brave", []string{"brave_search"}},
 		{"perplexity", []string{"perplexity_search"}},
 		{"web_search", []string{"web_search"}},
-		{"fetch", []string{"fetch"}},
 	}
 
 	for _, tt := range tests {

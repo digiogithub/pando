@@ -119,3 +119,29 @@ func TestTemplateVendor(t *testing.T) {
 	assert.Equal(t, "", templateVendor("copilot", "grok-4"))
 	assert.Equal(t, "", templateVendor("ollama", "qwen"))
 }
+
+func TestClassifyAggregatorAndUnknownIDs(t *testing.T) {
+	cases := []struct {
+		provider, model string
+		want            ModelFamily
+	}{
+		{"openrouter", "anthropic/claude-opus-5-5", FamilyClaude5},
+		{"openrouter", "anthropic/claude-3.5-sonnet", FamilyClaude3},
+		{"openrouter", "openai/gpt-6.3", FamilyGPT6},
+		{"openrouter", "openai/o3-mini", FamilyOSeries},
+		{"openrouter", "google/gemini-3-pro", FamilyGemini3},
+		{"groq", "openai/gpt-oss-120b", FamilyDefault},
+		{"xai", "grok-4", FamilyDefault},
+		{"openai-compatible", "qwen3-coder", FamilyDefault},
+		{"anthropic", "claude-opus-6", FamilyClaude5},
+		{"anthropic", "claude-fable-6-1", FamilyClaude5},
+		{"anthropic", "claude-2.1", FamilyClaude3},
+		{"openai", "gpt-7", FamilyGPT6},
+		{"openai", "gpt-4o", FamilyGPT},
+		{"gemini", "gemini-4-pro", FamilyGemini3},
+		{"gemini", "gemini-2.5-pro", FamilyGemini},
+	}
+	for _, c := range cases {
+		assert.Equal(t, c.want, ClassifyModelFamily(c.provider, c.model), "%s/%s", c.provider, c.model)
+	}
+}
