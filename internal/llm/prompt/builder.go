@@ -152,6 +152,12 @@ func (b *PromptBuilder) Build(ctx context.Context) (string, error) {
 		{name: "orchestration", available: b.data.HasOrchestration},
 	}
 	for _, capability := range priorityCapabilities {
+		// The retrieval-only agent's own template already names its read-only
+		// tools; the shared remembrances section tells agents to save decisions
+		// with memory_write, which that agent must never do and does not have.
+		if retrievalOnlyAgent && capability.name == "remembrances" {
+			continue
+		}
 		if b.checkCapability(ctx, capability.name, capability.available) && b.registry.Exists("capabilities/"+capability.name) {
 			if s := b.renderSection(ctx, "capabilities/"+capability.name); s.Content != "" {
 				sections = append(sections, s)

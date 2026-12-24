@@ -420,11 +420,18 @@ func ContextEnricherAgentTools(remembrances *rag.RemembrancesService, lspProvide
 		tools.NewViewTool(lspProvider),
 	}
 	if remembrances != nil {
+		memoriesEnabled, memoryTTL := false, 0
+		if cfg := config.Get(); cfg != nil {
+			memoriesEnabled, memoryTTL = cfg.Remembrances.MemoryEnabled, cfg.Remembrances.MemoryDefaultTTLDays
+		}
+		// memory_search is the broad first step: it covers KB documents, stored
+		// facts, past sessions and the code index in one call, so the separate
+		// kb_search_documents / recall / search_events / hybrid_search_remembrances
+		// tools would only add schema tokens and redundant round trips. The rest
+		// are the drill-down tools the prompt names.
 		base = append(base,
-			tools.NewKBSearchDocumentsTool(remembrances.KB),
+			tools.NewMemorySearchTool(remembrances, memoriesEnabled, memoryTTL),
 			tools.NewKBGetDocumentTool(remembrances.KB),
-			tools.NewSearchEventsTool(remembrances.Events),
-			tools.NewHybridSearchRemembrancesTool(remembrances),
 			tools.NewCodeHybridSearchTool(remembrances.Code),
 			tools.NewCodeFindSymbolTool(remembrances.Code),
 			tools.NewCodeFindReferencesTool(remembrances.Code),
@@ -435,9 +442,6 @@ func ContextEnricherAgentTools(remembrances *rag.RemembrancesService, lspProvide
 		)
 		if remembrances.KB != nil && remembrances.KB.WikiLinksEnabled() {
 			base = append(base, tools.NewKBRelatedDocumentsTool(remembrances.KB))
-		}
-		if cfg := config.Get(); cfg != nil && cfg.Remembrances.MemoryEnabled {
-			base = append(base, tools.NewRecallTool(remembrances.KB, cfg.Remembrances.MemoryDefaultTTLDays))
 		}
 	}
 	return base

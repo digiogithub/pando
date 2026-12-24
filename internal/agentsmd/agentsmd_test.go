@@ -12,7 +12,7 @@ func TestCanonicalTemplateEmbedded(t *testing.T) {
 	if !strings.Contains(CanonicalTemplate, BeginMarker) || !strings.Contains(CanonicalTemplate, EndMarker) {
 		t.Fatal("CanonicalTemplate must contain the begin/end sentinel markers")
 	}
-	for _, want := range []string{"MANDATORY", "kb_search_documents", "c7_resolve_library_id", "browser_navigate", "kb_add_document"} {
+	for _, want := range []string{"MANDATORY", "memory_search", "memory_write", "kb_search_documents", "c7_resolve_library_id", "browser_navigate", "kb_add_document"} {
 		if !strings.Contains(CanonicalTemplate, want) {
 			t.Errorf("CanonicalTemplate missing expected token %q", want)
 		}
@@ -25,7 +25,7 @@ func TestPromptDescribesEvaluativeMerge(t *testing.T) {
 	// verbatim paste, and must carry the canonical clauses as a reference.
 	for _, want := range []string{
 		"CONTEXT FIRST", "EVALUATE CLAUSE BY CLAUSE", "MERGE, DON'T REPLACE",
-		"do NOT paste", "MANDATORY", "kb_search_documents", "kb_add_document",
+		"do NOT paste", "MANDATORY", "memory_search", "memory_write", "kb_search_documents", "kb_add_document",
 	} {
 		if !strings.Contains(p, want) {
 			t.Errorf("Prompt missing expected guidance %q", want)
