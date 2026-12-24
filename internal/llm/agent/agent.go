@@ -3649,7 +3649,9 @@ func buildSystemMessageUncached(
 func composeOverrideSystemPrompt(override, skillsMetadata string, activeSkills []string) string {
 	parts := []string{override}
 	if skillsMetadata != "" {
-		parts = append(parts, "# Available Skills\n"+skillsMetadata+"\n\nWhen the user invokes a skill by name, read the skill's full instructions and follow them precisely.")
+		// skillsMetadata already carries its "## Available Skills" heading
+		// and the instruction to load a skill with the skill tool.
+		parts = append(parts, skillsMetadata)
 	}
 	for _, s := range activeSkills {
 		if strings.TrimSpace(s) != "" {

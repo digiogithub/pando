@@ -184,3 +184,12 @@ func TestDetectWebSearchDetailsUnifiedTool(t *testing.T) {
 	brave, perplexity, exa = NewCapabilityDetector(cfg, nil, []string{"view"}).DetectWebSearchDetails()
 	assert.False(t, brave || perplexity || exa)
 }
+
+func TestRemembrancesKeywordMatchesAtSegmentBoundary(t *testing.T) {
+	for _, tool := range []string{"kb_search_documents", "pando_kb_add_document"} {
+		caps := NewCapabilityDetector(nil, nil, []string{tool}).Detect()
+		assert.True(t, caps["remembrances"], tool)
+	}
+	caps := NewCapabilityDetector(nil, nil, []string{"desktopkb_type", "dkb_x"}).Detect()
+	assert.False(t, caps["remembrances"])
+}

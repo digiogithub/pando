@@ -95,7 +95,7 @@ func (d *CapabilityDetector) Detect() map[string]bool {
 			}
 		}
 		for _, kw := range remembrancesKeywords {
-			if strings.Contains(lower, kw) {
+			if containsToolKeyword(lower, kw) {
 				caps["remembrances"] = true
 				break
 			}
@@ -154,4 +154,22 @@ func (d *CapabilityDetector) DetectWebSearchDetails() (brave, perplexity, exa bo
 		}
 	}
 	return
+}
+
+// containsToolKeyword reports whether kw occurs in the tool name at a name
+// segment boundary: at the start, or right after "_" (MCP tools are named
+// "<server>_<tool>"). It keeps a short keyword such as "kb_" from matching
+// inside an unrelated word.
+func containsToolKeyword(name, kw string) bool {
+	for i := 0; ; {
+		j := strings.Index(name[i:], kw)
+		if j < 0 {
+			return false
+		}
+		at := i + j
+		if at == 0 || name[at-1] == '_' {
+			return true
+		}
+		i = at + 1
+	}
 }
