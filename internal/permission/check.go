@@ -43,7 +43,9 @@ func (s *permissionService) Check(opts CreatePermissionRequest) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	bypassSessionAutoApprove := opts.NeverAutoApprove || opts.RequireExplicitApproval && slices.Contains(s.explicitApproval, opts.SessionID)
+	// ForcePrompt is treated as a bypass even when nobody is subscribed:
+	// answering "might prompt" only keeps the call serial, which is safe.
+	bypassSessionAutoApprove := opts.NeverAutoApprove || opts.ForcePrompt || opts.RequireExplicitApproval && slices.Contains(s.explicitApproval, opts.SessionID)
 	if !bypassSessionAutoApprove && slices.Contains(s.autoApproveSessions, opts.SessionID) {
 		return true
 	}
@@ -52,7 +54,7 @@ func (s *permissionService) Check(opts CreatePermissionRequest) bool {
 	}
 	for _, p := range s.sessionPermissions {
 		if p.ToolName == opts.ToolName && p.Action == opts.Action && p.SessionID == opts.SessionID && p.Path == dir && p.GrantKey == opts.GrantKey {
-			if opts.NeverAutoApprove && opts.GrantKey == "" {
+			if (opts.NeverAutoApprove || opts.ForcePrompt) && opts.GrantKey == "" {
 				continue
 			}
 			return true

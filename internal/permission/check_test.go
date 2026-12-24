@@ -148,3 +148,18 @@ func TestCheck_SessionGrantAndNoSideEffects(t *testing.T) {
 		t.Fatal("an unkeyed grant must not cover a NeverAutoApprove request")
 	}
 }
+
+// A ForcePrompt request is never reported as pre-granted by a session
+// auto-approve or an unscoped session grant, so it always stays serial.
+func TestCheck_ForcePromptNotPreGranted(t *testing.T) {
+	svc := NewPermissionService().(*permissionService)
+	svc.AutoApproveSession("s1")
+	req := CreatePermissionRequest{SessionID: "s1", ToolName: "bash", Action: "execute", Path: "/tmp/x", ForcePrompt: true}
+	if svc.Check(req) {
+		t.Fatal("ForcePrompt request reported as pre-granted under session auto-approve")
+	}
+	req.ForcePrompt = false
+	if !svc.Check(req) {
+		t.Fatal("ordinary request should be pre-granted under session auto-approve")
+	}
+}
