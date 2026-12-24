@@ -9,11 +9,11 @@ import (
 	"strings"
 	"sync"
 
+	cerrdefs "github.com/containerd/errdefs"
 	"github.com/digiogithub/pando/internal/config"
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/image"
-	"github.com/docker/docker/client"
-	"github.com/docker/docker/pkg/stdcopy"
+	"github.com/moby/moby/api/pkg/stdcopy"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 )
 
 type dockerRuntime struct {
@@ -41,9 +41,8 @@ func NewDockerRuntime(cfg config.ContainerConfig) (ExecutionRuntime, error) {
 }
 
 func newDockerClient(cfg config.ContainerConfig) (*client.Client, error) {
-	opts := []client.Opt{
-		client.WithAPIVersionNegotiation(),
-	}
+	// API version negotiation is the default in github.com/moby/moby/client.
+	opts := []client.Opt{}
 
 	host := strings.TrimSpace(cfg.Socket)
 	switch {
@@ -55,7 +54,7 @@ func newDockerClient(cfg config.ContainerConfig) (*client.Client, error) {
 		opts = append(opts, client.WithHost("unix:///var/run/docker.sock"))
 	}
 
-	cli, err := client.NewClientWithOpts(opts...)
+	cli, err := client.New(opts...)
 	if err != nil {
 		return nil, fmt.Errorf("create docker client: %w", err)
 	}
@@ -110,35 +109,32 @@ func (d *dockerRuntime) StartSession(ctx context.Context, sessionID string, work
 		return err
 	}
 
-	resp, err := d.client.ContainerCreate(
-		ctx,
-		&container.Config{
+	resp, err := d.client.ContainerCreate(ctx, client.ContainerCreateOptions{
+		Config: &container.Config{
 			Image:      d.cfg.Image,
 			WorkingDir: containerWorkDir,
 			Env:        allowedEnv,
 			User:       policy.User,
 			Cmd:        []string{"sh", "-lc", "trap 'exit 0' TERM INT; while :; do sleep 3600; done"},
 		},
-		&container.HostConfig{
+		HostConfig: &container.HostConfig{
 			Binds:           append([]string{fmt.Sprintf("%s:%s", workDir, containerWorkDir)}, allowedMounts...),
 			NetworkMode:     container.NetworkMode(policy.Network),
 			ReadonlyRootfs:  policy.ReadOnly,
 			AutoRemove:      false,
-			RestartPolicy:   container.RestartPolicy{Name: "no"},
+			RestartPolicy:   container.RestartPolicy{Name: container.RestartPolicyDisabled},
 			Resources:       container.Resources{NanoCPUs: nanoCPUs, Memory: memLimit, PidsLimit: pidsLimit},
 			Privileged:      false,
 			PublishAllPorts: false,
 			SecurityOpt:     securityOpts,
 		},
-		nil,
-		nil,
-		containerName,
-	)
+		Name: containerName,
+	})
 	if err != nil {
 		return fmt.Errorf("create docker container: %w", err)
 	}
 
-	if err := d.client.ContainerStart(ctx, resp.ID, container.StartOptions{}); err != nil {
+	if _, err := d.client.ContainerStart(ctx, resp.ID, client.ContainerStartOptions{}); err != nil {
 		return fmt.Errorf("start docker container: %w", err)
 	}
 
@@ -160,7 +156,7 @@ func (d *dockerRuntime) Exec(ctx context.Context, sessionID string, cmd string, 
 		return ExecResult{}, err
 	}
 
-	execResp, err := d.client.ContainerExecCreate(ctx, session.ContainerID, container.ExecOptions{
+	execResp, err := d.client.ExecCreate(ctx, session.ContainerID, client.ExecCreateOptions{
 		AttachStdout: true,
 		AttachStderr: true,
 		Cmd:          []string{"sh", "-lc", cmd},
@@ -172,7 +168,7 @@ func (d *dockerRuntime) Exec(ctx context.Context, sessionID string, cmd string, 
 		return ExecResult{}, fmt.Errorf("create docker exec: %w", err)
 	}
 
-	attachResp, err := d.client.ContainerExecAttach(ctx, execResp.ID, container.ExecStartOptions{})
+	attachResp, err := d.client.ExecAttach(ctx, execResp.ID, client.ExecAttachOptions{})
 	if err != nil {
 		return ExecResult{}, fmt.Errorf("attach docker exec: %w", err)
 	}
@@ -183,7 +179,7 @@ func (d *dockerRuntime) Exec(ctx context.Context, sessionID string, cmd string, 
 		return ExecResult{}, fmt.Errorf("read docker exec output: %w", err)
 	}
 
-	inspectResp, err := d.client.ContainerExecInspect(ctx, execResp.ID)
+	inspectResp, err := d.client.ExecInspect(ctx, execResp.ID, client.ExecInspectOptions{})
 	if err != nil {
 		return ExecResult{}, fmt.Errorf("inspect docker exec: %w", err)
 	}
@@ -206,10 +202,10 @@ func (d *dockerRuntime) StopSession(ctx context.Context, sessionID string) error
 
 	defer d.sessions.Delete(sessionID)
 
-	if err := d.client.ContainerStop(ctx, session.ContainerID, container.StopOptions{}); err != nil && !client.IsErrNotFound(err) {
+	if _, err := d.client.ContainerStop(ctx, session.ContainerID, client.ContainerStopOptions{}); err != nil && !cerrdefs.IsNotFound(err) {
 		return fmt.Errorf("stop docker container: %w", err)
 	}
-	if err := d.client.ContainerRemove(ctx, session.ContainerID, container.RemoveOptions{Force: true}); err != nil && !client.IsErrNotFound(err) {
+	if _, err := d.client.ContainerRemove(ctx, session.ContainerID, client.ContainerRemoveOptions{Force: true}); err != nil && !cerrdefs.IsNotFound(err) {
 		return fmt.Errorf("remove docker container: %w", err)
 	}
 	return nil
@@ -228,7 +224,7 @@ func (d *dockerRuntime) Kill(ctx context.Context, sessionID string) error {
 	if !ok {
 		return nil
 	}
-	if err := d.client.ContainerKill(ctx, session.ContainerID, "SIGKILL"); err != nil && !client.IsErrNotFound(err) {
+	if _, err := d.client.ContainerKill(ctx, session.ContainerID, client.ContainerKillOptions{Signal: "SIGKILL"}); err != nil && !cerrdefs.IsNotFound(err) {
 		return fmt.Errorf("kill docker container: %w", err)
 	}
 	return nil
@@ -252,13 +248,13 @@ func (d *dockerRuntime) getSession(sessionID string) (*containerSession, bool) {
 }
 
 func (d *dockerRuntime) ensureImage(ctx context.Context, sessionID string) error {
-	images, err := d.client.ImageList(ctx, image.ListOptions{All: true})
+	images, err := d.client.ImageList(ctx, client.ImageListOptions{All: true})
 	if err != nil {
 		return fmt.Errorf("list docker images: %w", err)
 	}
 
 	found := false
-	for _, img := range images {
+	for _, img := range images.Items {
 		for _, repoTag := range img.RepoTags {
 			if matchesImageReference(d.cfg.Image, repoTag) {
 				found = true
@@ -295,7 +291,7 @@ func (d *dockerRuntime) pullImage(ctx context.Context, sessionID string) error {
 		Event:       "pull_started",
 		Details:     d.cfg.Image,
 	})
-	reader, err := d.client.ImagePull(ctx, d.cfg.Image, image.PullOptions{})
+	reader, err := d.client.ImagePull(ctx, d.cfg.Image, client.ImagePullOptions{})
 	if err != nil {
 		DefaultSessionManager().RecordEvent(ContainerEvent{
 			SessionID:   sessionID,
@@ -325,14 +321,14 @@ func (d *dockerRuntime) pullImage(ctx context.Context, sessionID string) error {
 }
 
 func (d *dockerRuntime) removeContainerIfExists(ctx context.Context, containerName string) error {
-	containers, err := d.client.ContainerList(ctx, container.ListOptions{All: true})
+	containers, err := d.client.ContainerList(ctx, client.ContainerListOptions{All: true})
 	if err != nil {
 		return fmt.Errorf("list docker containers: %w", err)
 	}
-	for _, existing := range containers {
+	for _, existing := range containers.Items {
 		for _, name := range existing.Names {
 			if strings.TrimPrefix(name, "/") == containerName {
-				if err := d.client.ContainerRemove(ctx, existing.ID, container.RemoveOptions{Force: true}); err != nil {
+				if _, err := d.client.ContainerRemove(ctx, existing.ID, client.ContainerRemoveOptions{Force: true}); err != nil {
 					return fmt.Errorf("remove existing docker container %s: %w", containerName, err)
 				}
 				return nil
