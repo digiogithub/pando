@@ -47,7 +47,12 @@ const permissionToolName = "pando_permission_request"
 // legitimate way to suspend the run.
 func (r *Runtime) installPermissionPolicy(sessionID string) {
 	r.perms.RegisterSessionHandler(sessionID, func(req permission.CreatePermissionRequest) bool {
-		if r.cfg.AutoApprove && !req.NeverAutoApprove {
+		// ForcePrompt (dangerous bash commands) skips AutoApprove whenever
+		// the client can be asked, like the core service does for session
+		// auto-approve; with human-in-the-loop off nobody can be asked, so
+		// the unattended AutoApprove policy still applies.
+		forcePrompt := req.ForcePrompt && r.cfg.HumanInTheLoop
+		if r.cfg.AutoApprove && !req.NeverAutoApprove && !forcePrompt {
 			logging.Debug("agui: auto-approving tool permission",
 				"session", sessionID, "tool", req.ToolName, "action", req.Action)
 			return true
@@ -133,6 +138,9 @@ func permissionArgs(req permission.CreatePermissionRequest) string {
 	}
 	if req.NeverAutoApprove {
 		payload["neverAutoApprove"] = true
+	}
+	if req.ForcePrompt {
+		payload["forcePrompt"] = true
 	}
 	encoded, err := json.Marshal(payload)
 	if err != nil {

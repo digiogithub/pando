@@ -378,3 +378,65 @@ func TestPermissionAutoApproveStillAsksForSandboxEscalation(t *testing.T) {
 		t.Fatal("the permission request never unblocked")
 	}
 }
+
+// TestPermissionAutoApproveStillAsksForForcePrompt: a ForcePrompt request (a
+// dangerous bash command) reaches the client even with AutoApprove, and the
+// client's answer decides it.
+func TestPermissionAutoApproveStillAsksForForcePrompt(t *testing.T) {
+	cfg := hitlConfig()
+	cfg.AutoApprove = true
+	r, cancel := newHITLRuntime(t, cfg)
+	defer cancel()
+
+	notify := r.pending.watch("s1")
+	r.installPermissionPolicy("s1")
+
+	verdict := make(chan bool, 1)
+	go func() {
+		verdict <- r.perms.Request(permission.CreatePermissionRequest{
+			SessionID: "s1", ToolName: "bash", Action: "execute", ForcePrompt: true,
+		})
+	}()
+
+	var s suspension
+	select {
+	case s = <-notify:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the ForcePrompt request was auto-approved instead of reaching the client")
+	}
+	args, ok := s.events[1].(ToolCallArgsEvent)
+	if !ok {
+		t.Fatalf("unexpected args event: %#v", s.events[1])
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(args.Delta), &decoded); err != nil {
+		t.Fatalf("arguments are not valid JSON: %v", err)
+	}
+	if decoded["forcePrompt"] != true {
+		t.Fatalf("payload = %v", decoded)
+	}
+	r.pending.resolve("s1", s.callID, clientResult(`{"approved":false}`))
+	select {
+	case approved := <-verdict:
+		if approved {
+			t.Fatal("the client denied but the request was approved")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the permission request never unblocked")
+	}
+}
+
+// TestPermissionAutoApproveForcePromptWithoutHumanInTheLoop: with nobody able
+// to answer, AutoApprove keeps covering ForcePrompt (unattended mode), as the
+// core permission service does when no UI is subscribed.
+func TestPermissionAutoApproveForcePromptWithoutHumanInTheLoop(t *testing.T) {
+	cfg := testConfig()
+	cfg.AutoApprove = true
+	r, cancel := newHITLRuntime(t, cfg)
+	defer cancel()
+
+	r.installPermissionPolicy("s1")
+	if !r.perms.Request(permission.CreatePermissionRequest{SessionID: "s1", ToolName: "bash", ForcePrompt: true}) {
+		t.Fatal("unattended AutoApprove must still approve a ForcePrompt request")
+	}
+}
