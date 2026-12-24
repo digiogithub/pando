@@ -241,3 +241,93 @@ func TestSessionHistoryRanking(t *testing.T) {
 		t.Fatalf("invalid ranking: %+v", r)
 	}
 }
+
+// treeFake is a fakeSearcher with one child session: hits and outlines name
+// the session they were asked for.
+type treeFake struct {
+	fakeSearcher
+	searched []string
+	outlined []string
+}
+
+func (f *treeFake) Search(_ context.Context, sessionID, _ string, o history.SearchOptions) ([]history.Hit, error) {
+	f.searched = append(f.searched, sessionID)
+	return []history.Hit{{MessageID: "m-" + sessionID, Role: "assistant", CreatedAt: time.Unix(0, 0), Snippet: "[x] in " + sessionID}}, nil
+}
+
+func (f *treeFake) Outline(_ context.Context, sessionID string, o history.OutlineOptions) (history.Outline, error) {
+	f.outlined = append(f.outlined, sessionID)
+	f.gotOutline = o
+	return history.Outline{Turns: []history.Turn{{MessageID: "u-" + sessionID, CreatedAt: time.Unix(0, 0), Messages: 1, UserGist: "go"}}, Total: 1, NextOffset: -1}, nil
+}
+
+func (f *treeFake) Descendants(_ context.Context, sessionID string, maxDepth, _ int) ([]history.SessionRef, error) {
+	if sessionID != "sess-A" || maxDepth != history.MaxScopeDepth {
+		return nil, nil
+	}
+	return []history.SessionRef{{ID: "child-1", Title: "Explore", ParentID: "sess-A", Depth: 1}}, nil
+}
+
+func (f *treeFake) MessageSession(_ context.Context, messageID string) (string, error) {
+	return strings.TrimPrefix(messageID, "m-"), nil
+}
+
+func TestSessionHistoryScope(t *testing.T) {
+	f := &treeFake{}
+	tool := &sessionHistoryTool{searcher: f}
+	ctx := context.WithValue(context.Background(), SessionIDContextKey, "sess-A")
+
+	r := runHistoryTool(t, tool, ctx, `{"query":"x","scope":"all"}`)
+	if r.IsError || strings.Join(f.searched, ",") != "sess-A,child-1" ||
+		!strings.Contains(r.Content, "session=sess-A (current session)") ||
+		!strings.Contains(r.Content, `session=child-1 "Explore" (subagent, depth 1)`) {
+		t.Fatalf("scope all: %v %s", f.searched, r.Content)
+	}
+	f.searched = nil
+	r = runHistoryTool(t, tool, ctx, `{"query":"x","scope":"subagents"}`)
+	if r.IsError || strings.Join(f.searched, ",") != "child-1" {
+		t.Fatalf("scope subagents: %v %s", f.searched, r.Content)
+	}
+	// Default scope is unchanged: current session only.
+	f.searched = nil
+	runHistoryTool(t, tool, ctx, `{"query":"x"}`)
+	if strings.Join(f.searched, ",") != "sess-A" {
+		t.Fatalf("default scope searched %v", f.searched)
+	}
+
+	r = runHistoryTool(t, tool, ctx, `{"scope":"subagents"}`)
+	if r.IsError || strings.Join(f.outlined, ",") != "child-1" || !strings.Contains(r.Content, `== session=child-1 "Explore" (subagent, depth 1) ==`) {
+		t.Fatalf("scoped outline: %s", r.Content)
+	}
+	f.outlined = nil
+	r = runHistoryTool(t, tool, ctx, `{"scope":"all"}`)
+	if r.IsError || strings.Join(f.outlined, ",") != "sess-A,child-1" || f.gotOutline.Limit != scopedOutlineLimit {
+		t.Fatalf("all outline: %v limit=%d", f.outlined, f.gotOutline.Limit)
+	}
+	f.outlined = nil
+	r = runHistoryTool(t, tool, ctx, `{"scope":"all","child_session_id":"child-1","offset":5}`)
+	if r.IsError || strings.Join(f.outlined, ",") != "child-1" || f.gotOutline.Offset != 5 || f.gotOutline.Limit != 0 {
+		t.Fatalf("child outline: %v %+v", f.outlined, f.gotOutline)
+	}
+
+	r = runHistoryTool(t, tool, ctx, `{"message_id":"m-child-1","scope":"subagents"}`)
+	if r.IsError || f.gotSession != "child-1" || !strings.Contains(r.Content, "From session=child-1") {
+		t.Fatalf("scoped read: %s session=%s", r.Content, f.gotSession)
+	}
+
+	for name, in := range map[string]string{
+		"badscope":       `{"query":"x","scope":"global"}`,
+		"childNoScope":   `{"query":"x","child_session_id":"child-1"}`,
+		"childOutside":   `{"query":"x","scope":"all","child_session_id":"other"}`,
+		"readOutside":    `{"message_id":"m-other","scope":"all"}`,
+		"noTreeSearcher": `{"query":"x","scope":"all"}`,
+	} {
+		tl := BaseTool(tool)
+		if name == "noTreeSearcher" {
+			tl = &sessionHistoryTool{searcher: &fakeSearcher{}}
+		}
+		if r := runHistoryTool(t, tl, ctx, in); !r.IsError {
+			t.Errorf("%s: expected error, got %q", name, r.Content)
+		}
+	}
+}

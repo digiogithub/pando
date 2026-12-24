@@ -4,6 +4,28 @@ The `session_history` tool lets the agent find and re-read earlier messages of t
 current session, including parts that were compacted out of its context. It has three
 modes: outline (no query), search (`query`) and read (`message_id`, `offset`).
 
+## Scope: subagent transcripts
+
+Subagents (the `agent` task tool, context enrichment) run in child sessions
+(`sessions.parent_session_id`). The `scope` parameter decides which transcripts a call
+covers:
+
+- `session` (default): the current session only, as before.
+- `subagents`: the child sessions of the current session, recursively, up to 3 levels
+  deep and at most the 40 newest. Title-generation sessions are skipped.
+- `all`: the current session plus those child sessions.
+
+The tree always starts at the runtime's session; unrelated sessions stay out of reach
+(cross-session search is the remembrances `search_events` tool). Every scoped hit names
+its session (`session=<id> "<title>" (subagent, depth N)`). Search ranks each session on
+its own (bm25 and fused scores are only comparable inside a session) and interleaves the
+rankings: every session's best hit first, ties by score. Widening to tool calls and
+results is decided over all sessions together. The outline has one section per session;
+`offset`/`limit` apply to each section (default 10 turns per section when several
+sessions are covered). `child_session_id` narrows the scope to one session of the tree,
+e.g. to page its outline. `message_id` reads are located in the owning session of the
+scope.
+
 ## Ranking
 
 Search has a `ranking` parameter:

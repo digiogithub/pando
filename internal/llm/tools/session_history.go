@@ -70,6 +70,10 @@ type SessionHistoryParams struct {
 	Region    string   `json:"region,omitempty"`
 	ToolName  string   `json:"tool_name,omitempty"`
 	Ranking   string   `json:"ranking,omitempty"`
+	Scope     string   `json:"scope,omitempty"`
+	// ChildSessionID narrows a subagents/all scope to one session of the tree
+	// (validated against it: unrelated sessions stay out of reach).
+	ChildSessionID string `json:"child_session_id,omitempty"`
 }
 
 type sessionHistoryTool struct {
@@ -84,11 +88,12 @@ func NewSessionHistoryTool() BaseTool { return &sessionHistoryTool{} }
 func (t *sessionHistoryTool) Info() ToolInfo {
 	return ToolInfo{
 		Name: SessionHistoryToolName,
-		Description: `Searches, browses and reads this session's full history, including messages compacted out of your context ([compacted]). Use it to recover an earlier detail instead of guessing. Only the current session is covered.
+		Description: `Searches, browses and reads this session's full history, including messages compacted out of your context ([compacted]). Use it to recover an earlier detail instead of guessing. By default only the current session is covered; scope=subagents or all also covers the transcripts of the subagents (child sessions) it started.
 
 - No query and no message_id: outline, one line per user turn (message_id, time, user request, tools used), oldest first, paged with offset (negative = from the end).
 - query: best matching messages with message ids and excerpts. If nothing matches in user/assistant messages, tool calls and results are searched automatically. Ranking combines exact words with meaning (other wording or language) when an embedding model is configured, and prefers the newer message when several say about the same thing.
-- message_id: that message and its neighbours. A cut message reports where it stopped; continue with the same message_id and offset.`,
+- message_id: that message and its neighbours. A cut message reports where it stopped; continue with the same message_id and offset.
+- scope: session (default) = this session; subagents = the child sessions of this session (subagent/task transcripts, up to 3 levels deep); all = both. Results name the session each hit comes from; the outline has one section per session. child_session_id narrows the scope to one of those sessions (e.g. to page its outline).`,
 		Parameters: map[string]any{
 			"query": map[string]any{
 				"type":        "string",
@@ -130,6 +135,15 @@ func (t *sessionHistoryTool) Info() ToolInfo {
 				"enum":        []string{"auto", "lexical", "hybrid"},
 				"description": "Search: lexical = exact words only; hybrid = words plus meaning; auto (default) = hybrid when available.",
 			},
+			"scope": map[string]any{
+				"type":        "string",
+				"enum":        []string{"session", "subagents", "all"},
+				"description": "Which transcripts to cover: session (default) = this session, subagents = its subagent (child) sessions recursively, all = both.",
+			},
+			"child_session_id": map[string]any{
+				"type":        "string",
+				"description": "With scope subagents or all: only this session of the scope (an id shown in scoped results).",
+			},
 			"full": map[string]any{
 				"type":        "boolean",
 				"description": "With message_id: up to 12000 chars per message instead of 2000.",
@@ -149,6 +163,14 @@ func (t *sessionHistoryTool) Run(ctx context.Context, call ToolCall) (ToolRespon
 	p.ToolName = strings.TrimSpace(p.ToolName)
 	p.Region = strings.ToLower(strings.TrimSpace(p.Region))
 	p.Ranking = strings.ToLower(strings.TrimSpace(p.Ranking))
+	p.Scope = strings.ToLower(strings.TrimSpace(p.Scope))
+	p.ChildSessionID = strings.TrimSpace(p.ChildSessionID)
+	if !history.ValidScope(p.Scope) {
+		return NewTextErrorResponse(fmt.Sprintf("scope must be session, subagents or all, got %q", p.Scope)), nil
+	}
+	if p.ChildSessionID != "" && (p.Scope == "" || p.Scope == history.ScopeSession) {
+		return NewTextErrorResponse("child_session_id needs scope subagents or all"), nil
+	}
 	if !history.ValidRanking(p.Ranking) {
 		return NewTextErrorResponse(fmt.Sprintf("ranking must be auto, lexical or hybrid, got %q", p.Ranking)), nil
 	}
@@ -181,6 +203,9 @@ func (t *sessionHistoryTool) Run(ctx context.Context, call ToolCall) (ToolRespon
 	sessionID, _ := GetContextValues(ctx)
 	if sessionID == "" {
 		return NewTextErrorResponse("no active session"), nil
+	}
+	if p.Scope == history.ScopeSubagents || p.Scope == history.ScopeAll {
+		return t.runScoped(ctx, searcher, sessionID, p)
 	}
 
 	switch {
