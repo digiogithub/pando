@@ -464,7 +464,7 @@ func (a *anthropicClient) send(ctx context.Context, messages []message.Message, 
 	}
 	mode := a.thinkingReplayMode(ctx, messages)
 	preparedMessages := a.preparedMessages(a.convertMessagesWith(messages, mode), a.convertTools(tools))
-	requestOptions := a.thinkingRequestOptions()
+	requestOptions := append(a.thinkingRequestOptions(), anthropicStructuredOutputOptions(ctx)...)
 	cfg := config.Get()
 	if cfg.Debug {
 		jsonData, _ := json.Marshal(preparedMessages)
@@ -552,7 +552,7 @@ func (a *anthropicClient) stream(ctx context.Context, messages []message.Message
 	}
 	mode := a.thinkingReplayMode(ctx, messages)
 	preparedMessages := a.preparedMessages(a.convertMessagesWith(messages, mode), a.convertTools(tools))
-	requestOptions := a.thinkingRequestOptions()
+	requestOptions := append(a.thinkingRequestOptions(), anthropicStructuredOutputOptions(ctx)...)
 	cfg := config.Get()
 
 	var sessionId string

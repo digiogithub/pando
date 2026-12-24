@@ -470,6 +470,9 @@ func (c *copilotClient) send(ctx context.Context, messages []message.Message, to
 		return c.sendWithResponsesAPI(ctx, messages, tools)
 	}
 	params := c.preparedParams(c.convertMessages(messages), c.convertTools(tools))
+	if !c.isAnthropicModel() {
+		applyChatResponseFormat(ctx, &params)
+	}
 	cfg := config.Get()
 	var sessionId string
 	requestSeqId := (len(messages) + 1) / 2
@@ -571,6 +574,9 @@ func (c *copilotClient) stream(ctx context.Context, messages []message.Message, 
 		return c.streamWithResponsesAPI(ctx, messages, tools)
 	}
 	params := c.preparedParams(c.convertMessages(messages), c.convertTools(tools))
+	if !c.isAnthropicModel() {
+		applyChatResponseFormat(ctx, &params)
+	}
 	params.StreamOptions = openai.ChatCompletionStreamOptionsParam{
 		IncludeUsage: openai.Bool(true),
 	}
@@ -952,6 +958,7 @@ func (c *copilotClient) sendWithResponsesAPI(ctx context.Context, msgs []message
 	if reasoning, ok := c.responsesReasoningParam(); ok {
 		params.Reasoning = reasoning
 	}
+	applyResponsesTextFormat(ctx, &params)
 
 	cfg := config.Get()
 	attempts := 0
@@ -1049,6 +1056,7 @@ func (c *copilotClient) streamWithResponsesAPI(ctx context.Context, msgs []messa
 	if reasoning, ok := c.responsesReasoningParam(); ok {
 		params.Reasoning = reasoning
 	}
+	applyResponsesTextFormat(ctx, &params)
 
 	cfg := config.Get()
 	attempts := 0

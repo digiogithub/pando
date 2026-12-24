@@ -269,6 +269,12 @@ func sessionIDOf(msgs []message.Message) string {
 }
 
 func (o *openaiClient) buildResponsesBody(msgs []message.Message, tls []tools.BaseTool, f rsFeatures) ([]byte, error) {
+	return o.buildResponsesBodyFormat(msgs, tls, f, nil)
+}
+
+// buildResponsesBodyFormat is buildResponsesBody plus an optional structured
+// output format (text.format json_schema).
+func (o *openaiClient) buildResponsesBodyFormat(msgs []message.Message, tls []tools.BaseTool, f rsFeatures, format *JSONSchemaFormat) ([]byte, error) {
 	model := o.providerOptions.model
 	sessionID := sessionIDOf(msgs)
 	body := map[string]any{
@@ -303,10 +309,17 @@ func (o *openaiClient) buildResponsesBody(msgs []message.Message, tls []tools.Ba
 			body["include"] = []string{"reasoning.encrypted_content"}
 		}
 	}
+	text := map[string]any{}
 	if f.verbosity {
 		if v := o.responsesVerbosity(); v != "" {
-			body["text"] = map[string]any{"verbosity": v}
+			text["verbosity"] = v
 		}
+	}
+	if tf := responsesTextFormatBody(format); tf != nil {
+		text["format"] = tf
+	}
+	if len(text) > 0 {
+		body["text"] = text
 	}
 	if f.cacheKey && sessionID != "" {
 		body["prompt_cache_key"] = sessionID
@@ -721,7 +734,7 @@ func (o *openaiClient) streamResponses(ctx context.Context, msgs []message.Messa
 		attempts := 0
 		for {
 			attempts++
-			body, err := o.buildResponsesBody(msgs, tls, feats)
+			body, err := o.buildResponsesBodyFormat(msgs, tls, feats, StructuredOutputFrom(ctx))
 			if err != nil {
 				emitEvent(ctx, ch, ProviderEvent{Type: EventError, Error: err})
 				return

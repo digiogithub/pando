@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
+	"sync"
 	"text/template"
 
 	"github.com/digiogithub/pando/internal/config"
@@ -154,16 +156,83 @@ func parseJudgeOutput(raw string) (*JudgeOutput, error) {
 		return &JudgeOutput{Reasoning: raw, Confidence: 0, ParseError: "invalid judge JSON: " + err.Error()}, nil
 	}
 	out.ParseError = ""
+	// Structured output has no null: an all-empty skill_patch object means
+	// "no patch", the same as the null the prose prompt asks for.
+	if p := out.SkillPatch; p != nil && strings.TrimSpace(p.Skill) == "" && p.OldString == "" && strings.TrimSpace(p.NewString) == "" {
+		out.SkillPatch = nil
+	}
 	return &out, nil
+}
+
+// judgeSchemaName names the judge's structured output format.
+const judgeSchemaName = "session_evaluation"
+
+// judgeOutputSchema is the JSON Schema of the judge answer (JudgeOutput),
+// sent to providers that support structured output. It is strict-compatible:
+// every property is required and no object allows extra keys. skill_patch is
+// offered only when the prompt lists active skills; it is an object with
+// empty strings for "no patch" because a nullable union is not portable
+// across providers.
+func judgeOutputSchema(meta JudgeMeta) map[string]any {
+	taskTypes := meta.TaskTypes
+	if len(taskTypes) == 0 {
+		taskTypes = defaultTaskTypes
+	}
+	enum := make([]any, 0, len(taskTypes))
+	for _, t := range taskTypes {
+		enum = append(enum, t)
+	}
+	str := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
+	props := map[string]any{
+		"reasoning":  str("brief explanation of what worked or did not work"),
+		"key_points": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+		"new_skill":  str("a 1-2 line instruction rule that would improve future sessions, or an empty string"),
+		"task_type":  map[string]any{"type": "string", "enum": enum},
+		"confidence": map[string]any{"type": "number", "description": "0.0 to 1.0"},
+	}
+	required := []any{"reasoning", "key_points", "new_skill", "task_type", "confidence"}
+	if len(meta.ActiveSkills) > 0 {
+		props["skill_patch"] = map[string]any{
+			"type":        "object",
+			"description": "an exact edit to one active SKILL.md; all fields empty when no skill needs a change",
+			"properties": map[string]any{
+				"skill":      str("name of the active skill, or empty"),
+				"old_string": str("exact excerpt of the SKILL.md, or empty to append"),
+				"new_string": str("replacement text, or empty"),
+				"rationale":  str("one sentence, or empty"),
+			},
+			"required":             []any{"skill", "old_string", "new_string", "rationale"},
+			"additionalProperties": false,
+		}
+		required = append(required, "skill_patch")
+	}
+	return map[string]any{
+		"type":                 "object",
+		"properties":           props,
+		"required":             required,
+		"additionalProperties": false,
+	}
+}
+
+// structuredOutputRejected remembers, for the process lifetime, the judge
+// models whose provider answered 400 to the structured output request, so
+// the format is not sent (and the warning not logged) again.
+var structuredOutputRejected sync.Map
+
+// isFormatRejection reports whether err is a request rejection that may be
+// caused by the structured output field (a 4xx other than auth, not-found or
+// rate limit).
+func isFormatRejection(err error) bool {
+	return provider.ClassifyError(err) == provider.ErrorClassBadRequest
 }
 
 // judgeMaxOutputTokens is the judge's output budget. Reasoning models share it
 // with their thinking, so 1024 was often spent before any JSON was written.
 const judgeMaxOutputTokens = 4096
 
-// judgeSystemMessage asks for bare JSON on every provider. None of the
-// providers exposes a JSON response format yet, so this and the low reasoning
-// effort are the structured-output measures available.
+// judgeSystemMessage asks for bare JSON on every provider. Providers with a
+// structured output mode also receive judgeOutputSchema; the instruction
+// covers the ones without it.
 const judgeSystemMessage = "You are a strict session evaluator. Reply with exactly one JSON object and nothing else: no markdown fences, no prose before or after it."
 
 // Judge calls an LLM model to evaluate session quality.
@@ -273,7 +342,7 @@ func (j *Judge) EvaluateWithUsage(ctx context.Context, meta JudgeMeta, customPro
 		},
 	}
 
-	resp, err := j.p.SendMessages(ctx, msgs, nil)
+	resp, err := j.send(ctx, msgs, meta)
 	if err != nil {
 		return nil, fmt.Errorf("judge evaluate: send messages: %w", err)
 	}
@@ -298,4 +367,29 @@ func (j *Judge) EvaluateWithUsage(ctx context.Context, meta JudgeMeta, customPro
 		res.CompletionTokens = int64(skills.EstimateTokens(resp.Content))
 	}
 	return res, nil
+}
+
+// send calls the judge model asking for judgeOutputSchema. When the provider
+// rejects the request as malformed, the format is the likely cause: the call
+// is retried once without it, and the model is not sent the format again.
+func (j *Judge) send(ctx context.Context, msgs []message.Message, meta JudgeMeta) (*provider.ProviderResponse, error) {
+	model := j.p.Model()
+	key := string(model.Provider) + "|" + model.APIModel
+	if _, rejected := structuredOutputRejected.Load(key); rejected {
+		return j.p.SendMessages(provider.WithoutStructuredOutput(ctx), msgs, nil)
+	}
+	format := &provider.JSONSchemaFormat{
+		Name:   judgeSchemaName,
+		Schema: judgeOutputSchema(meta),
+		Strict: true,
+	}
+	resp, err := j.p.SendMessages(provider.WithStructuredOutput(ctx, format), msgs, nil)
+	if err == nil || !isFormatRejection(err) || ctx.Err() != nil {
+		return resp, err
+	}
+	if _, loaded := structuredOutputRejected.LoadOrStore(key, true); !loaded {
+		slog.Warn("evaluator: judge provider rejected structured output, falling back to prompt-only JSON",
+			"provider", model.Provider, "model", model.APIModel, "err", err)
+	}
+	return j.p.SendMessages(provider.WithoutStructuredOutput(ctx), msgs, nil)
 }

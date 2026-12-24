@@ -336,7 +336,7 @@ func (a *anthropicClient) usageBeta(msg anthropic.BetaMessage) TokenUsage {
 func (a *anthropicClient) sendBeta(ctx context.Context, messages []message.Message, tools []toolsPkg.BaseTool) (*ProviderResponse, error) {
 	mode := a.thinkingReplayMode(ctx, messages)
 	prepared := a.preparedMessagesBeta(a.convertMessagesBetaWith(ctx, messages, mode), a.convertToolsBeta(tools))
-	requestOptions := a.betaRequestOptions()
+	requestOptions := append(a.betaRequestOptions(), anthropicStructuredOutputOptions(ctx)...)
 	cfg := config.Get()
 	if cfg != nil && cfg.Debug {
 		jsonData, _ := json.Marshal(prepared)
@@ -403,7 +403,7 @@ func (a *anthropicClient) sendBeta(ctx context.Context, messages []message.Messa
 func (a *anthropicClient) streamBeta(ctx context.Context, messages []message.Message, tools []toolsPkg.BaseTool) <-chan ProviderEvent {
 	mode := a.thinkingReplayMode(ctx, messages)
 	prepared := a.preparedMessagesBeta(a.convertMessagesBetaWith(ctx, messages, mode), a.convertToolsBeta(tools))
-	requestOptions := a.betaRequestOptions()
+	requestOptions := append(a.betaRequestOptions(), anthropicStructuredOutputOptions(ctx)...)
 	cfg := config.Get()
 	if cfg != nil && cfg.Debug {
 		jsonData, _ := json.Marshal(prepared)
