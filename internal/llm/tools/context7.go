@@ -17,6 +17,9 @@ const (
 	Context7ResolveToolName = "c7_resolve_library_id"
 	Context7DocsToolName    = "c7_get_library_docs"
 	context7APIBase         = "https://context7.com/api"
+	// context7DefaultTokens is the documentation budget when the call sets
+	// none: enough for the relevant API section without flooding the context.
+	context7DefaultTokens = 4000
 
 	context7ResolveDescription = `Resolves a library/package name to a Context7-compatible library ID.
 
@@ -40,7 +43,7 @@ WHEN TO USE THIS TOOL:
 HOW TO USE:
 - Provide the exact Context7-compatible library ID from 'c7_resolve_library_id'
 - Optionally specify a 'topic' to focus the docs (e.g., "hooks", "routing", "authentication")
-- Optionally set 'tokens' to control the amount of documentation returned (default: 10000)`
+- Optionally set 'tokens' to control the amount of documentation returned (default: 4000)`
 )
 
 type context7ResolveTool struct {
@@ -106,7 +109,7 @@ func (t *context7ResolveTool) Run(ctx context.Context, call ToolCall) (ToolRespo
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return NewTextErrorResponse(fmt.Sprintf("Context7 API error %d: %s", resp.StatusCode, string(body))), nil
+		return NewTextErrorResponse(fmt.Sprintf("Context7 API error %d: %s", resp.StatusCode, truncateErrorBody(body))), nil
 	}
 
 	var result struct {
@@ -161,7 +164,7 @@ func (t *context7DocsTool) Info() ToolInfo {
 			},
 			"tokens": map[string]any{
 				"type":        "number",
-				"description": "Maximum tokens of documentation to retrieve (default: 10000)",
+				"description": "Maximum tokens of documentation to retrieve (default: 4000)",
 			},
 		},
 		Required: []string{"context7_compatible_library_id"},
@@ -203,7 +206,7 @@ func (t *context7DocsTool) Run(ctx context.Context, call ToolCall) (ToolResponse
 	if params.Topic != "" {
 		q.Set("topic", params.Topic)
 	}
-	tokens := 10000
+	tokens := context7DefaultTokens
 	if params.Tokens > 0 {
 		tokens = params.Tokens
 	}
@@ -228,7 +231,7 @@ func (t *context7DocsTool) Run(ctx context.Context, call ToolCall) (ToolResponse
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return NewTextErrorResponse(fmt.Sprintf("Context7 API error %d: %s", resp.StatusCode, string(body))), nil
+		return NewTextErrorResponse(fmt.Sprintf("Context7 API error %d: %s", resp.StatusCode, truncateErrorBody(body))), nil
 	}
 
 	// Build header

@@ -28,7 +28,7 @@ const (
 	ExaSearchToolName        = "exa_search"
 	PerplexitySearchToolName = "perplexity_search"
 
-	webSearchDefaultResults = 8
+	webSearchDefaultResults = 5
 	webSearchMaxResults     = 20
 	webSearchSnippetChars   = 300
 	webSearchAnswerChars    = 4000
@@ -115,7 +115,7 @@ func (t *webSearchTool) Info() ToolInfo {
 		},
 		"max_results": map[string]any{
 			"type":        "integer",
-			"description": "Results to return (1-20, default 8)",
+			"description": "Results to return (1-20, default 5)",
 		},
 		"recency": map[string]any{
 			"type":        "string",

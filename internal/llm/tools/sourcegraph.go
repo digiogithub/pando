@@ -243,9 +243,9 @@ func (t *sourcegraphTool) runGraphQL(ctx context.Context, client *http.Client, p
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
 		if len(body) > 0 {
-			return NewTextErrorResponse(fmt.Sprintf("Request failed with status code: %d, response: %s", resp.StatusCode, string(body))), nil
+			return NewTextErrorResponse(fmt.Sprintf("Request failed with status code: %d, response: %s", resp.StatusCode, truncateErrorBody(body))), nil
 		}
 		return NewTextErrorResponse(fmt.Sprintf("Request failed with status code: %d", resp.StatusCode)), nil
 	}
@@ -313,8 +313,8 @@ func (t *sourcegraphTool) runStream(ctx context.Context, client *http.Client, pa
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return NewTextErrorResponse(fmt.Sprintf("Stream request failed with status %d: %s", resp.StatusCode, string(body))), nil
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+		return NewTextErrorResponse(fmt.Sprintf("Stream request failed with status %d: %s", resp.StatusCode, truncateErrorBody(body))), nil
 	}
 
 	var matches []streamMatch
