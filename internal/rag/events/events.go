@@ -58,42 +58,6 @@ func (s *EventStore) SaveEventWithEmbedding(ctx context.Context, subject, conten
 	return id, nil
 }
 
-// ReplaceSessionEvents replaces all indexed chunks for a session atomically.
-// Embeddings must already be computed; if embedding generation fails before this
-// method is called, the previous indexed version remains untouched.
-func (s *EventStore) ReplaceSessionEvents(ctx context.Context, sessionID, subject string, metadata map[string]interface{}, chunks []string, embeddings [][]float32) error {
-	if strings.TrimSpace(sessionID) == "" {
-		return fmt.Errorf("events: session_id cannot be empty")
-	}
-	if strings.TrimSpace(subject) == "" {
-		subject = "session"
-	}
-	if len(chunks) != len(embeddings) {
-		return fmt.Errorf("events: chunk embedding count mismatch: got %d embeddings for %d chunks", len(embeddings), len(chunks))
-	}
-
-	err := db.RunTx(ctx, s.db, func(tx *sql.Tx) error {
-		if err := s.deleteSessionEventsTx(ctx, tx, subject, sessionID); err != nil {
-			return err
-		}
-
-		now := time.Now().UTC()
-		for i, chunk := range chunks {
-			chunkMetadata := cloneMetadata(metadata)
-			chunkMetadata["chunk_index"] = i
-			chunkMetadata["chunk_count"] = len(chunks)
-			if _, err := s.insertEventTx(ctx, tx, subject, chunk, chunkMetadata, embeddings[i], now); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return fmt.Errorf("events: replace session events: %w", err)
-	}
-	return nil
-}
-
 func (s *EventStore) insertEventTx(ctx context.Context, tx *sql.Tx, subject, content string, metadata map[string]interface{}, embedding []float32, now time.Time) (int64, error) {
 	metaJSON := []byte("{}")
 	if metadata != nil {
@@ -130,58 +94,6 @@ func (s *EventStore) insertEventTx(ctx context.Context, tx *sql.Tx, subject, con
 	return id, nil
 }
 
-func (s *EventStore) deleteSessionEventsTx(ctx context.Context, tx *sql.Tx, subject, sessionID string) error {
-	rows, err := tx.QueryContext(ctx, `
-		SELECT id, subject, content
-		FROM events
-		WHERE subject = ?
-		  AND json_extract(metadata, '$.session_id') = ?`,
-		subject, sessionID,
-	)
-	if err != nil {
-		return fmt.Errorf("events: query session events for delete: %w", err)
-	}
-	defer rows.Close()
-
-	type existingEvent struct {
-		id      int64
-		subject string
-		content string
-	}
-	var existing []existingEvent
-	for rows.Next() {
-		var item existingEvent
-		if err := rows.Scan(&item.id, &item.subject, &item.content); err != nil {
-			return fmt.Errorf("events: scan session event for delete: %w", err)
-		}
-		existing = append(existing, item)
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("events: iterate session events for delete: %w", err)
-	}
-
-	for _, item := range existing {
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO events_fts(events_fts, rowid, subject, content)
-			VALUES ('delete', ?, ?, ?)`,
-			item.id, item.subject, item.content,
-		); err != nil {
-			return fmt.Errorf("events: fts delete: %w", err)
-		}
-	}
-
-	if _, err := tx.ExecContext(ctx, `
-		DELETE FROM events
-		WHERE subject = ?
-		  AND json_extract(metadata, '$.session_id') = ?`,
-		subject, sessionID,
-	); err != nil {
-		return fmt.Errorf("events: delete session events: %w", err)
-	}
-
-	return nil
-}
-
 func cloneMetadata(metadata map[string]interface{}) map[string]interface{} {
 	cloned := make(map[string]interface{}, len(metadata)+2)
 	for key, value := range metadata {
@@ -216,12 +128,17 @@ func (s *EventStore) SearchEvents(ctx context.Context, opts SearchOptions) ([]Se
 		}
 	}
 
-	// Subject filter.
+	// Scope filter: subject and session. Both are applied in SQL, before any
+	// vector is read, so a scoped search only scores the rows in its scope.
 	var subjectFilter string
 	var subjectArgs []interface{}
 	if opts.Subject != "" {
 		subjectFilter = " AND subject = ?"
 		subjectArgs = append(subjectArgs, opts.Subject)
+	}
+	if opts.SessionID != "" {
+		subjectFilter += " AND json_extract(metadata, '$.session_id') = ?"
+		subjectArgs = append(subjectArgs, opts.SessionID)
 	}
 
 	// If no query, just list events with filters.
@@ -251,7 +168,7 @@ func (s *EventStore) SearchEvents(ctx context.Context, opts SearchOptions) ([]Se
 	}()
 
 	go func() {
-		items, err := s.searchFTS(ctx, opts.Query, subLimit, timeFilter, timeArgs, opts.Subject)
+		items, err := s.searchFTS(ctx, opts.Query, subLimit, timeFilter, timeArgs, opts.Subject, opts.SessionID)
 		ftsCh <- result{items, err}
 	}()
 
@@ -268,19 +185,25 @@ func (s *EventStore) SearchEvents(ctx context.Context, opts SearchOptions) ([]Se
 	return rrfFuse(vec.items, fts.items, opts.Limit), nil
 }
 
-// searchVector performs vector similarity search with temporal and subject filters.
+// searchVector performs vector similarity search with temporal and scope
+// (subject, session) filters. The filters run in SQL, so only rows in scope
+// are read. Rows are streamed: the first pass reads only id and vector, scores
+// each vector straight from the row buffer and keeps a bounded top-k heap, so
+// memory stays O(limit) whatever the number of events. The second pass loads
+// content and metadata for the top-k rows only.
 func (s *EventStore) searchVector(ctx context.Context, embedding []float32, limit int, timeFilter string, timeArgs []interface{}, subjectFilter string, subjectArgs []interface{}) ([]SearchResult, error) {
 	queryNorm := l2norm(embedding)
 	if queryNorm == 0 {
 		return nil, fmt.Errorf("events: query embedding is a zero vector")
 	}
+	if limit <= 0 {
+		return nil, nil
+	}
 
-	// Build query with filters.
-	q := `SELECT id, subject, content, metadata, event_at, created_at, embedding
+	q := `SELECT id, embedding
 	      FROM events
 	      WHERE embedding IS NOT NULL`
-	args := make([]interface{}, 0)
-
+	args := make([]interface{}, 0, len(timeArgs)+len(subjectArgs))
 	if timeFilter != "" {
 		q += timeFilter
 		args = append(args, timeArgs...)
@@ -296,57 +219,74 @@ func (s *EventStore) searchVector(ctx context.Context, embedding []float32, limi
 	}
 	defer rows.Close()
 
-	type candidate struct {
-		event Event
-		score float64
-	}
-	var candidates []candidate
-
+	top := newTopK(limit)
+	wantBytes := len(embedding) * 4
 	for rows.Next() {
-		var e Event
-		var blob []byte
-		var metaJSON string
-		if err := rows.Scan(
-			&e.ID, &e.Subject, &e.Content, &metaJSON,
-			&e.EventAt, &e.CreatedAt, &blob,
-		); err != nil {
+		var id int64
+		var blob sql.RawBytes
+		if err := rows.Scan(&id, &blob); err != nil {
 			return nil, fmt.Errorf("events: scan embedding row: %w", err)
 		}
-
-		// Parse metadata.
-		if err := json.Unmarshal([]byte(metaJSON), &e.Metadata); err != nil {
-			// Fallback to empty metadata on parse error.
-			e.Metadata = make(map[string]interface{})
+		if len(blob) != wantBytes {
+			continue // skip malformed embeddings or another model's size
 		}
-
-		vec := deserializeFloat32(blob)
-		if len(vec) != len(embedding) {
-			continue // skip malformed embeddings
-		}
-		score := cosine(embedding, queryNorm, vec)
-		candidates = append(candidates, candidate{e, score})
+		top.offer(id, cosineBytes(embedding, queryNorm, blob))
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	rows.Close()
 
-	// Sort by descending similarity.
-	sort.Slice(candidates, func(i, j int) bool {
-		return candidates[i].score > candidates[j].score
-	})
+	ranked := top.sorted()
+	if len(ranked) == 0 {
+		return nil, nil
+	}
+	loaded, err := s.loadEvents(ctx, ranked)
+	if err != nil {
+		return nil, err
+	}
 
-	results := make([]SearchResult, 0, limit)
-	for i, cand := range candidates {
-		if i >= limit {
-			break
+	results := make([]SearchResult, 0, len(ranked))
+	for _, c := range ranked {
+		e, ok := loaded[c.id]
+		if !ok {
+			continue // deleted between the two reads
 		}
-		results = append(results, SearchResult{
-			Event: cand.event,
-			Score: cand.score,
-			Rank:  i + 1,
-		})
+		results = append(results, SearchResult{Event: e, Score: c.score, Rank: len(results) + 1})
 	}
 	return results, nil
+}
+
+// loadEvents reads the full rows of the scored candidates.
+func (s *EventStore) loadEvents(ctx context.Context, cands []scored) (map[int64]Event, error) {
+	placeholders := make([]string, len(cands))
+	args := make([]interface{}, len(cands))
+	for i, c := range cands {
+		placeholders[i] = "?"
+		args[i] = c.id
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, subject, content, metadata, event_at, created_at
+		FROM events
+		WHERE id IN (`+strings.Join(placeholders, ",")+`)`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("events: load vector results: %w", err)
+	}
+	defer rows.Close()
+
+	out := make(map[int64]Event, len(cands))
+	for rows.Next() {
+		var e Event
+		var metaJSON string
+		if err := rows.Scan(&e.ID, &e.Subject, &e.Content, &metaJSON, &e.EventAt, &e.CreatedAt); err != nil {
+			return nil, fmt.Errorf("events: scan vector result: %w", err)
+		}
+		if err := json.Unmarshal([]byte(metaJSON), &e.Metadata); err != nil {
+			e.Metadata = make(map[string]interface{})
+		}
+		out[e.ID] = e
+	}
+	return out, rows.Err()
 }
 
 // sanitizeFTSQuery converts a natural language query to a safe FTS5 MATCH expression.
@@ -368,7 +308,7 @@ func sanitizeFTSQuery(query string) string {
 }
 
 // searchFTS performs full-text search with temporal and subject filters.
-func (s *EventStore) searchFTS(ctx context.Context, query string, limit int, timeFilter string, timeArgs []interface{}, subject string) ([]SearchResult, error) {
+func (s *EventStore) searchFTS(ctx context.Context, query string, limit int, timeFilter string, timeArgs []interface{}, subject, sessionID string) ([]SearchResult, error) {
 	q := `
 		SELECT e.id, e.subject, e.content, e.metadata, e.event_at, e.created_at,
 		       -bm25(events_fts) AS score
@@ -384,6 +324,10 @@ func (s *EventStore) searchFTS(ctx context.Context, query string, limit int, tim
 	if subject != "" {
 		q += " AND e.subject = ?"
 		args = append(args, subject)
+	}
+	if sessionID != "" {
+		q += " AND json_extract(e.metadata, '$.session_id') = ?"
+		args = append(args, sessionID)
 	}
 
 	q += " ORDER BY score DESC LIMIT ?"
@@ -626,6 +570,24 @@ func cosine(query []float32, queryNorm float64, v []float32) float64 {
 	for i := range query {
 		dot += float64(query[i]) * float64(v[i])
 		vNormSq += float64(v[i]) * float64(v[i])
+	}
+	vNorm := math.Sqrt(vNormSq)
+	if vNorm == 0 {
+		return 0
+	}
+	return dot / (queryNorm * vNorm)
+}
+
+// cosineBytes is cosine over a vector still encoded as a little-endian
+// float32 blob, so scoring a row allocates nothing. len(b) must be
+// len(query)*4.
+func cosineBytes(query []float32, queryNorm float64, b []byte) float64 {
+	var dot float64
+	var vNormSq float64
+	for i := range query {
+		x := float64(math.Float32frombits(binary.LittleEndian.Uint32(b[i*4:])))
+		dot += float64(query[i]) * x
+		vNormSq += x * x
 	}
 	vNorm := math.Sqrt(vNormSq)
 	if vNorm == 0 {

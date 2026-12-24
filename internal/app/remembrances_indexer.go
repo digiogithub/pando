@@ -279,9 +279,15 @@ func (app *App) indexSessionConversation(ctx context.Context, svc *rag.Remembran
 	logging.Debug("remembrances session index: chunks embedded",
 		"session_id", sess.ID, "chunks", len(chunks), "embedded", embedded, "reused", len(chunks)-embedded)
 
-	if err := svc.Events.ReplaceSessionEvents(ctx, sess.ID, sessionIndexSubject, metadata, chunks, chunkEmbeddings); err != nil {
+	// The write is incremental: unchanged chunks keep their rows (vector and
+	// FTS entry untouched); only changed and new chunks are written.
+	stats, err := svc.Events.SyncSessionEvents(ctx, sess.ID, sessionIndexSubject, metadata, chunks, chunkEmbeddings)
+	if err != nil {
 		return fmt.Errorf("replace session events: %w", err)
 	}
+	logging.Debug("remembrances session index: chunks written",
+		"session_id", sess.ID, "kept", stats.Kept, "inserted", stats.Inserted,
+		"deleted", stats.Deleted, "metadata_updated", stats.MetadataUpdated)
 	return nil
 }
 

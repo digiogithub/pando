@@ -25,6 +25,10 @@ type SearchOptions struct {
 	Query string
 	// Subject restricts results to events with this subject (empty means all).
 	Subject string
+	// SessionID restricts results to events whose metadata session_id is this
+	// session (empty means all). Applied in SQL through
+	// idx_events_subject_session, before any vector is scored.
+	SessionID string
 	// FromDate filters events that occurred on or after this time (inclusive).
 	FromDate *time.Time
 	// ToDate filters events that occurred on or before this time (inclusive).
