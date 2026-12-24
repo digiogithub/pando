@@ -25,6 +25,10 @@ type AnthropicCapabilities struct {
 	// ThinkingCannotBeDisabled: thinking is always on; {type:"disabled"} and
 	// budget_tokens return a 400. Pando never sends them on these models.
 	ThinkingCannotBeDisabled bool
+	// BetweenToolsThinking: the model's off-switch for thinking is
+	// thinking {type:"between_tools"} (no other field), accepted only at
+	// effort high or below. Claude Sonnet 5.5.
+	BetweenToolsThinking bool
 	// ContextManagement: the model accepts context_management edits
 	// (beta context-management-2025-06-27).
 	ContextManagement bool
@@ -127,9 +131,9 @@ func AnthropicCapabilitiesFor(apiModel string) AnthropicCapabilities {
 			}
 		case "sonnet":
 			if v >= 505 {
-				// disabled thinking 400s; the off-switch is {type:"between_tools"},
-				// which Pando does not use.
+				// disabled thinking 400s; the off-switch is {type:"between_tools"}.
 				caps.ThinkingCannotBeDisabled = true
+				caps.BetweenToolsThinking = true
 				caps.NoForcedToolChoice = true
 				caps.PreservedThinking = true
 				caps.SupportsMidConversationSystem = true

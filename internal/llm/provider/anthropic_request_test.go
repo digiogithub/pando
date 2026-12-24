@@ -526,3 +526,30 @@ func testToolForCache() toolsPkg.BaseTool {
 		Parameters: map[string]any{"type": "object", "properties": map[string]any{}},
 	}}
 }
+
+// Sonnet 5.5 rejects thinking {type:"disabled"}: with thinking off in the
+// configuration Pando sends {type:"between_tools"} and nothing else in it.
+func TestRequestBodySonnet55ThinkingOffUsesBetweenTools(t *testing.T) {
+	a := &anthropicClient{
+		providerOptions: providerClientOptions{model: models.Model{APIModel: "claude-sonnet-5-5"}, maxTokens: 8000},
+	}
+	body := requestBody(t, a, userMsg("hi"))
+	th, _ := body["thinking"].(map[string]any)
+	if len(th) != 1 || th["type"] != "between_tools" {
+		t.Fatalf("thinking = %v, want only {type: between_tools}", body["thinking"])
+	}
+
+	a.options.reasoningEffort = "medium"
+	body = requestBody(t, a, userMsg("hi"))
+	if th, _ := body["thinking"].(map[string]any); th["type"] != "adaptive" {
+		t.Fatalf("thinking on: thinking = %v, want adaptive", body["thinking"])
+	}
+
+	// Other always-on models keep omitting thinking when it is off.
+	o := &anthropicClient{
+		providerOptions: providerClientOptions{model: models.Model{APIModel: "claude-opus-5-5"}, maxTokens: 8000},
+	}
+	if _, ok := requestBody(t, o, userMsg("hi"))["thinking"]; ok {
+		t.Fatal("Opus 5.5 with thinking off must not send a thinking field")
+	}
+}

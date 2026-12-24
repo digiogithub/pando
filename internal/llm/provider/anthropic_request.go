@@ -79,6 +79,9 @@ type anthropicPlan struct {
 	adaptive bool
 	// effort is the output_config.effort value ("" = do not send).
 	effort string
+	// betweenTools: thinking is off in the configuration and the model turns
+	// it off with thinking {type:"between_tools"} (Claude Sonnet 5.5).
+	betweenTools bool
 }
 
 func (a *anthropicClient) plan() anthropicPlan {
@@ -88,6 +91,10 @@ func (a *anthropicClient) plan() anthropicPlan {
 	p.adaptive = caps.AdaptiveThinking
 	if caps.EffortParam && (p.thinkingActive || caps.ThinkingCannotBeDisabled) {
 		p.effort = caps.ClampEffort(a.options.reasoningEffort)
+	}
+	// between_tools is rejected above effort high; keep adaptive there.
+	if !p.thinkingActive && caps.BetweenToolsThinking && p.effort != "xhigh" && p.effort != "max" {
+		p.betweenTools = true
 	}
 	if !p.adaptive && caps.MaxBudget > 0 && p.budget > caps.MaxBudget {
 		p.budget = caps.MaxBudget
@@ -155,6 +162,10 @@ func (a *anthropicClient) thinkingRequestOptions() []option.RequestOption {
 			"type":    "adaptive",
 			"display": "summarized",
 		}))
+	}
+	if p.betweenTools {
+		// The only accepted shape: any other field next to it is a 400.
+		opts = append(opts, option.WithJSONSet("thinking", map[string]any{"type": "between_tools"}))
 	}
 	if p.effort != "" {
 		opts = append(opts, option.WithJSONSet("output_config.effort", p.effort))
