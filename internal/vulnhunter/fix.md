@@ -9,7 +9,7 @@ NON-NEGOTIABLE TDD GATE:
   (plus, where practical, an exploit demonstration). No RED, no fix.
 
 CONTEXT FIRST:
-0. Recover the findings. Search the knowledge base with kb_search_documents (no
+0. Recover the findings. Search the knowledge base with memory_search (no
    tags filter) for the /vulnhunt report(s) and any confirmed findings for this
    project. If the user named a specific finding, KB document, or cluster, scope
    to it; otherwise remediate the confirmed (non-"Potential") findings you can
@@ -52,7 +52,7 @@ PHASE 4 — VERIFY:
 PHASE 5 — DELIVER + DOCUMENT:
 5. Summarize what was fixed: per finding, the exploit, the RED test, the fix, and
    the GREEN result, with file:line references.
-6. Persist a remediation summary to the knowledge base with kb_add_document under
+6. Persist a remediation summary to the knowledge base with memory_write under
    file_path "pando/security/vulnhunter-fix-<short-slug>.md" (findings fixed,
    files/symbols touched, tests added, how verified), and note any residual risk.
 

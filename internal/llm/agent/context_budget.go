@@ -53,6 +53,7 @@ const (
 var toolClearExcluded = map[string]bool{
 	"memory": true, "remember": true, "recall": true, "todo_write": true, "todowrite": true,
 	"todo_read": true, "todoread": true, "update_plan": true, "kb_add_document": true,
+	"memory_write": true,
 }
 
 // workingContextLimit returns the compaction trigger in tokens:

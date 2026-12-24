@@ -54,6 +54,8 @@ func (d *CapabilityDetector) Detect() map[string]bool {
 		"code_index_project",
 	}
 	remembrancesKeywords := []string{
+		"memory_search",
+		"memory_write",
 		"kb_",
 		"search_events",
 		"save_event",

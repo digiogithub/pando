@@ -66,7 +66,7 @@ func TestIsDeferredBuiltin(t *testing.T) {
 		}
 	}
 	core := []string{"bash", "view", "edit", "write", "patch", "grep", "glob", "ls", "fetch", "TodoWrite", "AskUserQuestion", "skill",
-		"tool_search", "session_history", "brave_search", "exa_search", "kb_search_documents", "kb_add_document", "recall", "remember",
+		"tool_search", "session_history", "brave_search", "exa_search", "memory_search", "memory_write", "kb_get_document", "forget",
 		"mesnada_spawn_agent", "mesnada_get_task", "mesnada_wait_task", "mesnada_await", "code_hybrid_search", "image_crop"}
 	for _, n := range core {
 		if IsDeferredBuiltin(n) {

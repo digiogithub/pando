@@ -357,7 +357,18 @@ func CoderAgentToolsWithMesnada(
 		}
 	}
 	if remembrances != nil {
+		memoriesEnabled, memoryTTL := false, 0
+		if cfg := config.Get(); cfg != nil {
+			memoriesEnabled, memoryTTL = cfg.Remembrances.MemoryEnabled, cfg.Remembrances.MemoryDefaultTTLDays
+		}
+		// memory_search / memory_write are the model-facing recall surface.
+		// The tools they supersede stay registered but deferred (see
+		// tools.IsDeferredBuiltin): tool_search still loads them, and a call
+		// under an old name is routed to the unified tool, which runs the old
+		// implementation (tools.ResolveToolAlias).
 		baseTools = append(baseTools,
+			tools.NewMemorySearchTool(remembrances, memoriesEnabled, memoryTTL),
+			tools.NewMemoryWriteTool(remembrances.KB, memoriesEnabled, memoryTTL),
 			tools.NewKBAddDocumentTool(remembrances.KB),
 			tools.NewKBSearchDocumentsTool(remembrances.KB),
 			tools.NewKBGetDocumentTool(remembrances.KB),
@@ -385,10 +396,10 @@ func CoderAgentToolsWithMesnada(
 		if remembrances.KB != nil && remembrances.KB.WikiLinksEnabled() {
 			baseTools = append(baseTools, tools.NewKBRelatedDocumentsTool(remembrances.KB))
 		}
-		if cfg := config.Get(); cfg != nil && cfg.Remembrances.MemoryEnabled {
+		if memoriesEnabled {
 			baseTools = append(baseTools,
-				tools.NewRememberTool(remembrances.KB, cfg.Remembrances.MemoryDefaultTTLDays),
-				tools.NewRecallTool(remembrances.KB, cfg.Remembrances.MemoryDefaultTTLDays),
+				tools.NewRememberTool(remembrances.KB, memoryTTL),
+				tools.NewRecallTool(remembrances.KB, memoryTTL),
 				tools.NewForgetTool(remembrances.KB),
 			)
 		}

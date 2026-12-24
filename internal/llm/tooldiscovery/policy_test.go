@@ -176,10 +176,12 @@ func TestPolicy_DiscoveryIsPerSessionAndAppendsAtEnd(t *testing.T) {
 
 func TestPolicy_DefaultDefersHeavyBuiltins(t *testing.T) {
 	reg := tooldiscovery.NewRegistry()
-	for _, n := range []string{"bash", "view", "grep", "fetch", "mesnada_spawn_agent", "kb_search_documents", "code_hybrid_search", "image_crop"} {
+	for _, n := range []string{"bash", "view", "grep", "fetch", "mesnada_spawn_agent", "memory_search", "memory_write", "kb_get_document", "code_hybrid_search", "image_crop"} {
 		_ = reg.Register(&stubTool{name: n}, tooldiscovery.ClassifySource(n), false)
 	}
-	deferredNames := []string{"design_create", "desktop_click", "browser_navigate", "cron_create", "code_index_project", "mesnada_swarm", "pando_setup", "pando_stats"}
+	deferredNames := []string{"design_create", "desktop_click", "browser_navigate", "cron_create", "code_index_project", "mesnada_swarm", "pando_setup", "pando_stats",
+		// Superseded by memory_search / memory_write.
+		"kb_search_documents", "kb_add_document", "hybrid_search_remembrances", "search_events", "recall", "remember"}
 	for _, n := range deferredNames {
 		_ = reg.Register(&stubTool{name: n}, tooldiscovery.ClassifySource(n), false)
 	}
@@ -189,7 +191,7 @@ func TestPolicy_DefaultDefersHeavyBuiltins(t *testing.T) {
 	for _, v := range tooldiscovery.NewSelectionPolicy(cfg).Apply(reg, &stubTool{name: "tool_search"}) {
 		vis[v.Info().Name] = true
 	}
-	for _, n := range []string{"bash", "view", "grep", "fetch", "mesnada_spawn_agent", "kb_search_documents", "code_hybrid_search", "image_crop", "tool_search"} {
+	for _, n := range []string{"bash", "view", "grep", "fetch", "mesnada_spawn_agent", "memory_search", "memory_write", "kb_get_document", "code_hybrid_search", "image_crop", "tool_search"} {
 		if !vis[n] {
 			t.Errorf("%s should be visible", n)
 		}
@@ -206,6 +208,35 @@ func TestPolicy_DefaultDefersHeavyBuiltins(t *testing.T) {
 	got := tooldiscovery.NewSelectionPolicy(cfg).Apply(reg2, nil)
 	if len(got) != 1 {
 		t.Errorf("forced design_create should be visible, got %d", len(got))
+	}
+}
+
+// Tools superseded by memory_search / memory_write are hidden only when the
+// unified tool is registered in the same set; below the auto threshold too.
+func TestPolicy_SupersededRecallToolsDeferredOnlyNextToUnifiedTools(t *testing.T) {
+	visible := func(names ...string) map[string]bool {
+		reg := tooldiscovery.NewRegistry()
+		for _, n := range names {
+			_ = reg.Register(&stubTool{name: n}, tooldiscovery.ClassifySource(n), false)
+		}
+		vis := map[string]bool{}
+		for _, v := range tooldiscovery.NewSelectionPolicy(tooldiscovery.DefaultPolicyConfig()).Apply(reg, &stubTool{name: "tool_search"}) {
+			vis[v.Info().Name] = true
+		}
+		return vis
+	}
+	vis := visible("bash", "kb_search_documents", "recall", "kb_add_document")
+	for _, n := range []string{"kb_search_documents", "recall", "kb_add_document"} {
+		if !vis[n] {
+			t.Errorf("%s must stay visible without the unified tools", n)
+		}
+	}
+	vis = visible("bash", "memory_search", "kb_search_documents", "recall", "kb_add_document")
+	if !vis["memory_search"] || vis["kb_search_documents"] || vis["recall"] {
+		t.Errorf("memory_search must hide the search tools it supersedes: %v", vis)
+	}
+	if !vis["kb_add_document"] {
+		t.Error("kb_add_document must stay visible while memory_write is absent")
 	}
 }
 

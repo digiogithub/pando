@@ -23,7 +23,7 @@ func TestHuntPromptCoversPhasesAndTools(t *testing.T) {
 	// tools: parallel subagents for the hunt and the KB for the report.
 	for _, want := range []string{
 		"RECON", "PARALLEL HUNT", "DISPROVE", "FOLLOW THE DATA",
-		"mesnada_spawn_agent", "kb_search_documents", "kb_add_document",
+		"mesnada_spawn_agent", "memory_search", "memory_write",
 	} {
 		if !strings.Contains(p, want) {
 			t.Errorf("HuntPrompt missing expected token %q", want)
@@ -36,7 +36,7 @@ func TestFixPromptEnforcesTDD(t *testing.T) {
 	// The fix workflow must gate source edits behind RED evidence and cover the
 	// full RED->GREEN cycle plus KB documentation.
 	for _, want := range []string{
-		"TDD GATE", "RED", "GREEN", "regression", "kb_add_document",
+		"TDD GATE", "RED", "GREEN", "regression", "memory_write",
 	} {
 		if !strings.Contains(p, want) {
 			t.Errorf("FixPrompt missing expected token %q", want)

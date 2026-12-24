@@ -86,11 +86,12 @@ func (p *SelectionPolicy) ApplyForSession(reg *Registry, toolSearch tools.BaseTo
 func (p *SelectionPolicy) apply(reg *Registry, toolSearch tools.BaseTool, discoveredTools []tools.BaseTool) []tools.BaseTool {
 	all := reg.All()
 	total := len(all)
+	present := registeredNames(all)
 
 	activate := p.shouldActivate(total)
 	if !activate {
 		if p.cfg.Mode == ModeAuto && toolSearch != nil {
-			if visible, ok := p.applyBuiltinDeferral(all, toolSearch, discoveredTools); ok {
+			if visible, ok := p.applyBuiltinDeferral(all, present, toolSearch, discoveredTools); ok {
 				return visible
 			}
 		}
@@ -114,7 +115,7 @@ func (p *SelectionPolicy) apply(reg *Registry, toolSearch tools.BaseTool, discov
 		if name == "tool_search" {
 			continue
 		}
-		if p.isNonDeferred(e) {
+		if p.isNonDeferred(e, present) {
 			visible = append(visible, e.Tool)
 			included[name] = true
 		}
@@ -133,12 +134,36 @@ func (p *SelectionPolicy) apply(reg *Registry, toolSearch tools.BaseTool, discov
 	return visible
 }
 
-// IsDeferred reports whether a given entry should be hidden initially.
+// IsDeferred reports whether a given entry should be hidden initially. It has
+// no registry context, so tools superseded by a unified tool are judged as if
+// that tool were absent.
 func (p *SelectionPolicy) IsDeferred(e Entry) bool {
-	return p.shouldActivate(1) && !p.isNonDeferred(e)
+	return p.shouldActivate(1) && !p.isNonDeferred(e, nil)
 }
 
-func (p *SelectionPolicy) isNonDeferred(e Entry) bool {
+// registeredNames is the lower-cased set of canonical names in all.
+func registeredNames(all []Entry) map[string]bool {
+	present := make(map[string]bool, len(all))
+	for _, e := range all {
+		present[strings.ToLower(e.Metadata.CanonicalName)] = true
+	}
+	return present
+}
+
+// deferredBuiltin reports whether name is a built-in hidden by default: a
+// heavy optional tool, or a tool superseded by a unified tool that is
+// registered in the same set (present).
+func deferredBuiltin(name string, present map[string]bool) bool {
+	if tools.IsDeferredBuiltin(name) {
+		return true
+	}
+	if u := tools.SupersedingTool(name); u != "" && present[u] {
+		return true
+	}
+	return false
+}
+
+func (p *SelectionPolicy) isNonDeferred(e Entry, present map[string]bool) bool {
 	name := strings.ToLower(e.Metadata.CanonicalName)
 	if p.nonDeferred[name] {
 		return true
@@ -149,7 +174,7 @@ func (p *SelectionPolicy) isNonDeferred(e Entry) bool {
 	}
 	// Heavy optional built-ins are deferred by default (reachable via
 	// tool_search); toolDiscovery.nonDeferredTools / metadata flag win above.
-	if tools.IsDeferredBuiltin(name) {
+	if deferredBuiltin(name, present) {
 		return false
 	}
 	// Tools whose source is not in the deferred sources list are non-deferred.
@@ -237,7 +262,8 @@ func isRAGToolName(name string) bool {
 		return true
 	}
 	switch name {
-	case "save_event", "search_events", "hybrid_search_remembrances":
+	case "save_event", "search_events", "hybrid_search_remembrances",
+		tools.MemorySearchToolName, tools.MemoryWriteToolName:
 		return true
 	}
 	return false
@@ -246,7 +272,7 @@ func isRAGToolName(name string) bool {
 // applyBuiltinDeferral is the below-threshold path of auto mode: heavy optional
 // built-ins are still deferred (MCP/Lua keep following the count threshold).
 // ok is false when nothing is deferred, so the caller keeps the plain path.
-func (p *SelectionPolicy) applyBuiltinDeferral(all []Entry, toolSearch tools.BaseTool, discovered []tools.BaseTool) ([]tools.BaseTool, bool) {
+func (p *SelectionPolicy) applyBuiltinDeferral(all []Entry, present map[string]bool, toolSearch tools.BaseTool, discovered []tools.BaseTool) ([]tools.BaseTool, bool) {
 	visible := make([]tools.BaseTool, 0, len(all)+1)
 	visible = append(visible, toolSearch)
 	included := map[string]bool{"tool_search": true}
@@ -256,7 +282,7 @@ func (p *SelectionPolicy) applyBuiltinDeferral(all []Entry, toolSearch tools.Bas
 			continue
 		}
 		name := e.Metadata.CanonicalName
-		if tools.IsDeferredBuiltin(name) && !p.nonDeferred[strings.ToLower(name)] && !e.Metadata.NonDeferred {
+		if deferredBuiltin(name, present) && !p.nonDeferred[strings.ToLower(name)] && !e.Metadata.NonDeferred {
 			deferred = true
 			continue
 		}

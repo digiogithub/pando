@@ -109,10 +109,9 @@ func TestInstructionsNameTheRequiredTools(t *testing.T) {
 	for _, want := range []string{
 		"/learning-finish",
 		"PRECEDENCE",
-		"kb_search_documents",
+		"memory_search",
 		"AskUserQuestion",
-		"kb_add_document",
-		"remember",
+		"memory_write",
 		"kb_mark_outdated",
 	} {
 		if !strings.Contains(got, want) {
@@ -127,7 +126,7 @@ func TestFinishPromptConsolidatesWithoutGitSideEffects(t *testing.T) {
 		t.Fatal("expected non-empty finish prompt")
 	}
 	for _, want := range []string{
-		"kb_add_document",
+		"memory_write",
 		"kb_mark_outdated",
 		"Do NOT commit",
 	} {

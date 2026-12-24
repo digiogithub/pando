@@ -80,11 +80,30 @@ func ResolveToolAlias(name string) string {
 	if canonical, ok := crossModelAliases[lower]; ok {
 		return canonical
 	}
+	if canonical, ok := supersededToolAliases[lower]; ok {
+		return canonical
+	}
 	// Case variants of canonical names ("Bash", "Edit", "Grep"...).
 	if canonical, ok := canonicalByLower[lower]; ok {
 		return canonical
 	}
 	return name
+}
+
+// supersededToolAliases maps Pando's own recall/write tools that the unified
+// memory_search / memory_write tools supersede. Unlike crossModelAliases these
+// names are real registered tools (deferred behind tool_search), so they must
+// not be listed by CrossModelAliasNames: that list is forced non-deferred by
+// the discovery policy, which would advertise the very tools this hides.
+// findToolForCall only consults an alias when no tool with the exact name is
+// in the list, so a visible legacy tool still wins over the alias.
+var supersededToolAliases = map[string]string{
+	kbSearchDocumentsToolName:        MemorySearchToolName,
+	hybridSearchRemembrancesToolName: MemorySearchToolName,
+	searchEventsToolName:             MemorySearchToolName,
+	recallToolName:                   MemorySearchToolName,
+	rememberToolName:                 MemoryWriteToolName,
+	kbAddDocumentToolName:            MemoryWriteToolName,
 }
 
 // canonicalByLower resolves case variants of Pando's own core tool names.

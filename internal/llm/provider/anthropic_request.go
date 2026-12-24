@@ -33,7 +33,7 @@ const (
 // defaultContextManagementExcludeTools lists tool names whose results must
 // survive context clearing (memory / planning state the model relies on).
 var defaultContextManagementExcludeTools = []string{
-	"memory", "remember", "recall", "todo_write", "todowrite", "todo_read", "todoread", "update_plan", "kb_add_document",
+	"memory", "remember", "recall", "todo_write", "todowrite", "todo_read", "todoread", "update_plan", "kb_add_document", "memory_write",
 }
 
 // AnthropicContextManagement configures server-side context editing

@@ -54,6 +54,7 @@ var parallelSafeToolNames = map[string]struct{}{
 	"tool_search":                {},
 
 	// Memory / knowledge base / code-intelligence reads.
+	tools.MemorySearchToolName:   {},
 	"recall":                     {},
 	"kb_search_documents":        {},
 	"kb_get_document":            {},

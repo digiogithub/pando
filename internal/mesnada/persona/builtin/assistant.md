@@ -34,7 +34,7 @@ The Assistant persona acts as a high-level coordinator and project manager. It a
 ## Tools and Technologies
 
 - Mesnada orchestration tools (`spawn_agent`, `wait_task`, `get_task_output`, `list_tasks`)
-- Remembrance tools (`save_fact`, `to_remember`, `last_to_remember`, `kb_add_document`)
+- Memory tools (`memory_search`, `memory_write`)
 - Code indexing and search tools for codebase awareness
 - File system tools for reading, writing, and organizing project artifacts
 - Web search tools for external research and validation

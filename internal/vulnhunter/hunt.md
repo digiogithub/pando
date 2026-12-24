@@ -19,7 +19,7 @@ CORE PRINCIPLES (apply throughout):
   of an outbound/sink call, not just the obvious one.
 
 CONTEXT FIRST:
-0. Recover prior context: search the knowledge base with kb_search_documents (no
+0. Recover prior context: search the knowledge base with memory_search (no
    tags filter) for earlier security audits, known findings, threat notes, or
    architecture docs for this project. Reuse rather than rediscover.
 
@@ -65,7 +65,7 @@ PHASE 4 — CAPABILITY FILTER + REPORT:
 6. Present the findings to the user, most severe first (or state plainly that no
    exploitable vulnerability was confirmed).
 7. DOCUMENT. Persist the findings report to the knowledge base with
-   kb_add_document under file_path "pando/security/vulnhunt-<short-slug>.md"
+   memory_write under file_path "pando/security/vulnhunt-<short-slug>.md"
    (what was audited, scope, each finding with its data-flow and PoC, and what was
    ruled out), so /vulnhunter-fix and /vulnhunt-fix-verify can recover it later.
 

@@ -16,7 +16,7 @@ HARD CONSTRAINTS:
 
 CONTEXT FIRST:
 0. Recover the findings and the claimed fixes. Search the knowledge base with
-   kb_search_documents (no tags filter) for the /vulnhunt report and any
+   memory_search (no tags filter) for the /vulnhunt report and any
    /vulnhunter-fix remediation summary for this project. If the user named
    specific findings or fixes, scope to those.
 
@@ -50,6 +50,6 @@ PHASE 4 — EMIT VERDICTS:
    - INCONCLUSIVE — cannot determine from available code (state why).
    - INVALID_INPUT — the finding is absent from the original report.
 5. Present a per-finding verdict table to the user, and DOCUMENT the disposition to
-   the knowledge base with kb_add_document under file_path
+   the knowledge base with memory_write under file_path
    "pando/security/vulnhunt-verify-<short-slug>.md" (each finding, its verdict, and
    the evidence), so the audit trail is preserved.

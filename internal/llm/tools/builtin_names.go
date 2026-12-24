@@ -55,9 +55,11 @@ var builtinToolNames = map[string]struct{}{
 	DesignPresentToolName:    {},
 
 	// Memory tools.
-	rememberToolName: {},
-	recallToolName:   {},
-	forgetToolName:   {},
+	MemorySearchToolName: {},
+	MemoryWriteToolName:  {},
+	rememberToolName:     {},
+	recallToolName:       {},
+	forgetToolName:       {},
 
 	// Desktop Controller (accessibility-tree based UI automation) tools.
 	DesktopAppsToolName:       {},
@@ -152,6 +154,17 @@ func IsDeferredBuiltin(name string) bool {
 	return false
 }
 
+// SupersedingTool returns the unified tool that supersedes name
+// (memory_search for kb_search_documents, hybrid_search_remembrances,
+// search_events and recall; memory_write for remember and kb_add_document), or
+// "" when nothing does. The discovery policy defers a superseded tool only
+// when its superseding tool is registered alongside it, so a tool set built
+// without the unified tools (an MCP bridge, a narrow test or profile set)
+// keeps the old tools visible.
+func SupersedingTool(name string) string {
+	return supersededToolAliases[strings.ToLower(name)]
+}
+
 // DeferredBuiltinSummary is the one-line hint advertised in tool_search's
 // description so the model knows deferred groups exist.
-const DeferredBuiltinSummary = "design_*, desktop_*, browser_*, cron_*/schedule_wakeup, code index admin (code_index_*, code_delete_project, code_reindex_file, code_get_project_stats), mesnada list/cancel/output/note/swarm, kb_delete_document, kb_mark_outdated, pando_setup, pando_stats, sourcegraph, plus MCP and Lua tools"
+const DeferredBuiltinSummary = "design_*, desktop_*, browser_*, cron_*/schedule_wakeup, code index admin (code_index_*, code_delete_project, code_reindex_file, code_get_project_stats), mesnada list/cancel/output/note/swarm, kb_delete_document, kb_mark_outdated, the old recall tools memory_search/memory_write replace, pando_setup, pando_stats, sourcegraph, plus MCP and Lua tools"

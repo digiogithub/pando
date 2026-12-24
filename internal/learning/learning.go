@@ -130,10 +130,10 @@ and nothing that changes git state:
 1. Review what this session actually discovered that was NOT trivially derivable from the
    code or git history: design decisions, non-obvious constraints, gotchas, how a subsystem
    really behaves, choices the user made.
-2. Persist it as living documentation: write or UPDATE the relevant kb_add_document entries
-   (clear file_path, wiki-linked with [[...]]), and store short durable facts with remember
-   under stable keys. Prefer updating an existing document over creating a duplicate — search
-   with kb_search_documents first.
+2. Persist it as living documentation: write or UPDATE the relevant knowledge-base documents
+   with memory_write and a file_path (clear path, wiki-linked with [[...]]), and store short
+   durable facts with memory_write and a stable key. Prefer updating an existing document over
+   creating a duplicate — search with memory_search first.
 3. Reconcile existing documentation: if you touched or relied on a KB doc that is now stale,
    update it; if a doc was superseded, mark it outdated (kb_mark_outdated) rather than deleting
    it, unless it is truly junk.
@@ -152,10 +152,9 @@ lookups or one-line factual answers, and never block an emergency user-directed
 fix; if you deviate, say so in one line and move on.
 
 1. RECOVER CONTEXT BEFORE ACTING.
-   Before any task that builds on prior work, search the knowledge base first with
-   ` + "`kb_search_documents`" + ` (untagged, so anything related surfaces) or
-   ` + "`hybrid_search_remembrances`" + `, and ` + "`recall`" + ` any facts you may
-   have stored. Use the code-index tools (code_find_symbol, code_get_symbols_overview,
+   Before any task that builds on prior work, search project memory first with
+   ` + "`memory_search`" + ` (no tags filter, so anything related surfaces: KB
+   documents, stored facts, past sessions and code in one call). Use the code-index tools (code_find_symbol, code_get_symbols_overview,
    code_hybrid_search, code_search_pattern) for structure. Do not guess at an unstated
    requirement and build on the guess.
 
@@ -169,9 +168,9 @@ fix; if you deviate, say so in one line and move on.
 
 3. CAPTURE WHAT YOU DISCOVER.
    Persist non-trivial findings, analyses and decisions as living documentation with
-   ` + "`kb_add_document`" + ` under a clear file_path, wiki-linked ([[...]]) into the
-   graph. Store short, durable, key-identified facts with ` + "`remember`" + ` (never
-   long content). Do NOT document what is trivially re-derivable from the code, tests or
+   ` + "`memory_write`" + ` under a clear file_path, wiki-linked ([[...]]) into the
+   graph. Store short, durable, key-identified facts with ` + "`memory_write`" + ` and a
+   key (never long content). Do NOT document what is trivially re-derivable from the code, tests or
    git history — capture the reasoning, the gotchas and the decisions, not the obvious.
    Update an existing document in place rather than creating a duplicate.
 
