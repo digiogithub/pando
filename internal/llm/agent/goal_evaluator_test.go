@@ -89,3 +89,45 @@ func TestGoalEvaluatorFlagsStallOnRepeatedNoProgress(t *testing.T) {
 		t.Fatal("expected evaluator to flag stall on repeated no-progress state")
 	}
 }
+
+func TestGoalEvaluatorSpanishPatterns(t *testing.T) {
+	evaluator := NewHeuristicGoalEvaluator()
+	eval := func(msg string) EvaluationResult {
+		t.Helper()
+		goal := NewGoalState("goal-es", "session-1", "Terminar la fase cinco", 5, 600)
+		result, err := evaluator.Evaluate(context.Background(), goal, msg, nil)
+		if err != nil {
+			t.Fatalf("Evaluate(%q): %v", msg, err)
+		}
+		return result
+	}
+
+	if r := eval("OBJETIVO COMPLETADO: la fase cinco está hecha"); !r.Complete || r.Reason != "la fase cinco está hecha" {
+		t.Fatalf("explicit Spanish completion: %+v", r)
+	}
+	if r := eval("OBJETIVO BLOQUEADO: necesito credenciales"); !r.Blocked {
+		t.Fatalf("explicit Spanish block: %+v", r)
+	}
+	if r := eval("Implementado correctamente; todos los tests pasan."); !r.Complete {
+		t.Fatalf("Spanish completion pattern: %+v", r)
+	}
+	if r := eval("Implementado correctamente. Todavía falta añadir tests."); r.Complete {
+		t.Fatalf("Spanish remaining work must block completion: %+v", r)
+	}
+	if r := eval("No puedo continuar sin las credenciales del repositorio."); !r.Blocked {
+		t.Fatalf("Spanish blocked pattern: %+v", r)
+	}
+	if r := eval("Corregí el parser y añadí la prueba."); !r.ProgressMade {
+		t.Fatalf("Spanish action progress (accented verbs): %+v", r)
+	}
+	if r := eval("Sigo atascado con el mismo error."); r.ProgressMade {
+		t.Fatalf("Spanish no-progress pattern: %+v", r)
+	}
+	if got := extractNextStep("Hecho.\nSiguiente paso: ejecutar la migración"); got != "ejecutar la migración" {
+		t.Fatalf("Spanish next step = %q", got)
+	}
+	// A word that merely contains a phrase does not match.
+	if matchesAny(blockedRules, "desbloqueado porque sí") {
+		t.Fatal("phrase matched inside a longer word")
+	}
+}

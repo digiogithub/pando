@@ -42,8 +42,8 @@ func NewHeuristicGoalEvaluatorWithThreshold(stallThreshold int) *HeuristicGoalEv
 }
 
 var (
-	explicitGoalCompletedPattern = regexp.MustCompile(`(?is)\bGOAL COMPLETED\b\s*:?\s*(.*)`)
-	explicitGoalBlockedPattern   = regexp.MustCompile(`(?is)\bGOAL BLOCKED\b\s*:?\s*(.*)`)
+	explicitGoalCompletedPattern = regexp.MustCompile(`(?is)\b(?:GOAL COMPLETED|OBJETIVO COMPLETADO)\b\s*:?\s*(.*)`)
+	explicitGoalBlockedPattern   = regexp.MustCompile(`(?is)\b(?:GOAL BLOCKED|OBJETIVO BLOQUEADO)\b\s*:?\s*(.*)`)
 
 	patternCompletionRules = []*regexp.Regexp{
 		regexp.MustCompile(`(?i)\b(successfully (implemented|completed|finished|resolved|verified))\b`),
@@ -51,27 +51,39 @@ var (
 		regexp.MustCompile(`(?i)\b(verified (working|it works|the fix works|the implementation works))\b`),
 		regexp.MustCompile(`(?i)\b(goal achieved)\b`),
 		regexp.MustCompile(`(?i)\b(completed successfully)\b`),
+		spanishRule(`(?:implementad[oa]s?|completad[oa]s?|terminad[oa]s?|finalizad[oa]s?|resuelt[oa]s?|verificad[oa]s?) (?:con éxito|correctamente)`),
+		spanishRule(`(?:todos los|todas las) (?:tests|pruebas|comprobaciones) (?:pasan|han pasado|pasaron)`),
+		spanishRule(`objetivo (?:cumplido|conseguido|alcanzado|logrado)`),
+		spanishRule(`verificado que funciona`),
 	}
 
 	actionProgressRules = []*regexp.Regexp{
 		regexp.MustCompile(`(?i)\b(implemented|created|updated|modified|fixed|resolved|refactored|added|ran|verified|tested|inspected|analyzed|validated|wired|integrated)\b`),
 		regexp.MustCompile(`(?i)\b(all tests pass|tests passed|verified working|working as expected)\b`),
+		spanishRule(`implementé|implementad[oa]s?|creé|cread[oa]s?|actualicé|actualizad[oa]s?|modifiqué|modificad[oa]s?|arreglé|arreglad[oa]s?|corregí|corregid[oa]s?|resolví|resuelt[oa]s?|refactoricé|refactorizad[oa]s?|añadí|añadid[oa]s?|agregué|agregad[oa]s?|ejecuté|verifiqué|verificad[oa]s?|probé|analicé|analizad[oa]s?|validé|validad[oa]s?|integré|integrad[oa]s?`),
+		spanishRule(`(?:los tests|las pruebas) (?:pasan|han pasado|pasaron)|funciona como se esperaba`),
 	}
 
 	blockedRules = []*regexp.Regexp{
 		regexp.MustCompile(`(?i)\b(cannot continue without|can't continue without)\b`),
 		regexp.MustCompile(`(?i)\b(blocked by|waiting for user input|waiting for credentials|waiting for permission|waiting for access)\b`),
 		regexp.MustCompile(`(?i)\b(missing credentials|missing permission|missing access|need credentials|need permission|need access)\b`),
+		spanishRule(`no puedo (?:continuar|seguir) sin|bloquead[oa] por`),
+		spanishRule(`esperando (?:(?:la )?(?:respuesta|confirmación|entrada) del usuario|credenciales|permisos?|acceso)`),
+		spanishRule(`(?:faltan|necesito) (?:las )?(?:credenciales|permisos?|acceso)`),
 	}
 
 	remainingWorkRules = []*regexp.Regexp{
 		regexp.MustCompile(`(?i)\b(still need(?:s)? to|remaining|remain(?:ing)? tasks?|next step|next steps|pending|follow-?up|left to do|continue|continuing|not yet|todo)\b`),
 		regexp.MustCompile(`(?i)\b(will now|i will now|next i(?:'|’)ll|then i(?:'|’)ll)\b`),
+		spanishRule(`(?:todavía|aún) (?:tengo que|hay que|falta|faltan|queda|quedan|no)|pendientes?|(?:siguiente|próximo)s? pasos?|(?:queda|falta) por hacer|a continuación|ahora voy a|continuar|continuando`),
 	}
 
 	noProgressRules = []*regexp.Regexp{
 		regexp.MustCompile(`(?i)\b(no progress|unable to make progress|haven't made progress|have not made progress)\b`),
 		regexp.MustCompile(`(?i)\b(still stuck|same issue|same blocker|still failing|still blocked)\b`),
+		spanishRule(`sin (?:progreso|avances)|no he (?:hecho|logrado) (?:ningún )?(?:progreso|avances?)|no puedo avanzar`),
+		spanishRule(`sigo atascad[oa]|sigue fallando|sigue bloquead[oa]|(?:el )?mismo (?:problema|error|bloqueo)`),
 	}
 )
 
@@ -231,6 +243,8 @@ func extractNextStep(progress string) string {
 		regexp.MustCompile(`(?im)^\s*next step\s*:\s*(.+)$`),
 		regexp.MustCompile(`(?im)^\s*next\s*:\s*(.+)$`),
 		regexp.MustCompile(`(?im)^\s*remaining work\s*:\s*(.+)$`),
+		regexp.MustCompile(`(?im)^\s*(?:siguiente|próximo) paso\s*:\s*(.+)$`),
+		regexp.MustCompile(`(?im)^\s*trabajo pendiente\s*:\s*(.+)$`),
 	}
 	for _, pattern := range patterns {
 		if matched := pattern.FindStringSubmatch(progress); len(matched) > 1 {
@@ -270,4 +284,11 @@ func fallbackReason(values ...string) string {
 		}
 	}
 	return ""
+}
+
+// spanishRule compiles a case-insensitive alternation of Spanish phrases.
+// Go's \b is ASCII-only and fails next to accented letters (ó, é, í), so the
+// phrase is bounded by any non-letter, non-digit rune instead.
+func spanishRule(alternation string) *regexp.Regexp {
+	return regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}_])(?:` + alternation + `)(?:$|[^\p{L}\p{N}_])`)
 }
