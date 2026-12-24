@@ -209,22 +209,51 @@ func filterAGUITools(allTools []tools.BaseTool, allow, deny []string, mesnada bo
 	}
 	kept := make([]tools.BaseTool, 0, len(allTools))
 	for _, t := range allTools {
-		if aguiToolAllowed(t.Info().Name, allow, deny, mesnada) {
+		name := t.Info().Name
+		if len(tools.SupersededTools(name)) > 0 {
+			if scoped, ok := scopeUnifiedAGUITool(t, name, allow, deny); ok {
+				kept = append(kept, scoped)
+			}
+			continue
+		}
+		if aguiToolAllowed(name, allow, deny, mesnada) {
 			kept = append(kept, t)
 		}
 	}
 	return kept
 }
 
-// aguiToolAllowed is the single predicate behind filterAGUITools.
+// scopeUnifiedAGUITool applies the lists to memory_search / memory_write.
+//
+// They supersede the old recall tools, which tool discovery has already
+// deferred behind tool_search by the time this filter runs (and an allow-list
+// always drops tool_search). Lists written against the old names therefore
+// keep their meaning through the unified tool, narrowed to exactly what those
+// names allow: an allow-list naming kb_search_documents yields a memory_search
+// that reads the KB only, and a deny-list naming kb_add_document leaves a
+// memory_write that can only store key facts. Matching the unified name itself
+// keeps or drops the whole tool, as for any other tool.
+func scopeUnifiedAGUITool(t tools.BaseTool, name string, allow, deny []string) (tools.BaseTool, bool) {
+	if matchesGlob(deny, name) {
+		return nil, false
+	}
+	allowedWhole := len(allow) == 0 || matchesGlob(allow, name)
+	return tools.ScopeUnifiedMemoryTool(t, func(legacy string) bool {
+		if matchesGlob(deny, legacy) {
+			return false
+		}
+		return allowedWhole || matchesGlob(allow, legacy)
+	})
+}
+
+// aguiToolAllowed is the single predicate behind filterAGUITools for every
+// tool except the unified memory pair (see scopeUnifiedAGUITool).
 func aguiToolAllowed(name string, allow, deny []string, mesnada bool) bool {
 	if !mesnada && strings.HasPrefix(name, mesnadaToolPrefix) {
 		return false
 	}
-	for _, pattern := range deny {
-		if ok, err := path.Match(pattern, name); err == nil && ok {
-			return false
-		}
+	if matchesGlob(deny, name) {
+		return false
 	}
 	if len(allow) == 0 {
 		return true
@@ -243,7 +272,12 @@ func aguiToolAllowed(name string, allow, deny []string, mesnada bool) bool {
 	if name == toolSearchToolName {
 		return false
 	}
-	for _, pattern := range allow {
+	return matchesGlob(allow, name)
+}
+
+// matchesGlob reports whether any pattern matches name.
+func matchesGlob(patterns []string, name string) bool {
+	for _, pattern := range patterns {
 		if ok, err := path.Match(pattern, name); err == nil && ok {
 			return true
 		}

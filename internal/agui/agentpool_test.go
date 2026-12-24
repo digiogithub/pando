@@ -484,3 +484,34 @@ func TestPoolGet_ProfileToolAllowListEnforcedExactlyLikeAdapterWide(t *testing.T
 		t.Fatal("grep must survive: it matches the profile's allow-list")
 	}
 }
+
+// Lists written against the old recall tool names keep their meaning through
+// the unified memory pair, which discovery offers in their place: narrowed to
+// what those names allow, never widened.
+func TestFilterAGUITools_LegacyMemoryNamesScopeUnifiedTools(t *testing.T) {
+	search := tools.NewMemorySearchTool(nil, false, 0)
+	write := tools.NewMemoryWriteTool(nil, false, 0)
+	// Empty services leave the unified tools with no capability at all, so
+	// any legacy allow-list drops them: nothing to scope into.
+	got := filterAGUITools([]tools.BaseTool{search, write, fakeAGUITool{"bash"}}, []string{"kb_search_documents", "kb_add_document"}, nil, true)
+	if len(got) != 0 {
+		t.Fatalf("expected empty unified tools to be dropped, got %d tools", len(got))
+	}
+
+	// Naming the unified tool keeps it whole, like any other tool.
+	got = filterAGUITools([]tools.BaseTool{fakeAGUITool{"memory_search"}}, []string{"memory_search"}, nil, true)
+	if len(got) != 1 {
+		t.Fatalf("explicitly allowed memory_search should be kept, got %d", len(got))
+	}
+	// A legacy name in the allow-list reaches the unified tool (scoping of
+	// real memory tools is covered by tools.TestScopeUnifiedMemoryTool*).
+	got = filterAGUITools([]tools.BaseTool{fakeAGUITool{"memory_search"}, fakeAGUITool{"bash"}}, []string{"kb_search_documents"}, nil, true)
+	if len(got) != 1 || got[0].Info().Name != "memory_search" {
+		t.Fatalf("legacy allow-list should keep memory_search only, got %v", got)
+	}
+	// Denying it by name drops it.
+	got = filterAGUITools([]tools.BaseTool{fakeAGUITool{"memory_search"}}, nil, []string{"memory_*"}, true)
+	if len(got) != 0 {
+		t.Fatalf("denied memory_search should be dropped, got %d", len(got))
+	}
+}

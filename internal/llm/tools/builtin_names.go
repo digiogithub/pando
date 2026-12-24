@@ -1,6 +1,9 @@
 package tools
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // builtinToolNames is the canonical set of tools implemented natively by the
 // agent. These are always invoked directly and never live in the MCP gateway
@@ -163,6 +166,21 @@ func IsDeferredBuiltin(name string) bool {
 // keeps the old tools visible.
 func SupersedingTool(name string) string {
 	return supersededToolAliases[strings.ToLower(name)]
+}
+
+// SupersededTools returns the legacy tools the unified tool name supersedes
+// (the inverse of SupersedingTool), sorted, or nil when name supersedes none.
+// Allow/deny lists written against the old names use it to keep meaning the
+// same thing once the unified tool is the one actually offered.
+func SupersededTools(name string) []string {
+	var out []string
+	for old, unified := range supersededToolAliases {
+		if unified == name {
+			out = append(out, old)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // DeferredBuiltinSummary is the one-line hint advertised in tool_search's
