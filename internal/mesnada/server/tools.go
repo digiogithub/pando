@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/digiogithub/pando/internal/config"
 	llmtools "github.com/digiogithub/pando/internal/llm/tools"
 	"github.com/digiogithub/pando/internal/mesnada/depth"
 	"github.com/digiogithub/pando/internal/mesnada/engines"
@@ -96,7 +97,14 @@ func (s *Server) registerTools() {
 // canonical llmtools implementations, ensuring consistent parameter schemas across
 // both the pando MCP server and the internal mesnada server.
 func buildRemembrancesLLMTools(svc *rag.RemembrancesService) []llmtools.BaseTool {
+	memoriesEnabled, memoryTTL := false, 0
+	if cfg := config.Get(); cfg != nil {
+		memoriesEnabled, memoryTTL = cfg.Remembrances.MemoryEnabled, cfg.Remembrances.MemoryDefaultTTLDays
+	}
 	return []llmtools.BaseTool{
+		// Unified recall pair first, as in Pando's own agents and MCP server.
+		llmtools.NewMemorySearchTool(svc, memoriesEnabled, memoryTTL),
+		llmtools.NewMemoryWriteTool(svc.KB, memoriesEnabled, memoryTTL),
 		llmtools.NewKBAddDocumentTool(svc.KB),
 		llmtools.NewKBSearchDocumentsTool(svc.KB),
 		llmtools.NewKBGetDocumentTool(svc.KB),

@@ -68,7 +68,7 @@ pasting the reference block verbatim.
 FOLLOW THESE STEPS IN ORDER (and practice the rules while you apply them):
 
 1. CONTEXT FIRST. Before editing, recover context: search the knowledge base with
-   memory_search (kb_search_documents over MCP; no tags filter) for anything
+   memory_search (or kb_search_documents; no tags filter) for anything
    about AGENTS.md, the project conventions, or prior agent-instruction work. Then locate and READ the current
    AGENTS.md at the project root if one exists, and any CLAUDE.md or similar
    instruction file whose content should be reconciled. You must understand the
@@ -106,7 +106,7 @@ FOLLOW THESE STEPS IN ORDER (and practice the rules while you apply them):
    every MANDATORY clause is present and labelled, and project content is intact.
 
 7. DOCUMENT. After writing AGENTS.md, record a short summary of what you changed
-   with memory_write and a file_path (kb_add_document over MCP): what changed,
+   with memory_write and a file_path (or kb_add_document): what changed,
    files touched, why, how verified, per the project's documentation rule.
 
 ===== CANONICAL MANDATORY CLAUSES (reference checklist — evaluate & merge, do NOT paste verbatim) =====

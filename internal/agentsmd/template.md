@@ -12,12 +12,13 @@ library-docs tools, and a headless browser. Use the exact tool names listed
 below; if a tool is unavailable in the current environment, fall back to the
 closest equivalent and say so explicitly.
 
-Tool names differ slightly by harness. Inside Pando, `memory_search` and
-`memory_write` are the memory tools. Through Pando's MCP server (Claude Code,
-Codex, other clients) the same operations are split into finer tools:
-`memory_search` corresponds to `kb_search_documents` / `hybrid_search_remembrances`
-(plus `recall` and `search_events`), and `memory_write` to `kb_add_document`
-(plus `remember`). Use whichever set your harness exposes.
+The memory tools are `memory_search` and `memory_write`, both inside Pando and
+through Pando's MCP server (where a client may prefix them, e.g.
+`mcp__pando__memory_search`). Older setups only expose the finer tools they
+replace: `memory_search` corresponds to `kb_search_documents` /
+`hybrid_search_remembrances` (plus `recall` and `search_events`), and
+`memory_write` to `kb_add_document` (plus `remember`). Use whichever set your
+harness exposes.
 
 ### 1. MANDATORY: gather context BEFORE starting any task
 
@@ -25,7 +26,7 @@ Before writing code, designing, fixing, or planning anything that builds on prio
 work, you **MUST** recover the relevant context first. Never start from a blank
 slate when prior knowledge exists. In order:
 
-1. **Knowledge base first.** Search with `memory_search` (over MCP:
+1. **Knowledge base first.** Search with `memory_search` (older setups:
    `kb_search_documents`, or `hybrid_search_remembrances` when you also want
    past sessions and indexed code in the same query). One query returns BOTH the
    stored documentation AND the short facts saved as memories, ranked together,
@@ -48,9 +49,9 @@ slate when prior knowledge exists. In order:
    specific function/type), `code_hybrid_search` (semantic search across the
    codebase and related indexed projects), and `code_search_pattern` (literal or
    regex matches). Prefer these over blind file reads when locating code.
-4. **Exact key lookups are the exception.** Look a fact up by its key (`recall`
-   over MCP) only when you already know roughly which key you are after. It is
-   never a substitute for the KB search above.
+4. **Exact key lookups are the exception.** Look a fact up by its key (`recall`)
+   only when you already know roughly which key you are after. It is never a
+   substitute for the KB search above.
 
 If, after searching, no relevant context exists, state that briefly and proceed.
 
@@ -79,7 +80,7 @@ For anything larger than a trivial change you **MUST** produce a written plan
 before implementing:
 
 - Break the work into **phases**, each independently testable.
-- Save the plan to the KB with `memory_write` and a `file_path` (over MCP:
+- Save the plan to the KB with `memory_write` and a `file_path` (older setups:
   `kb_add_document`) under a clear path (e.g. `<project>/plans/<short-slug>_plan.md`)
   so it survives the session and can be recovered later with the KB search.
 - If you are unsure whether a plan already exists, search for it first and
@@ -101,7 +102,7 @@ before implementing:
 ### 5. MANDATORY: document every change in the knowledge base
 
 Every time you modify, implement, fix, or refactor anything, you **MUST** record
-a summary in the KB (`memory_write` with a `file_path`; over MCP `kb_add_document`)
+a summary in the KB (`memory_write` with a `file_path`; older setups `kb_add_document`)
 once the change is done. This keeps a living,
 active documentation of the project and is **not optional** — it applies even to
 small or one-line changes.
@@ -131,14 +132,14 @@ instead of a pile of loose files. Linking a document that does not exist yet is
 
 ### 6. Choosing the right memory tool
 
-- **Short fact under a key** — `memory_write` with a `key` (over MCP: `remember`).
+- **Short fact under a key** — `memory_write` with a `key` (older setups: `remember`).
   ONLY for short, durable facts identified by a stable key (e.g.
   `project.test_command`, `user.preferred_lang`); writing the same key again
   updates it. Never use it for long or structured content.
-- **KB document** — `memory_write` with a `file_path` (over MCP: `kb_add_document`).
+- **KB document** — `memory_write` with a `file_path` (older setups: `kb_add_document`).
   For any extensive or ordered information: plans, analyses, design notes,
   multi-step decisions, references, change summaries.
-- **Searching** — `memory_search` (over MCP: `kb_search_documents` /
+- **Searching** — `memory_search` (older setups: `kb_search_documents` /
   `hybrid_search_remembrances`) finds both kinds; it is what the mandatory
   pre-task search runs.
 

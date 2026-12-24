@@ -428,7 +428,16 @@ func buildMCPServerTools(ctx context.Context, appSvc *app.App) []llmtools.BaseTo
 	}
 
 	if appSvc.Remembrances != nil {
+		memoriesEnabled, memoryTTL := false, 0
+		if cfg != nil {
+			memoriesEnabled, memoryTTL = cfg.Remembrances.MemoryEnabled, cfg.Remembrances.MemoryDefaultTTLDays
+		}
 		tools = append(tools,
+			// memory_search / memory_write are the unified recall surface Pando's
+			// own agents use. The finer tools below stay for existing clients and
+			// for operations the unified pair does not cover.
+			llmtools.NewMemorySearchTool(appSvc.Remembrances, memoriesEnabled, memoryTTL),
+			llmtools.NewMemoryWriteTool(appSvc.Remembrances.KB, memoriesEnabled, memoryTTL),
 			llmtools.NewKBAddDocumentTool(appSvc.Remembrances.KB),
 			llmtools.NewKBSearchDocumentsTool(appSvc.Remembrances.KB),
 			llmtools.NewKBGetDocumentTool(appSvc.Remembrances.KB),
