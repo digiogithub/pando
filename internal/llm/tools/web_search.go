@@ -210,14 +210,7 @@ func (t *webSearchTool) Run(ctx context.Context, call ToolCall) (ToolResponse, e
 	if sessionID == "" || messageID == "" {
 		return ToolResponse{}, fmt.Errorf("session ID and message ID are required")
 	}
-	if !t.permissions.Request(permission.CreatePermissionRequest{
-		SessionID:   sessionID,
-		Path:        config.WorkingDirectory(),
-		ToolName:    WebSearchToolName,
-		Action:      "web_search",
-		Description: fmt.Sprintf("Web search: %s", req.Query),
-		Params:      req,
-	}) {
+	if !t.permissions.Request(webSearchPermissionRequest(sessionID, req)) {
 		return ToolResponse{}, permission.ErrorPermissionDenied
 	}
 
@@ -253,6 +246,29 @@ func (t *webSearchTool) Run(ctx context.Context, call ToolCall) (ToolResponse, e
 		return NewTextResponse(formatWebSearchResult(eng, req, res, notes)), nil
 	}
 	return NewTextErrorResponse("Web search failed: " + strings.Join(notes, "; ")), nil
+}
+
+// webSearchPermissionRequest is the permission request Run raises for one
+// search. PermissionPreGranted checks the same request, so the two can never
+// disagree on its scope (tool, action, session, path).
+func webSearchPermissionRequest(sessionID string, req webSearchRequest) permission.CreatePermissionRequest {
+	return permission.CreatePermissionRequest{
+		SessionID:   sessionID,
+		Path:        config.WorkingDirectory(),
+		ToolName:    WebSearchToolName,
+		Action:      "web_search",
+		Description: fmt.Sprintf("Web search: %s", req.Query),
+		Params:      req,
+	}
+}
+
+// PermissionPreGranted implements PermissionPrechecker: the search would be
+// allowed without a prompt (auto-approve, yolo or an "allow for session"
+// grant). The automatic grant does not depend on the query, so the call's
+// input is not needed.
+func (t *webSearchTool) PermissionPreGranted(ctx context.Context, _ ToolCall) bool {
+	sessionID, _ := GetContextValues(ctx)
+	return permissionPreGranted(t.permissions, webSearchPermissionRequest(sessionID, webSearchRequest{}))
 }
 
 // normalizeWebSearchParams folds legacy parameter names into the canonical

@@ -36,7 +36,8 @@ const parallelToolCallsEnv = "PANDO_PARALLEL_TOOL_CALLS"
 // Context7 and Sourcegraph are not listed: each one raises a permission
 // request on every call. MCP tools are never parallel either, for the same
 // reason (mcpTool.Run always requests permission), whatever their
-// readOnlyHint says.
+// readOnlyHint says. fetch and web_search still run concurrently when their
+// permission is already granted (see isParallelSafeCall).
 var parallelSafeToolNames = map[string]struct{}{
 	// Local filesystem reads.
 	tools.ViewToolName: {},
@@ -95,6 +96,35 @@ func isParallelSafeTool(tool tools.BaseTool) bool {
 	}
 	_, ok := parallelSafeToolNames[tool.Info().Name]
 	return ok
+}
+
+// isParallelSafeCall reports whether one call may run concurrently with the
+// other parallel-safe calls of its turn. Allowlisted tools always may. A tool
+// that asks for permission on every call (tools.PermissionPrechecker: fetch,
+// web_search) may only when that permission is granted automatically right
+// now, so its Run cannot show a prompt; otherwise it stays a barrier, which
+// keeps prompts one at a time and a denial stopping the calls after it. MCP
+// tools are never parallel.
+//
+// The pre-check runs just before the batch starts. A grant revoked in between
+// (auto mode switched off mid-turn) can still make a call of the batch prompt
+// while a sibling prompts too; the permission service supports concurrent
+// pending requests, it is only the one-prompt-at-a-time UX that is lost.
+func isParallelSafeCall(ctx context.Context, tool tools.BaseTool, call message.ToolCall) bool {
+	if isParallelSafeTool(tool) {
+		return true
+	}
+	if tool == nil {
+		return false
+	}
+	if _, isMCP := tool.(*mcpTool); isMCP {
+		return false
+	}
+	pc, ok := tool.(tools.PermissionPrechecker)
+	if !ok {
+		return false
+	}
+	return pc.PermissionPreGranted(ctx, tools.ToolCall{ID: call.ID, Name: call.Name, Input: call.Input})
 }
 
 // toolCallOutcome is what running one tool call produced, before it is turned
@@ -232,7 +262,7 @@ func (b *toolBatch) stop() {
 // executeToolCalls runs the tool calls of one assistant turn and returns their
 // results in the order the model emitted them.
 //
-// Consecutive parallel-safe calls (see isParallelSafeTool) run together on a
+// Consecutive parallel-safe calls (see isParallelSafeCall) run together on a
 // bounded worker pool; every other call is a barrier that runs alone, after
 // everything before it finished and before anything after it starts. Result
 // events are published strictly in call order, as each result becomes
@@ -278,10 +308,10 @@ func (a *agent) executeToolCalls(
 		runTools := a.toolsForRun(ctx, sessionID)
 		resolved := []tools.BaseTool{findToolForCall(runTools, toolCalls[i].Name)}
 		end := i + 1
-		if parallel && isParallelSafeTool(resolved[0]) {
+		if parallel && isParallelSafeCall(toolCtx, resolved[0], toolCalls[i]) {
 			for end < len(toolCalls) {
 				t := findToolForCall(runTools, toolCalls[end].Name)
-				if !isParallelSafeTool(t) {
+				if !isParallelSafeCall(toolCtx, t, toolCalls[end]) {
 					break
 				}
 				resolved = append(resolved, t)

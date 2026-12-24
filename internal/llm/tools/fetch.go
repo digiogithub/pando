@@ -171,23 +171,7 @@ func (t *fetchTool) Run(ctx context.Context, call ToolCall) (ToolResponse, error
 		browserMode = "auto"
 	}
 
-	p := t.permissions.Request(
-		permission.CreatePermissionRequest{
-			SessionID:   sessionID,
-			Path:        config.WorkingDirectory(),
-			ToolName:    FetchToolName,
-			Action:      "fetch",
-			Description: fmt.Sprintf("Fetch content from URL: %s (browser: %s)", params.URL, browserMode),
-			Params: FetchPermissionsParams{
-				URL:     params.URL,
-				Format:  params.Format,
-				Timeout: params.Timeout,
-				Browser: params.Browser,
-			},
-		},
-	)
-
-	if !p {
+	if !t.permissions.Request(fetchPermissionRequest(sessionID, params, browserMode)) {
 		return ToolResponse{}, permission.ErrorPermissionDenied
 	}
 
@@ -225,6 +209,34 @@ func (t *fetchTool) Run(ctx context.Context, call ToolCall) (ToolResponse, error
 // fetchOnce performs the fetch with the requested backend. In auto mode plain
 // HTTP goes first and a headless browser is only used when the response looks
 // JS-rendered or blocked.
+// fetchPermissionRequest is the permission request Run raises for one fetch.
+// PermissionPreGranted checks the same request, so the two can never disagree
+// on its scope (tool, action, session, path).
+func fetchPermissionRequest(sessionID string, params FetchParams, browserMode string) permission.CreatePermissionRequest {
+	return permission.CreatePermissionRequest{
+		SessionID:   sessionID,
+		Path:        config.WorkingDirectory(),
+		ToolName:    FetchToolName,
+		Action:      "fetch",
+		Description: fmt.Sprintf("Fetch content from URL: %s (browser: %s)", params.URL, browserMode),
+		Params: FetchPermissionsParams{
+			URL:     params.URL,
+			Format:  params.Format,
+			Timeout: params.Timeout,
+			Browser: params.Browser,
+		},
+	}
+}
+
+// PermissionPreGranted implements PermissionPrechecker: the fetch would be
+// allowed without a prompt (auto-approve, yolo or an "allow for session"
+// grant). The automatic grant does not depend on the URL, so the call's input
+// is not needed.
+func (t *fetchTool) PermissionPreGranted(ctx context.Context, _ ToolCall) bool {
+	sessionID, _ := GetContextValues(ctx)
+	return permissionPreGranted(t.permissions, fetchPermissionRequest(sessionID, FetchParams{}, ""))
+}
+
 func (t *fetchTool) fetchOnce(ctx context.Context, url, format, browserMode string, timeout time.Duration, maxSize int64) (ToolResponse, error) {
 	browserFetch := func(b fetchBrowser) (ToolResponse, error) {
 		logging.Debug("fetch tool using browser", "url", url, "browser", b.Name())

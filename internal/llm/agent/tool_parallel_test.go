@@ -350,3 +350,144 @@ func TestIsParallelSafeTool(t *testing.T) {
 		}
 	}
 }
+
+// precheckTool is a fakeTool that asks for permission on every call (like
+// fetch and web_search) and reports whether that permission is pre-granted.
+type precheckTool struct {
+	fakeTool
+	granted bool
+	checks  atomic.Int32
+}
+
+func (p *precheckTool) PermissionPreGranted(context.Context, tools.ToolCall) bool {
+	p.checks.Add(1)
+	return p.granted
+}
+
+var _ tools.PermissionPrechecker = (*precheckTool)(nil)
+
+func TestExecuteToolCalls_PreGrantedWebCallsRunInParallel(t *testing.T) {
+	t.Setenv(parallelToolCallsEnv, "")
+	rec := &execRecorder{}
+	var arrived atomic.Int32
+	barrier := func(ctx context.Context, call tools.ToolCall) (tools.ToolResponse, error) {
+		arrived.Add(1)
+		deadline := time.After(3 * time.Second)
+		for arrived.Load() < 4 {
+			select {
+			case <-deadline:
+				return tools.NewTextErrorResponse("no overlap"), nil
+			case <-time.After(time.Millisecond):
+			}
+		}
+		if call.ID == "c0" {
+			time.Sleep(30 * time.Millisecond)
+		}
+		return tools.NewTextResponse("ok:" + call.ID), nil
+	}
+	search := &precheckTool{fakeTool: fakeTool{name: tools.WebSearchToolName, rec: rec, run: barrier}, granted: true}
+	fetch := &precheckTool{fakeTool: fakeTool{name: tools.FetchToolName, rec: rec, run: barrier}, granted: true}
+	a := newExecTestAgent(search, fetch)
+	tc := calls(tools.WebSearchToolName, tools.WebSearchToolName, tools.FetchToolName, tools.WebSearchToolName)
+	results, order, _ := runExec(t, context.Background(), a, tc)
+
+	for i, r := range results {
+		want := fmt.Sprintf("c%d", i)
+		if r.ToolCallID != want || r.IsError || r.Content != "ok:"+want {
+			t.Fatalf("result %d = %+v, want ok for %s", i, r, want)
+		}
+	}
+	if strings.Join(order, ",") != "c0,c1,c2,c3" {
+		t.Fatalf("event order = %v, want call order", order)
+	}
+	if p := rec.peak.Load(); p != 4 {
+		t.Fatalf("peak concurrency = %d, want 4", p)
+	}
+}
+
+func TestExecuteToolCalls_WebCallsNeedingAPromptStaySerial(t *testing.T) {
+	t.Setenv(parallelToolCallsEnv, "")
+	rec := &execRecorder{}
+	search := &precheckTool{fakeTool: fakeTool{name: tools.WebSearchToolName, rec: rec, run: sleepRun(15 * time.Millisecond)}}
+	fetch := &precheckTool{fakeTool: fakeTool{name: tools.FetchToolName, rec: rec, run: sleepRun(15 * time.Millisecond)}}
+	a := newExecTestAgent(search, fetch)
+	results, order, _ := runExec(t, context.Background(), a, calls(tools.WebSearchToolName, tools.FetchToolName, tools.WebSearchToolName))
+	if p := rec.peak.Load(); p != 1 {
+		t.Fatalf("peak concurrency = %d, want 1 when every call would prompt", p)
+	}
+	if strings.Join(order, ",") != "c0,c1,c2" {
+		t.Fatalf("event order = %v", order)
+	}
+	for i, r := range results {
+		if r.IsError {
+			t.Fatalf("result %d = %+v", i, r)
+		}
+	}
+}
+
+func TestExecuteToolCalls_PreGrantedCallsRespectTheKillSwitch(t *testing.T) {
+	t.Setenv(parallelToolCallsEnv, "0")
+	rec := &execRecorder{}
+	search := &precheckTool{fakeTool: fakeTool{name: tools.WebSearchToolName, rec: rec, run: sleepRun(15 * time.Millisecond)}, granted: true}
+	a := newExecTestAgent(search)
+	runExec(t, context.Background(), a, calls(tools.WebSearchToolName, tools.WebSearchToolName))
+	if p := rec.peak.Load(); p != 1 {
+		t.Fatalf("peak concurrency = %d, want 1 with %s=0", p, parallelToolCallsEnv)
+	}
+}
+
+// A call that would prompt is a barrier between pre-granted ones, and its
+// denial still cancels every call after it.
+func TestExecuteToolCalls_DeniedWebCallBetweenPreGrantedOnes(t *testing.T) {
+	t.Setenv(parallelToolCallsEnv, "")
+	rec := &execRecorder{}
+	fetch := &precheckTool{fakeTool: fakeTool{name: tools.FetchToolName, rec: rec, run: sleepRun(20 * time.Millisecond)}, granted: true}
+	search := &precheckTool{fakeTool: fakeTool{name: tools.WebSearchToolName, rec: rec, run: func(context.Context, tools.ToolCall) (tools.ToolResponse, error) {
+		return tools.ToolResponse{}, permission.ErrorPermissionDenied
+	}}}
+	a := newExecTestAgent(fetch, search)
+	tc := calls(tools.FetchToolName, tools.FetchToolName, tools.WebSearchToolName, tools.FetchToolName)
+	results, order, msg := runExec(t, context.Background(), a, tc)
+
+	if strings.Join(order, ",") != "c0,c1,c2,c3" {
+		t.Fatalf("event order = %v", order)
+	}
+	if results[0].IsError || results[1].IsError {
+		t.Fatalf("pre-granted calls before the denial = %+v, %+v", results[0], results[1])
+	}
+	if results[2].Content != "Permission denied" || results[3].Content != "Tool execution canceled by user" {
+		t.Fatalf("results = %+v", results)
+	}
+	if rec.index("start:c3") != -1 {
+		t.Fatalf("the call after a denial must not run: %v", rec.log)
+	}
+	if ds := rec.index("start:c2"); rec.index("end:c0") > ds || rec.index("end:c1") > ds {
+		t.Fatalf("the prompting call started before the pre-granted ones ended: %v", rec.log)
+	}
+	if p := rec.peak.Load(); p != 2 {
+		t.Fatalf("peak concurrency = %d, want 2 (the pre-granted pair overlaps)", p)
+	}
+	if msg.FinishReason() != message.FinishReasonPermissionDenied {
+		t.Fatalf("finish reason = %q", msg.FinishReason())
+	}
+}
+
+func TestIsParallelSafeCall(t *testing.T) {
+	ctx := context.Background()
+	call := message.ToolCall{ID: "c0", Name: tools.FetchToolName, Input: "{}"}
+	if !isParallelSafeCall(ctx, &fakeTool{name: tools.ViewToolName}, call) {
+		t.Fatal("allowlisted tools stay parallel-safe")
+	}
+	if isParallelSafeCall(ctx, &fakeTool{name: tools.FetchToolName}, call) {
+		t.Fatal("a fetch without a pre-check must stay sequential")
+	}
+	if isParallelSafeCall(ctx, &precheckTool{fakeTool: fakeTool{name: tools.FetchToolName}}, call) {
+		t.Fatal("a fetch that would prompt must stay sequential")
+	}
+	if !isParallelSafeCall(ctx, &precheckTool{fakeTool: fakeTool{name: tools.FetchToolName}, granted: true}, call) {
+		t.Fatal("a pre-granted fetch is parallel-safe")
+	}
+	if isParallelSafeCall(ctx, nil, call) || isParallelSafeCall(ctx, &mcpTool{mcpName: "srv"}, call) {
+		t.Fatal("unknown and MCP tools stay sequential")
+	}
+}

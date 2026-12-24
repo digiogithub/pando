@@ -3,6 +3,8 @@ package tools
 import (
 	"context"
 	"encoding/json"
+
+	"github.com/digiogithub/pando/internal/permission"
 )
 
 type ToolInfo struct {
@@ -82,6 +84,25 @@ type ToolCall struct {
 type BaseTool interface {
 	Info() ToolInfo
 	Run(ctx context.Context, params ToolCall) (ToolResponse, error)
+}
+
+// PermissionPrechecker is implemented by tools that ask for permission on
+// every call but can tell, without prompting, whether that permission would
+// be granted automatically right now (auto-approve, yolo, an "allow for
+// session" grant). The agent runs such calls concurrently only when they are
+// pre-granted, so permission prompts stay one at a time.
+type PermissionPrechecker interface {
+	PermissionPreGranted(ctx context.Context, call ToolCall) bool
+}
+
+// permissionPreGranted asks perms, when it supports it, whether req would be
+// granted without a prompt. Services without a pre-check answer false.
+func permissionPreGranted(perms permission.Service, req permission.CreatePermissionRequest) bool {
+	if perms == nil {
+		return false
+	}
+	pc, ok := perms.(permission.Prechecker)
+	return ok && pc.Check(req)
 }
 
 // PaginationInfo is a standardized pagination descriptor included in tool metadata.
