@@ -57,7 +57,7 @@ function Dashboard() {
         <h2>Todos</h2>
         <ul>
           {state.todos?.map((todo, i) => (
-            <li key={todo.id ?? i}>
+            <li key={i}>
               [{String(todo.status ?? "?")}] {String(todo.content ?? "")}
             </li>
           ))}
