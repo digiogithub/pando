@@ -188,6 +188,7 @@ func ForgetSessionPersona(sessionID string) {
 	sessionID = strings.TrimSpace(sessionID)
 	// The app calls this on session deletion: drop the harness-notice baselines too.
 	sysUpdates.forget(sessionID)
+	nestedCtx.forget(sessionID)
 	invalidateSessionSystemPrompt(sessionID)
 	personaStateMu.Lock()
 	delete(personaSessions, sessionID)

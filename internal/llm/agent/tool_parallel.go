@@ -382,6 +382,11 @@ func (a *agent) executeToolCalls(
 				if cache := tools.GetSessionCache(ctx); cache != nil {
 					toolResult = tools.InterceptToolResponse(cache, toolCall.ID, toolCall.Name, toolResult)
 				}
+				// Nested AGENTS.md of the touched file's subtree, once per
+				// session; appended after caching so it is never cached away.
+				if note := nestedContextNote(nil, sessionID, toolCall, outcome.resp); note != "" {
+					toolResult.Content = strings.TrimRight(toolResult.Content, "\n") + "\n\n" + note
+				}
 				toolResults[idx] = message.ToolResult{
 					ToolCallID: toolCall.ID,
 					Name:       toolCall.Name,

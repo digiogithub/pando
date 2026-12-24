@@ -97,6 +97,27 @@ debug = false
 autoCompact = true
 ```
 
+## Nested project instructions
+
+The root project instruction file (`AGENTS.md` > `PANDO.md` > `CLAUDE.md`, plus the other
+`contextPaths`) is part of the system prompt. Instruction files in subdirectories are loaded
+on demand, Codex style: the first time in a session the agent views, edits, writes or patches
+a file, every instruction file in the directories between that file and the project root
+(the root itself excluded) is appended once to that tool result as a `<system-reminder>`
+note, ordered from the outermost directory to the nearest one; the nearest file wins on
+conflicts. Per directory the same rule as the root applies (the first of `AGENTS.md`,
+`PANDO.md`, `CLAUDE.md`), plus any bare file names listed in `contextPaths` such as
+`CLAUDE.local.md`. Search tools (`glob`, `grep`, ...) do not trigger it.
+
+- Each file is shown at most once per session (again after a compaction) and capped at 8 KB;
+  a longer file is truncated with a note and a warning is logged.
+- The system prompt never changes, so the provider prompt cache stays valid.
+- `nestedContextFiles` (top level, default `true`): set to `false` to disable.
+
+```json
+{ "nestedContextFiles": false }
+```
+
 ## Context strategy
 
 The global `contextStrategy` (`compact` default, `recall`, `hybrid`) can be changed from

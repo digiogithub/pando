@@ -198,6 +198,15 @@ func ResolveContextBudgetTokens(global *int64, a Agent) int64 {
 	return v
 }
 
+// NestedContextFilesEnabled reports whether nested project instruction files
+// (sub/dir/AGENTS.md) are loaded on demand. Default true.
+func (c *Config) NestedContextFilesEnabled() bool {
+	if c == nil || c.NestedContextFiles == nil {
+		return true
+	}
+	return *c.NestedContextFiles
+}
+
 // ResolveToolResultClearing reports whether client-side tool-result clearing
 // is on for an agent (agent value, then global, default true).
 func ResolveToolResultClearing(global *bool, a Agent) bool {
@@ -1616,6 +1625,10 @@ type Config struct {
 	LogFile      string              `json:"logFile,omitempty"`
 	DebugLSP     bool                `json:"debugLSP,omitempty"`
 	ContextPaths []string            `json:"contextPaths,omitempty"`
+	// NestedContextFiles loads AGENTS.md-style instruction files found in
+	// subdirectories between a touched file and the project root, once per
+	// session, as a note on the view/edit/write/patch result (nil = on).
+	NestedContextFiles *bool `json:"nestedContextFiles,omitempty" toml:"NestedContextFiles,omitempty"`
 	// EditTools selects which file-editing tools are advertised to the model:
 	// "auto" (default, per model family), "both", "edit" or "patch".
 	EditTools     string              `json:"editTools,omitempty" toml:"EditTools,omitempty"`
@@ -2457,6 +2470,21 @@ var prioritizedProjectContextPathGroups = [][]string{
 	{"AGENTS.md"},
 	{"PANDO.md", "Pando.md", "pando.md"},
 	{"CLAUDE.md"},
+}
+
+// PrioritizedProjectContextNames returns the exclusive project context file
+// names in priority order (AGENTS.md > PANDO.md variants > CLAUDE.md).
+func PrioritizedProjectContextNames() []string {
+	var out []string
+	for _, group := range prioritizedProjectContextPathGroups {
+		out = append(out, group...)
+	}
+	return out
+}
+
+// DefaultContextPaths returns a copy of the built-in context paths.
+func DefaultContextPaths() []string {
+	return append([]string(nil), defaultContextPaths...)
 }
 
 // DetectPreferredProjectContextPath returns the highest-priority project
