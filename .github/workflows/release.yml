@@ -49,6 +49,11 @@ on:
         required: false
         type: boolean
         default: false
+      skip_macos:
+        description: 'Publish without macOS artifacts (use when no macOS hosted runner can be acquired).'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -208,6 +213,7 @@ jobs:
 
   macos:
     name: macOS (signed + notarized)
+    if: ${{ !inputs.skip_macos }}
     runs-on: macos-15
     # Notarization submits several artifacts to Apple with --wait.
     timeout-minutes: 120
@@ -306,6 +312,14 @@ jobs:
   release:
     name: Publish release
     needs: [linux-windows, windows-sign, macos]
+    # With skip_macos the macos job is skipped, which would skip this job too;
+    # always() plus explicit results keeps every other failure blocking.
+    if: >-
+      ${{ always() &&
+          needs.linux-windows.result == 'success' &&
+          needs.windows-sign.result == 'success' &&
+          (needs.macos.result == 'success' ||
+           (inputs.skip_macos && needs.macos.result == 'skipped')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -330,6 +344,7 @@ jobs:
         # a download before installing it. Names only, no dist/ prefix.
         run: |
           cd dist
+          shopt -s nullglob
           sha256sum *.zip *.pkg > SHA256SUMS
           cat SHA256SUMS
 
