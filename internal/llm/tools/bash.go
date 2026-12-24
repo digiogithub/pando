@@ -164,8 +164,23 @@ var safeReadOnlyCommands = []string{
 	"git status", "git log", "git diff", "git show", "git branch", "git tag", "git remote", "git ls-files", "git ls-remote",
 	"git rev-parse", "git config --get", "git config --list", "git describe", "git blame", "git grep", "git shortlog",
 
-	"go version", "go help", "go list", "go env", "go doc", "go vet", "go test", "go build",
+	// Go: only subcommands that read. go test, go build, go run, go install,
+	// go generate, go tool, go clean, go fmt, go get and go mod
+	// download/tidy/vendor/edit/init are not listed: they run repo code
+	// (tests, //go:generate lines, cgo-built test binaries), write files
+	// (binaries, go.mod/go.sum, vendor/, caches) or fetch from the network on
+	// the repository's say-so, so they ask.
+	//
+	// go vet stays: it type-checks the packages and runs the analyzers that
+	// ship with the toolchain, and never runs the package's own code, tests
+	// or //go:generate lines. Its only external steps are cgo preprocessing,
+	// whose #cgo flags the go command restricts to an allowlist, and the
+	// tools named by -vettool / -toolexec / -exec, which safeReadOnlyArgs
+	// refuses. gofmt is listed only with -l or -d (see safeReadOnlyArgs):
+	// plain gofmt prints, and gofmt -w rewrites files.
+	"go version", "go help", "go list", "go env", "go doc", "go vet",
 	"go mod graph", "go mod why", "go mod verify",
+	"gofmt",
 }
 
 // isReadOnlyCommand reports whether command runs without a permission prompt:
@@ -385,7 +400,7 @@ func safeReadOnlyArgs(safe string, rawArgs []string) bool {
 		return !has("--open-files-in-pager") && !anyCluster("O")
 	case "git config --get", "git config --list":
 		return !has("--add", "--unset", "--unset-all", "--replace-all", "--rename-section", "--remove-section", "--edit", "-e")
-	case "go test", "go build", "go vet", "go list":
+	case "go vet", "go list":
 		for _, a := range args {
 			switch flagName(a) {
 			case "o", "exec", "toolexec", "vettool", "coverprofile", "cpuprofile", "memprofile", "blockprofile",
@@ -396,6 +411,22 @@ func safeReadOnlyArgs(safe string, rawArgs []string) bool {
 		return true
 	case "go env":
 		return !has("-w", "-u")
+	case "gofmt":
+		// Read-only only when it lists (-l) or diffs (-d). Every flag must be a
+		// cluster of the output-only letters l, d, e, s, x: -w rewrites files,
+		// -cpuprofile writes one, and -r takes a value this check does not read.
+		listsOrDiffs := false
+		for _, a := range args {
+			if flagName(a) == "" {
+				continue
+			}
+			letters := strings.TrimPrefix(a, "-")
+			if strings.HasPrefix(letters, "-") || strings.Trim(letters, "ldesx") != "" {
+				return false
+			}
+			listsOrDiffs = listsOrDiffs || strings.ContainsAny(letters, "ld")
+		}
+		return listsOrDiffs
 	case "date":
 		return !anyCluster("s") && !has("--set")
 	case "hostname":
@@ -868,6 +899,11 @@ func (b *bashTool) Run(ctx context.Context, call ToolCall) (ToolResponse, error)
 				Action:                  "execute",
 				Description:             fmt.Sprintf("Execute command: %s", params.Command),
 				RequireExplicitApproval: isDangerous,
+				// A dangerous command always asks, also in a session in
+				// auto-approve without explicit approval. Global
+				// auto-approve (--yolo, ACP stdio, MCP server) and headless
+				// runs with nobody to ask keep approving it.
+				ForcePrompt: isDangerous,
 				Params: BashPermissionsParams{
 					Command: params.Command,
 				},

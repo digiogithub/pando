@@ -36,6 +36,21 @@ type CreatePermissionRequest struct {
 	// subscribed to answer, it is denied at once. Session handlers (ACP, AG-UI)
 	// receive the flag and must honour it.
 	NeverAutoApprove bool `json:"never_auto_approve,omitempty"`
+	// ForcePrompt asks a person even when the session is in auto-approve
+	// ("auto mode"), whether or not the session also requires explicit
+	// approval, and ignores "allow for session" grants that do not carry the
+	// same non-empty GrantKey. The bash tool sets it for dangerous commands
+	// (rm -rf, curl | sh, sudo, ...). Unlike NeverAutoApprove it keeps two
+	// unattended modes working as before:
+	//   - global auto-approve (--yolo, ACP stdio, MCP server, the
+	//     autoApproveTools config in the TUI) still approves it;
+	//   - when nobody is subscribed to answer (headless "pando -p" without
+	//     --yolo, which runs its session in auto-approve), a session in
+	//     auto-approve still approves it instead of waiting for an answer
+	//     that cannot come.
+	// Session handlers (ACP, AG-UI) receive the request unchanged and apply
+	// their own policy.
+	ForcePrompt bool `json:"force_prompt,omitempty"`
 	// Justification is the agent's reason for the request (shown by UIs).
 	Justification string `json:"justification,omitempty"`
 	// GrantKey narrows an "allow for session" grant of this request: a stored
@@ -203,8 +218,13 @@ func (s *permissionService) RequestWithContext(ctx context.Context, opts CreateP
 	}
 
 	s.mu.RLock()
+	sessionAutoApprove := slices.Contains(s.autoApproveSessions, opts.SessionID)
 	bypassSessionAutoApprove := opts.NeverAutoApprove || opts.RequireExplicitApproval && slices.Contains(s.explicitApproval, opts.SessionID)
-	autoApprove := !bypassSessionAutoApprove && slices.Contains(s.autoApproveSessions, opts.SessionID)
+	if opts.ForcePrompt && !bypassSessionAutoApprove {
+		// Ask instead of auto-approving, unless nobody can be asked (headless).
+		bypassSessionAutoApprove = s.GetSubscriberCount() > 0
+	}
+	autoApprove := !bypassSessionAutoApprove && sessionAutoApprove
 	globalAutoApprove := s.globalAutoApprove && !opts.NeverAutoApprove
 	s.mu.RUnlock()
 	if autoApprove {
@@ -238,8 +258,9 @@ func (s *permissionService) RequestWithContext(ctx context.Context, opts CreateP
 	s.mu.RLock()
 	for _, p := range s.sessionPermissions {
 		if p.ToolName == permission.ToolName && p.Action == permission.Action && p.SessionID == permission.SessionID && p.Path == permission.Path && p.GrantKey == permission.GrantKey {
-			// A NeverAutoApprove request only reuses a grant scoped by a key.
-			if opts.NeverAutoApprove && permission.GrantKey == "" {
+			// A NeverAutoApprove or ForcePrompt request only reuses a grant
+			// scoped by a key.
+			if (opts.NeverAutoApprove || opts.ForcePrompt) && permission.GrantKey == "" {
 				continue
 			}
 			s.mu.RUnlock()

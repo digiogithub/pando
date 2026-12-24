@@ -13,7 +13,7 @@ func TestIsReadOnlyCommand(t *testing.T) {
 		"ls":                              true,
 		"ls -la /tmp\n":                   true,
 		"git status":                      true,
-		"go test ./... 2>&1":              true,
+		"go vet ./... 2>&1":               true,
 		"ls missing 2>/dev/null":          true,
 		"ls &>/dev/null":                  false,
 		"ls &>x touch y":                  false,
@@ -51,13 +51,16 @@ func TestIsReadOnlyCommand(t *testing.T) {
 
 		// Command wrappers are judged by the command they run, or ask.
 		"timeout 10 rm -rf /tmp/x":     false,
-		"timeout 10 go test ./...":     true,
+		"timeout 10 go vet ./...":      true,
+		"timeout 10 go test ./...":     false,
 		"timeout -s KILL 5 git status": true,
 		"timeout --signal=TERM 5 ls":   true,
 		"timeout 5":                    false,
-		"time go test ./...":           true,
+		"time go list ./...":           true,
+		"time go test ./...":           false,
 		"time rm x":                    false,
-		"nice -n 5 go build ./...":     true,
+		"nice -n 5 go vet ./...":       true,
+		"nice -n 5 go build ./...":     false,
 		"nice rm x":                    false,
 		"env":                          true,
 		"env rm x":                     false,
@@ -85,7 +88,7 @@ func TestIsReadOnlyCommand(t *testing.T) {
 		"ls > /dev/null 2>&1":                true,
 		"ls >/dev/null":                      true,
 		"ls 1>&2":                            true,
-		"go test ./... 2>&1 >/dev/null":      true,
+		"go vet ./... 2>&1 >/dev/null":       true,
 		"cat < input.txt":                    false, // cat is not listed
 
 		// Process control and code generation/execution ask.
@@ -107,6 +110,44 @@ func TestIsReadOnlyCommand(t *testing.T) {
 		"go test -coverprofile=c.out ./...": false,
 		"go env -w GOFLAGS=-x":              false,
 		"go env GOPATH":                     true,
+
+		// Go subcommands that run repo code, write files or fetch modules ask.
+		"go test ./...":                 false,
+		"go test -run TestX ./pkg":      false,
+		"go build ./...":                false,
+		"go tool pprof x":               false,
+		"go mod download":               false,
+		"go mod vendor":                 false,
+		"go get example.com/x":          false,
+		"go vet ./...":                  true,
+		"go list -m all":                true,
+		"go doc fmt.Println":            true,
+		"go version":                    true,
+		"gofmt -l .":                    true,
+		"gofmt -d ./internal":           true,
+		"gofmt -s -l .":                 true,
+		"gofmt -ls .":                   true,
+		"gofmt -w .":                    false,
+		"gofmt -l -w .":                 false,
+		"gofmt -lw .":                   false,
+		"gofmt .":                       false,
+		"gofmt -cpuprofile=/tmp/p -l .": false,
+		"gofmt -r 'a -> b' -l .":        false,
+		"gofmt --l .":                   false,
+
+		// Other ecosystems' build/test runners are not listed: they run repo code.
+		"npm test":         false,
+		"npm run build":    false,
+		"bun run test":     false,
+		"bun test":         false,
+		"cargo test":       false,
+		"cargo build":      false,
+		"make":             false,
+		"make test":        false,
+		"pytest":           false,
+		"python -m pytest": false,
+		"yarn test":        false,
+		"pnpm test":        false,
 
 		// Mutating git subcommands ask.
 		"git branch -D x":                       false,
@@ -189,6 +230,8 @@ func TestBashUnsafeCommandsPromptInNormalSession(t *testing.T) {
 		"kill -9 1",
 		"go run .",
 		"git branch -D x",
+		"go test ./...",
+		"go build ./...",
 	}
 	for i, command := range commands {
 		_, err := runBashParams(t, perms, BashParams{Command: command})
@@ -296,5 +339,32 @@ func TestBashBannedCommandBehindWrapperRejected(t *testing.T) {
 	}
 	if n := len(perms.Published()); n != 0 {
 		t.Fatalf("published = %d, want no prompt for banned commands", n)
+	}
+}
+
+// A dangerous command asks even in a session in auto-approve without explicit
+// approval, while an ordinary command in the same session is still
+// auto-approved.
+func TestBashDangerousCommandPromptsInAutoApproveSession(t *testing.T) {
+	cfg := setupBashSandbox(t, false)
+	cfg.Goal.DangerousPatterns = []string{"git status"}
+	perms := newAnsweringPermissions(t, func(svc permission.Service, req permission.PermissionRequest) {
+		svc.Deny(req)
+	})
+	perms.AutoApproveSession(bashSandboxSession)
+
+	_, err := runBashParams(t, perms, BashParams{Command: "git status"})
+	if !errors.Is(err, permission.ErrorPermissionDenied) {
+		t.Fatalf("err = %v, want permission denied", err)
+	}
+	if pub := perms.Published(); len(pub) != 1 || !pub[0].RequireExplicitApproval {
+		t.Fatalf("published = %+v, want one explicit-approval prompt", pub)
+	}
+
+	if _, err := runBashParams(t, perms, BashParams{Command: "true"}); err != nil {
+		t.Fatalf("ordinary command in auto-approve session: %v", err)
+	}
+	if n := len(perms.Published()); n != 1 {
+		t.Fatalf("published = %d, want no prompt for an ordinary command", n)
 	}
 }

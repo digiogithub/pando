@@ -121,3 +121,68 @@ func TestGrantKey_EmptyKeyKeepsHistoricalScope(t *testing.T) {
 	default:
 	}
 }
+
+func forcePrompt() CreatePermissionRequest {
+	return CreatePermissionRequest{
+		SessionID:               "s1",
+		ToolName:                "bash",
+		Action:                  "execute",
+		Path:                    "/ws",
+		RequireExplicitApproval: true,
+		ForcePrompt:             true,
+	}
+}
+
+// A ForcePrompt request asks in a session in auto-approve that does not
+// require explicit approval, and ignores unscoped "allow for session" grants.
+func TestForcePrompt_BypassesSessionAutoApproveAndGrants(t *testing.T) {
+	svc := NewPermissionService()
+	svc.AutoApproveSession("s1")
+	svc.GrantPersistant(PermissionRequest{SessionID: "s1", ToolName: "bash", Action: "execute", Path: "/"})
+	published := answerAll(t, svc, svc.Deny)
+
+	if svc.Request(forcePrompt()) {
+		t.Fatal("ForcePrompt request was auto-approved by the session")
+	}
+	select {
+	case <-published:
+	default:
+		t.Fatal("ForcePrompt request was not published")
+	}
+
+	// The same request without ForcePrompt keeps the session auto-approve.
+	req := forcePrompt()
+	req.ForcePrompt = false
+	if !svc.Request(req) {
+		t.Fatal("ordinary request was not auto-approved by the session")
+	}
+}
+
+// Global auto-approve (yolo, ACP stdio, MCP server) still approves a
+// ForcePrompt request.
+func TestForcePrompt_GlobalAutoApproveStillApproves(t *testing.T) {
+	svc := NewPermissionService()
+	svc.SetGlobalAutoApprove(true)
+	_ = answerAll(t, svc, svc.Deny)
+	if !svc.Request(forcePrompt()) {
+		t.Fatal("ForcePrompt request was not approved by global auto-approve")
+	}
+}
+
+// With nobody subscribed (headless "pando -p" without --yolo), a session in
+// auto-approve keeps approving a ForcePrompt request instead of waiting for
+// an answer that cannot come.
+func TestForcePrompt_HeadlessSessionAutoApproveStillApproves(t *testing.T) {
+	svc := NewPermissionService()
+	svc.AutoApproveSession("s1")
+	done := make(chan bool, 1)
+	go func() { done <- svc.Request(forcePrompt()) }()
+	select {
+	case ok := <-done:
+		if !ok {
+			t.Fatal("headless ForcePrompt request was denied")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("headless ForcePrompt request blocked")
+	}
+}
