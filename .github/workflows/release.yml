@@ -208,7 +208,7 @@ jobs:
 
   macos:
     name: macOS (signed + notarized)
-    runs-on: macos-latest
+    runs-on: macos-15
     # Notarization submits several artifacts to Apple with --wait.
     timeout-minutes: 120
     steps:
