@@ -9,11 +9,12 @@ import (
 
 	"github.com/digiogithub/pando/internal/config"
 	"github.com/digiogithub/pando/internal/extevents"
+	"github.com/digiogithub/pando/internal/llm/models"
 	"github.com/digiogithub/pando/internal/llm/tools"
 	"github.com/digiogithub/pando/internal/logging"
 	"github.com/digiogithub/pando/internal/message"
-	"github.com/digiogithub/pando/internal/llm/models"
 	"github.com/digiogithub/pando/internal/skills"
+	"github.com/digiogithub/pando/internal/version"
 )
 
 // Session-stable system prompt
@@ -38,8 +39,9 @@ import (
 //   - A compaction rebuilds the history anyway: the frozen state is dropped there
 //     (invalidateSessionSystemPrompt) together with the frozen memory block.
 //
-// The state is in-process only. After a restart the prompt is rebuilt once from
-// the current inputs; the build is deterministic, so it is then stable again.
+// The state is mirrored to the database (system_prompt_store.go): after a
+// restart the session's first turn loads the same bytes instead of rebuilding
+// them, so the provider cache survives restarts too.
 
 // maxFrozenPromptSessions bounds the per-session caches. A wholesale reset only
 // costs each live session one rebuild.
@@ -60,9 +62,14 @@ var frozenPrompts = struct {
 	sync.Mutex
 	start   map[string]sessionPromptStart
 	prompts map[string]map[string]string // sessionID -> build key -> prompt
+	// stored is the build key last persisted per sessionID+"\x00"+agent, so
+	// switching back to a prompt still in memory also updates the stored row
+	// (the database keeps one prompt per session and agent).
+	stored map[string]string
 }{
 	start:   make(map[string]sessionPromptStart),
 	prompts: make(map[string]map[string]string),
+	stored:  make(map[string]string),
 }
 
 func sessionOverrideSig(ctx context.Context) string {
@@ -82,15 +89,35 @@ func sessionStartPromptInputs(ctx context.Context, personaContent string) (strin
 	sig := sessionOverrideSig(ctx)
 
 	frozenPrompts.Lock()
-	defer frozenPrompts.Unlock()
-	if st, ok := frozenPrompts.start[sessionID]; ok && st.overrideSig == sig {
+	st, ok := frozenPrompts.start[sessionID]
+	frozenPrompts.Unlock()
+	if ok && st.overrideSig == sig {
 		return st.persona, st.policies
+	}
+	// Memory miss after a restart: the captured inputs are in the database.
+	persisted := false
+	if !ok {
+		if loaded, found := loadStartInputs(ctx, sessionID); found && loaded.overrideSig == sig {
+			st, persisted = loaded, true
+		}
+	}
+	if !persisted {
+		st = sessionPromptStart{persona: personaContent, policies: sessionPolicyInstructions(ctx), overrideSig: sig}
+	}
+
+	frozenPrompts.Lock()
+	if cur, ok := frozenPrompts.start[sessionID]; ok && cur.overrideSig == sig {
+		frozenPrompts.Unlock()
+		return cur.persona, cur.policies // a concurrent capture won
 	}
 	if len(frozenPrompts.start) >= maxFrozenPromptSessions {
 		frozenPrompts.start = make(map[string]sessionPromptStart)
 	}
-	st := sessionPromptStart{persona: personaContent, policies: sessionPolicyInstructions(ctx), overrideSig: sig}
 	frozenPrompts.start[sessionID] = st
+	frozenPrompts.Unlock()
+	if !persisted {
+		saveStartInputs(ctx, sessionID, st)
+	}
 	return st.persona, st.policies
 }
 
@@ -113,29 +140,47 @@ func systemPromptKey(ctx context.Context, agentName config.AgentName, modelProvi
 	if globalNonInteractive {
 		write("non-interactive")
 	}
+	// The prompt is persisted across restarts: a new binary may render the
+	// same inputs differently, so it gets its own key.
+	write(version.Version)
 	return hex.EncodeToString(h.Sum(nil))
 }
 
 // frozenSystemPrompt returns the session's system prompt for key, building it
 // with build on first use. Requests without a session and voice runs are never
 // frozen (a voice run skips the memory block, which must not be frozen empty).
-func frozenSystemPrompt(ctx context.Context, key string, build func() string) string {
+//
+// On a memory miss the prompt persisted for (session, agent) is used when it
+// was built for the same key; otherwise the prompt is built and persisted,
+// replacing the row of the previous key.
+func frozenSystemPrompt(ctx context.Context, agentName config.AgentName, key string, build func() string) string {
 	sessionID := sessionIDFromContext(ctx)
 	if sessionID == "" || isVoiceRun(ctx, sessionID) {
 		return build()
 	}
+	storedID := sessionID + "\x00" + string(agentName)
 	frozenPrompts.Lock()
 	if p, ok := frozenPrompts.prompts[sessionID][key]; ok {
+		restore := frozenPrompts.stored[storedID] != key
+		if restore {
+			frozenPrompts.stored[storedID] = key
+		}
 		frozenPrompts.Unlock()
+		if restore {
+			saveFrozenPrompt(ctx, sessionID, string(agentName), key, p)
+		}
 		return p
 	}
 	frozenPrompts.Unlock()
 
-	built := build()
+	built, persisted := loadFrozenPrompt(ctx, sessionID, string(agentName), key)
+	if !persisted {
+		built = build()
+	}
 
 	frozenPrompts.Lock()
-	defer frozenPrompts.Unlock()
 	if p, ok := frozenPrompts.prompts[sessionID][key]; ok {
+		frozenPrompts.Unlock()
 		return p // a concurrent build won; keep the first bytes
 	}
 	if len(frozenPrompts.prompts) >= maxFrozenPromptSessions {
@@ -147,6 +192,14 @@ func frozenSystemPrompt(ctx context.Context, key string, build func() string) st
 		frozenPrompts.prompts[sessionID] = byKey
 	}
 	byKey[key] = built
+	if len(frozenPrompts.stored) >= maxFrozenPromptSessions {
+		frozenPrompts.stored = make(map[string]string)
+	}
+	frozenPrompts.stored[storedID] = key
+	frozenPrompts.Unlock()
+	if !persisted {
+		saveFrozenPrompt(ctx, sessionID, string(agentName), key, built)
+	}
 	return built
 }
 
@@ -157,7 +210,13 @@ func invalidateSessionSystemPrompt(sessionID string) {
 	frozenPrompts.Lock()
 	delete(frozenPrompts.start, sessionID)
 	delete(frozenPrompts.prompts, sessionID)
+	for k := range frozenPrompts.stored {
+		if strings.HasPrefix(k, sessionID+"\x00") {
+			delete(frozenPrompts.stored, k)
+		}
+	}
 	frozenPrompts.Unlock()
+	clearPersistedSystemPrompt(sessionID)
 }
 
 // autoSkillNoticePrefix starts the notice line that names an auto-activated

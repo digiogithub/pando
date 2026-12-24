@@ -334,6 +334,9 @@ func New(ctx context.Context, conn *sql.DB, opts ...AppOptions) (*App, error) {
 
 	// Persist which SKILL.md skills run in which session (auto and tool loads).
 	agent.SetSkillUsageRecorder(skills.NewDBRecorder(q))
+	// Persist each session's frozen system prompt so restarts keep the
+	// provider prompt cache warm (internal/llm/agent/system_prompt_store.go).
+	agent.SetFrozenPromptStore(rawQ)
 
 	// Initialize project manager (Phase 2).
 	mgr, mgrErr := project.NewManager(ctx, projects, project.ManagerOptions{

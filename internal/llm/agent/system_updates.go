@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -158,6 +159,11 @@ type updateInputs struct {
 	FilesUnavailable bool
 	RunStart         time.Time // zero when not inside a run
 	ElapsedStep      time.Duration
+	// Restored is the baseline persisted by an earlier process, used instead of
+	// seeding from the current state when the session has no baseline in
+	// memory: changes since that baseline are then still announced, and
+	// notices already delivered are not.
+	Restored *persistedBaseline
 }
 
 type sessionUpdateState struct {
@@ -167,6 +173,8 @@ type sessionUpdateState struct {
 	files      map[string]string // path -> content hash
 	elapsedHit int
 	goal       string
+	// stored is the persisted form of modes/files last written to the store.
+	stored string
 }
 
 // systemUpdates keeps the per-session baselines notices are computed against.
@@ -265,6 +273,15 @@ func (s *systemUpdates) collect(sessionID string, in updateInputs) []string {
 		curFiles[f.Path] = hashContent(f.Content)
 		fileContent[f.Path] = f.Content
 	}
+	if !st.seeded && in.Restored != nil {
+		st.seeded = true
+		st.todoSig = todoListSignature(in.Todos)
+		st.modes = in.Restored.Modes
+		if st.modes == nil {
+			st.modes = map[string]string{}
+		}
+		st.files = in.Restored.Files
+	}
 	if !st.seeded {
 		st.seeded = true
 		st.todoSig = todoListSignature(in.Todos)
@@ -315,7 +332,9 @@ func (s *systemUpdates) collect(sessionID string, in updateInputs) []string {
 // is missing from files for a reason other than being deleted (permission or
 // I/O errors, a file replaced mid-write). The loader swallows read errors, so
 // without this check a transient failure would surface as a "removed" notice.
-func (s *systemUpdates) contextFilesUnreadable(sessionID string, files []prompt.ContextFile) bool {
+//
+// restored, when not nil, is the baseline about to be restored from the store.
+func (s *systemUpdates) contextFilesUnreadable(sessionID string, files []prompt.ContextFile, restored *persistedBaseline) bool {
 	s.mu.Lock()
 	var known []string
 	if st := s.sessions[sessionID]; st != nil {
@@ -324,6 +343,11 @@ func (s *systemUpdates) contextFilesUnreadable(sessionID string, files []prompt.
 		}
 	}
 	s.mu.Unlock()
+	if restored != nil {
+		for p := range restored.Files {
+			known = append(known, p)
+		}
+	}
 	if len(known) == 0 {
 		return false
 	}
@@ -348,6 +372,39 @@ func (s *systemUpdates) contextFilesUnreadable(sessionID string, files []prompt.
 		}
 	}
 	return false
+}
+
+// isSeeded reports whether the session has a baseline in memory.
+func (s *systemUpdates) isSeeded(sessionID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.sessions[sessionID]
+	return st != nil && st.seeded
+}
+
+// pendingBaseline returns the persisted form of the session's mode/file
+// baseline when it differs from the one last stored.
+func (s *systemUpdates) pendingBaseline(sessionID string) (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.sessions[sessionID]
+	if st == nil || !st.seeded {
+		return "", false
+	}
+	data, err := json.Marshal(persistedBaseline{Modes: st.modes, Files: st.files})
+	if err != nil || string(data) == st.stored {
+		return "", false
+	}
+	return string(data), true
+}
+
+// markBaselineStored records data as the stored baseline of the session.
+func (s *systemUpdates) markBaselineStored(sessionID, data string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if st := s.sessions[sessionID]; st != nil {
+		st.stored = data
+	}
 }
 
 // resetRun clears per-run baselines (elapsed buckets).
@@ -504,14 +561,22 @@ func (a *agent) collectSystemUpdates(ctx context.Context, sessionID string, run 
 		CheckFiles: checkFiles,
 		RunStart:   run.start,
 	}
+	if !sysUpdates.isSeeded(sessionID) {
+		in.Restored = loadUpdateBaseline(ctx, sessionID)
+	}
 	if checkFiles {
 		in.ContextFile = prompt.LoadContextFilesFromConfig()
-		in.FilesUnavailable = sysUpdates.contextFilesUnreadable(sessionID, in.ContextFile)
+		in.FilesUnavailable = sysUpdates.contextFilesUnreadable(sessionID, in.ContextFile, in.Restored)
 	}
 	if agentCfg, ok := agentConfig(a.agentName); ok && agentCfg.ElapsedNoticeMinutes > 0 {
 		in.ElapsedStep = time.Duration(agentCfg.ElapsedNoticeMinutes) * time.Minute
 	}
 	notices := sysUpdates.collect(sessionID, in)
+	// Persist the advanced baseline before the notices are stored: a restart
+	// in between loses at most this batch instead of repeating it.
+	if data, changed := sysUpdates.pendingBaseline(sessionID); changed && saveUpdateBaseline(ctx, sessionID, data) {
+		sysUpdates.markBaselineStored(sessionID, data)
+	}
 	for _, e := range extra {
 		if strings.TrimSpace(e) != "" {
 			notices = append(notices, e)

@@ -71,19 +71,28 @@ func sessionMemoryBlock(ctx context.Context) string {
 		return ""
 	}
 
-	block = build()
+	// After a restart the block frozen by the previous process is in the
+	// database; a rebuild would search again and could differ.
+	block, persisted := loadMemoryBlock(ctx, sessionID)
+	if !persisted {
+		block = build()
+	}
 
 	frozenMemoryBlocks.Lock()
-	defer frozenMemoryBlocks.Unlock()
 	// A concurrent build for the same session may have won; keep the first one so
 	// every turn sees the same bytes.
 	if existing, ok := frozenMemoryBlocks.bySession[sessionID]; ok {
+		frozenMemoryBlocks.Unlock()
 		return existing
 	}
 	if len(frozenMemoryBlocks.bySession) >= maxFrozenMemoryBlocks {
 		frozenMemoryBlocks.bySession = make(map[string]string)
 	}
 	frozenMemoryBlocks.bySession[sessionID] = block
+	frozenMemoryBlocks.Unlock()
+	if !persisted {
+		saveMemoryBlock(ctx, sessionID, block)
+	}
 	return block
 }
 
@@ -93,4 +102,5 @@ func invalidateSessionMemoryBlock(sessionID string) {
 	frozenMemoryBlocks.Lock()
 	delete(frozenMemoryBlocks.bySession, sessionID)
 	frozenMemoryBlocks.Unlock()
+	clearPersistedMemoryBlock(sessionID)
 }

@@ -3551,7 +3551,7 @@ func buildSystemMessage(
 	// Built once per session and key, then reused verbatim: see
 	// system_prompt_freeze.go for why the bytes must not move between turns.
 	key := systemPromptKey(ctx, agentName, modelProvider, modelAPIID, agentTools, activeSkillInstructions, personaContent)
-	return frozenSystemPrompt(ctx, key, func() string {
+	return frozenSystemPrompt(ctx, agentName, key, func() string {
 		return buildSystemMessageUncached(ctx, cfg, agentName, modelProvider, modelAPIID, agentTools, skillManager, activeSkillInstructions, personaContent)
 	})
 }

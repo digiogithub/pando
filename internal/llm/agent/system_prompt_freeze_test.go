@@ -22,13 +22,14 @@ import (
 func resetFrozenSystemPrompts(t *testing.T) {
 	t.Helper()
 	frozenPrompts.Lock()
-	prevStart, prevPrompts := frozenPrompts.start, frozenPrompts.prompts
+	prevStart, prevPrompts, prevStored := frozenPrompts.start, frozenPrompts.prompts, frozenPrompts.stored
 	frozenPrompts.start = make(map[string]sessionPromptStart)
 	frozenPrompts.prompts = make(map[string]map[string]string)
+	frozenPrompts.stored = make(map[string]string)
 	frozenPrompts.Unlock()
 	t.Cleanup(func() {
 		frozenPrompts.Lock()
-		frozenPrompts.start, frozenPrompts.prompts = prevStart, prevPrompts
+		frozenPrompts.start, frozenPrompts.prompts, frozenPrompts.stored = prevStart, prevPrompts, prevStored
 		frozenPrompts.Unlock()
 	})
 }
