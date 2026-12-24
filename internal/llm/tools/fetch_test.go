@@ -115,8 +115,10 @@ func TestFetchHTMLPreservesCodeAndHeader(t *testing.T) {
 	defer srv.Close()
 	fb := &fakeFetchBrowser{}
 	tool := newTestFetchTool(t, fb)
+	// Raw (full-page) mode keeps the page header; main-content extraction is
+	// covered in fetch_extract_test.go.
 	for _, f := range []string{"text", "markdown"} {
-		resp, _ := runFetch(t, tool, context.Background(), FetchParams{URL: srv.URL + "/" + f, Format: f})
+		resp, _ := runFetch(t, tool, context.Background(), FetchParams{URL: srv.URL + "/" + f, Format: f, Raw: true})
 		for _, want := range []string{`loadConfig(content="abc")`, `font="Arial"`, "window.x = 1;", "var y = 2;", "Page Title"} {
 			if !strings.Contains(resp.Content, want) {
 				t.Errorf("%s: missing %q in %q", f, want, resp.Content)

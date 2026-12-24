@@ -3369,6 +3369,9 @@ func createAgentProvider(ctx context.Context, agentName config.AgentName, agentT
 		pc = personaContent[0]
 	}
 	systemMessage := buildSystemMessage(ctx, agentName, model.Provider, model.APIModel, agentTools, skillManager, activeSkillInstructions, pc)
+	if override, ok := systemPromptOverrideFromContext(ctx); ok {
+		systemMessage = override
+	}
 
 	// For models with special provider options (reasoning effort, thinking mode),
 	// build opts explicitly using resolved account credentials. sessionOverrides

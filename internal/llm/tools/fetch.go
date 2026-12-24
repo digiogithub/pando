@@ -25,6 +25,11 @@ type FetchParams struct {
 	Timeout   int    `json:"timeout,omitempty"`
 	Browser   string `json:"browser,omitempty"`
 	MaxLength int    `json:"max_length,omitempty"` // Max chars to return (0 = no limit beyond defaults)
+	// Raw skips main-content extraction and converts the whole HTML page.
+	Raw bool `json:"raw,omitempty"`
+	// Prompt, when set, is answered over the fetched content by the small
+	// (summarizer) model instead of returning the content itself.
+	Prompt string `json:"prompt,omitempty"`
 }
 
 type FetchPermissionsParams struct {
@@ -41,55 +46,28 @@ type fetchTool struct {
 	// newBrowser resolves a browser backend by name ("auto" picks the first
 	// available). Overridable in tests.
 	newBrowser func(name string) (fetchBrowser, error)
+	// promptRunner answers the prompt parameter; nil uses the runner
+	// registered with SetFetchPromptRunner. Overridable in tests.
+	promptRunner FetchPromptRunner
 }
 
 const fetchUserAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
 const (
 	FetchToolName        = "fetch"
-	fetchToolDescription = `Fetches content from a URL and returns it in the specified format.
+	fetchToolDescription = `Fetches a URL and returns its content (HTML pages as Markdown/text, JSON pretty-printed, PDF/Office converted to Markdown).
 
-WHEN TO USE THIS TOOL:
-- Use when you need to download content from a URL
-- Helpful for retrieving documentation, API responses, or web content
-- Useful for getting external information to assist with tasks
-- Ideal for JavaScript-heavy pages, SPAs, or sites that block bots (use browser mode)
+USAGE:
+- url (http/https) and format: markdown, text, html, json or auto.
+- HTML pages are reduced to their main content (readability: navigation, headers, footers, sidebars, scripts and cookie banners removed); it falls back to the full page when too little text is found. Set raw=true to convert the full page instead. format=html always returns the unmodified HTML.
+- prompt: optional question or instruction about the page. The content is processed by the configured small (summarizer) model and only its answer is returned, with the URL. Without a summarizer model the content is returned with a note.
+- browser: auto (default: plain HTTP first, headless Chrome/Firefox/curl fallback only for JavaScript-rendered or blocked pages), http, chrome, firefox or curl.
+- max_length caps the returned characters (default 50000, -1 for no limit); timeout in seconds (max 120).
 
-HOW TO USE:
-- Provide the URL to fetch content from
-- Specify the desired output format (text, markdown, html, json, or auto)
-- Optionally select the browser backend (auto, http, chrome, firefox, curl)
-- Optionally set a timeout for the request
-
-FEATURES:
-- Supports five output formats: text, markdown, html, json, and auto
-- Browser backends: Chrome/Chromium headless, Firefox headless, curl, or plain HTTP
-- Auto browser mode fetches with plain HTTP first and only falls back to a headless browser (Chrome -> Firefox -> curl) when the page looks JavaScript-rendered or the request is blocked (403/429/503)
-- Browser mode renders JavaScript and removes scripts, nav, footers, and styles
-- JSON, plain text, XML and source files are returned raw; PDF/Office documents are converted to Markdown; other binary content is reported, not dumped
-- Results are cached in memory for 15 minutes per URL and format
-- Automatically handles HTTP redirects
-- Sets reasonable timeouts to prevent hanging
-- Validates input parameters before making requests
-- Detects JSON responses and formats them as readable fenced JSON code blocks
-- Auto format selects the best output based on Content-Type and body content
-
-LIMITATIONS:
-- Maximum response size is configurable (default 10MB)
-- Only supports HTTP and HTTPS protocols
-- Browser modes require the corresponding binary installed (google-chrome, firefox, curl)
-- Some websites may still block automated requests even in headless mode
-
-TIPS:
-- Use browser=auto (default): fast plain HTTP, with automatic browser fallback for SPAs and blocked pages
-- Use browser=chrome or browser=firefox for JavaScript-heavy or SPA pages
-- Use browser=http for simple APIs and static pages (fastest, no binary needed)
-- Use text format for plain text content or simple API responses
-- Use markdown format for content that should be rendered with formatting
-- Use html format when you need the raw HTML structure
-- Set appropriate timeouts for potentially slow websites
-- Use auto format when you're unsure of the response type (APIs, pages, or data)
-- Use json format to force JSON pretty-printing for API endpoints`
+NOTES:
+- Results are cached in memory for 15 minutes per URL, format, browser and extraction mode.
+- Maximum download size is configurable (default 10MB); binary content that cannot be converted is reported, not dumped.
+- Browser modes need the corresponding binary installed; some sites still block automated requests.`
 )
 
 func NewFetchTool(permissions permission.Service) BaseTool {
@@ -130,6 +108,14 @@ func (t *fetchTool) Info() ToolInfo {
 				"type":        "string",
 				"description": "Browser backend to use for fetching (auto, http, chrome, firefox, curl). Default is auto: plain HTTP first, headless browser only for JS-rendered or blocked pages.",
 				"enum":        []string{"auto", "http", "chrome", "firefox", "curl"},
+			},
+			"raw": map[string]any{
+				"type":        "boolean",
+				"description": "Skip main-content extraction for HTML pages and convert the full page. Default false.",
+			},
+			"prompt": map[string]any{
+				"type":        "string",
+				"description": "Optional question or instruction answered over the fetched content by the small model; only the answer is returned.",
 			},
 			"max_length": map[string]any{
 				"type":        "integer",
@@ -190,20 +176,32 @@ func (t *fetchTool) Run(ctx context.Context, call ToolCall) (ToolResponse, error
 	}
 	maxSize := int64(maxSizeMB) * 1024 * 1024
 
-	cacheKey := params.URL + "\x00" + format + "\x00" + browserMode
-	if resp, ok := t.cache.get(cacheKey); ok {
+	opts := fetchProcessOptions{pageURL: params.URL, raw: params.Raw}
+	cacheKey := fetchCacheKey(params.URL, format, browserMode, opts.extractionMode())
+	resp, ok := t.cache.get(cacheKey)
+	if ok {
 		logging.Debug("fetch cache hit", "url", params.URL)
-		return applyFetchMaxLength(resp, params.MaxLength), nil
+	} else {
+		var err error
+		resp, err = t.fetchOnce(ctx, params.URL, format, browserMode, reqTimeout, maxSize, opts)
+		if err != nil {
+			return ToolResponse{}, err
+		}
+		if !resp.IsError {
+			t.cache.put(cacheKey, resp)
+		}
 	}
-
-	resp, err := t.fetchOnce(ctx, params.URL, format, browserMode, reqTimeout, maxSize)
-	if err != nil {
-		return ToolResponse{}, err
-	}
-	if !resp.IsError {
-		t.cache.put(cacheKey, resp)
+	if prompt := strings.TrimSpace(params.Prompt); prompt != "" && !resp.IsError {
+		return t.answerPrompt(ctx, params.URL, prompt, resp, params.MaxLength), nil
 	}
 	return applyFetchMaxLength(resp, params.MaxLength), nil
+}
+
+// fetchCacheKey identifies one cached fetch result. The extraction mode is
+// part of the key so a raw and an extracted fetch of the same page never
+// share an entry; the prompt is not, since its answer is not cached.
+func fetchCacheKey(url, format, browserMode, extractionMode string) string {
+	return url + "\x00" + format + "\x00" + browserMode + "\x00" + extractionMode
 }
 
 // fetchOnce performs the fetch with the requested backend. In auto mode plain
@@ -237,7 +235,7 @@ func (t *fetchTool) PermissionPreGranted(ctx context.Context, _ ToolCall) bool {
 	return permissionPreGranted(t.permissions, fetchPermissionRequest(sessionID, FetchParams{}, ""))
 }
 
-func (t *fetchTool) fetchOnce(ctx context.Context, url, format, browserMode string, timeout time.Duration, maxSize int64) (ToolResponse, error) {
+func (t *fetchTool) fetchOnce(ctx context.Context, url, format, browserMode string, timeout time.Duration, maxSize int64, opts fetchProcessOptions) (ToolResponse, error) {
 	browserFetch := func(b fetchBrowser) (ToolResponse, error) {
 		logging.Debug("fetch tool using browser", "url", url, "browser", b.Name())
 		body, err := fetchWithBrowser(ctx, b, url, timeout)
@@ -247,7 +245,7 @@ func (t *fetchTool) fetchOnce(ctx context.Context, url, format, browserMode stri
 		if int64(len(body)) > maxSize {
 			body = body[:maxSize]
 		}
-		return processFetchedBody(body, sniffContentType(body), format)
+		return processFetchedBody(body, sniffContentType(body), format, opts)
 	}
 
 	if browserMode != "http" && browserMode != "auto" {
@@ -306,7 +304,7 @@ func (t *fetchTool) fetchOnce(ctx context.Context, url, format, browserMode stri
 	if page.status < 200 || page.status > 299 {
 		return NewTextErrorResponse(fmt.Sprintf("Request failed with status code: %d%s", page.status, errorExcerpt(page))), nil
 	}
-	return processFetchedBody(page.body, page.contentType, format)
+	return processFetchedBody(page.body, page.contentType, format, opts)
 }
 
 type fetchedPage struct {
@@ -417,7 +415,7 @@ var convertibleMIMEExt = map[string]string{
 // JSON, plain text, XML and source files are returned raw (JSON pretty
 // printed); HTML is converted per format; binary content is summarised or
 // converted when a document converter supports it.
-func processFetchedBody(body []byte, contentType, format string) (ToolResponse, error) {
+func processFetchedBody(body []byte, contentType, format string, opts fetchProcessOptions) (ToolResponse, error) {
 	kind, mt := classifyContent(contentType, body)
 	content := string(body)
 
@@ -447,13 +445,13 @@ func processFetchedBody(body []byte, contentType, format string) (ToolResponse, 
 		case "html":
 			return NewTextResponse(content), nil
 		case "text":
-			text, err := extractTextFromHTML(string(cleanHTMLContent(body, defaultHTMLCleaningOptions())))
+			text, err := extractTextFromHTML(pageHTMLForConversion(body, opts))
 			if err != nil {
 				return NewTextErrorResponse("Failed to extract text from HTML: " + err.Error()), nil
 			}
 			return NewTextResponse(text), nil
 		default: // markdown, auto, json
-			markdown, err := convertHTMLToMarkdown(string(cleanHTMLContent(body, defaultHTMLCleaningOptions())))
+			markdown, err := convertHTMLToMarkdown(pageHTMLForConversion(body, opts))
 			if err != nil {
 				return NewTextErrorResponse("Failed to convert HTML to Markdown: " + err.Error()), nil
 			}
