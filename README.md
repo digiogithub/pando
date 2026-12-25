@@ -90,6 +90,7 @@ More commands in [docs/usage.md](docs/usage.md).
 | Command-line usage | [usage.md](docs/usage.md) |
 | Web UI and remote access | [webui.md](docs/webui.md) |
 | Editor integration (ACP) | [acp.md](docs/acp.md) |
+| Agent messaging through agentd | [agentd.md](docs/agentd.md) |
 | Slash and custom commands | [slash-commands.md](docs/slash-commands.md) |
 | Language servers | [lsp.md](docs/lsp.md) |
 | Knowledge Base | [knowledge-base.md](docs/knowledge-base.md) |
