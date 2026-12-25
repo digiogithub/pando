@@ -42,6 +42,15 @@ var builtinToolNames = map[string]struct{}{
 	mesnadaAwaitToolName:    {},
 	kbMarkOutdatedToolName:  {},
 
+	// Native agentd messaging tools (only registered inside agentd sessions).
+	SendMessageToolName:      {},
+	ListAgentsToolName:       {},
+	ReadInboxToolName:        {},
+	ReplyMessageToolName:     {},
+	AgentdAskToolName:        {},
+	AgentdTasksSetToolName:   {},
+	AgentdTaskUpdateToolName: {},
+
 	// Design Studio tools are always builtin: they are never routed through the
 	// MCP gateway.
 	DesignCreateToolName:     {},

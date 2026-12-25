@@ -212,6 +212,7 @@ func CoderAgentTools(
 	}
 	base = append(base, maybeAskUserQuestionTool(userInput)...)
 	base = append(base, sessionCronTools(permissions)...)
+	base = append(base, AgentdTools(permissions)...)
 	base = append(base, DesignTools(permissions)...)
 	base = append(base, otherTools...)
 	result := appendLuaTools(base)
@@ -263,6 +264,7 @@ func CoderAgentToolsWithMesnada(
 			maybeAskUserQuestionTool(userInput)...,
 		)
 		baseTools = append(baseTools, sessionCronTools(permissions)...)
+		baseTools = append(baseTools, AgentdTools(permissions)...)
 		baseTools = append(baseTools, DesignTools(permissions)...)
 		baseTools = append(baseTools, gatewayTools...)
 		if lspProvider != nil {

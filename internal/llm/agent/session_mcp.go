@@ -111,6 +111,11 @@ func AttachSessionMCPServers(ctx context.Context, sessionID string, servers map[
 		}
 		set.servers = append(set.servers, srv)
 		for _, t := range listed {
+			// agentd hands its own MCP server to the ACP sessions it starts;
+			// the native agentd tools already cover part of it.
+			if hideAgentdMCPTool(servers[rawName], t.Name) {
+				continue
+			}
 			tool := &sessionMCPTool{server: srv, tool: t, permissions: permissions, name: sessionMCPToolName(prefix, t.Name)}
 			if seenTools[tool.name] {
 				continue

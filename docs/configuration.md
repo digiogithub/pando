@@ -39,8 +39,13 @@ You can configure Pando using environment variables (prefixed with `PANDO_` for 
 | `PANDO_DELEGATION_WARM_INSTANCE_IDLE_TIMEOUT` | Stop idle router-started warm instances after this duration (`0` disables) |
 | `PANDO_DELEGATION_ALLOW_EXTERNAL_WARM_TARGETS` | Caller side of hot-peer IPC delegation |
 | `PANDO_DELEGATION_ACCEPT_DELEGATIONS` | Target side of hot-peer IPC delegation |
+| `PANDO_DISABLE_AGENTD` | Set to `1` to disable the native agentd messaging tools inside agentd sessions (`send_message`, `list_agents`, `read_inbox`, `reply_message`, `agentd_ask`, `agentd_tasks_set`, `agentd_task_update`; see [agentd.md](agentd.md)). Config: `agentd.enabled` (default `true`) |
 | `PANDO_DISABLE_SESSION_CRON` | Set to `1` to disable session-scoped cron (`cron_create`, `/loop`; see [session-cron.md](session-cron.md)). Config: `sessionCron.enabled` (default `true`) |
 | `PANDO_PARALLEL_TOOL_CALLS` | Set to `0`/`false`/`off` to run every tool call of a turn one at a time. By default, consecutive read-only calls that never prompt (`view`, `ls`, `glob`, `grep`, `cache_read`, `session_history`, `diagnostics`, `skill`, `tool_search`, KB/memory/code search tools) run concurrently, up to 8 at once; writes, `bash`, permission-gated tools (`fetch`, web searches, Context7, Sourcegraph), subagents and all MCP tools run alone as barriers. Results keep the call order. |
+
+Native agentd messaging (`agentd.enabled`, default `true`) only takes effect when Pando
+runs inside an agentd session (`AGENTD_TOKEN` in the environment); outside one no agentd
+tool is registered and nothing is dialed. See [agentd.md](agentd.md).
 
 The model of the low-latency `voice` chat profile is set with `voice.model` (default
 `copilot.claude-haiku-5.5`); see [voice-profile.md](voice-profile.md).

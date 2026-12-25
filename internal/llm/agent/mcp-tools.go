@@ -334,6 +334,9 @@ func getToolDescriptors(ctx context.Context, name string, m config.MCPServer, c 
 	}
 	logging.Debug("MCP server tools listed", "serverName", name, "toolCount", len(tools.Tools))
 	for _, t := range tools.Tools {
+		if hideAgentdMCPTool(m, t.Name) {
+			continue // covered by the native agentd tools
+		}
 		stdioTools = append(stdioTools, mcpToolDescriptor{serverName: name, tool: t, mcpConfig: m})
 	}
 	defer c.Close()
@@ -443,7 +446,7 @@ func GetMcpFavoriteTools(ctx context.Context, permissions permission.Service, gw
 
 	for _, fav := range favorites {
 		srv, ok := cfg.MCPServers[fav.ServerName]
-		if !ok {
+		if !ok || hideAgentdMCPTool(srv, fav.ToolName) {
 			continue
 		}
 		// Reconstruct an mcp.Tool from the registry data so we can reuse the

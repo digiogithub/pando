@@ -984,6 +984,32 @@ func SessionCronEnabled() bool {
 	return *cfg.SessionCron.Enabled
 }
 
+// AgentdConfig configures native agentd messaging (send_message, list_agents,
+// read_inbox, reply_message, agentd_ask and the agentd task tools). The tools
+// only exist when Pando runs inside an agentd session (AGENTD_TOKEN set by the
+// daemon); this switch can turn them off there. See docs/agentd.md.
+type AgentdConfig struct {
+	// Enabled turns native agentd messaging on inside agentd sessions.
+	// Default true; nil inherits the default.
+	Enabled *bool `json:"enabled,omitempty" toml:"Enabled,omitempty"`
+}
+
+// AgentdEnabled reports whether native agentd messaging is allowed: the config
+// switch (default true) and the PANDO_DISABLE_AGENTD environment variable,
+// which wins when set to 1/true. It does not check whether Pando runs inside
+// an agentd session (see agentd.InSession).
+func AgentdEnabled() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("PANDO_DISABLE_AGENTD"))) {
+	case "1", "true", "yes", "on":
+		return false
+	}
+	cfg := Get()
+	if cfg == nil || cfg.Agentd.Enabled == nil {
+		return true
+	}
+	return *cfg.Agentd.Enabled
+}
+
 // DefaultVoiceModel answers voice-profile requests when voice.model is unset.
 const DefaultVoiceModel models.ModelID = "copilot.claude-haiku-5.5"
 
@@ -1662,6 +1688,8 @@ type Config struct {
 	NativeServerTools *NativeServerTools `json:"nativeServerTools,omitempty" toml:"NativeServerTools,omitempty"`
 	// SessionCron gates the session-scoped scheduler (cron_create & co, /loop).
 	SessionCron SessionCronConfig `json:"sessionCron,omitempty" toml:"SessionCron"`
+	// Agentd gates native agentd messaging inside agentd sessions.
+	Agentd AgentdConfig `json:"agentd,omitempty" toml:"Agentd"`
 	// Voice configures the "voice" chat request profile.
 	Voice        VoiceConfig        `json:"voice,omitempty" toml:"Voice"`
 	Remembrances RemembrancesConfig `json:"remembrances,omitempty"`

@@ -166,6 +166,9 @@ func syncGatewayCatalog(reg *tooldiscovery.Registry, gw *mcpgateway.Gateway) {
 	}
 	metas := make([]tooldiscovery.ToolMetadata, 0, len(all))
 	for _, t := range all {
+		if hideConfiguredAgentdMCPTool(t.ServerName, t.ToolName) {
+			continue // covered by the native agentd tools
+		}
 		metas = append(metas, tooldiscovery.ToolMetadata{
 			CanonicalName: fmt.Sprintf("%s_%s", t.ServerName, t.ToolName),
 			ServerName:    t.ServerName,

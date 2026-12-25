@@ -454,6 +454,18 @@ func generateSchema() map[string]any {
 		},
 	}
 
+	schema["properties"].(map[string]any)["agentd"] = map[string]any{
+		"type":        "object",
+		"description": "Native agentd messaging (send_message, list_agents, read_inbox, reply_message, agentd_ask, agentd_tasks_set, agentd_task_update). Only active when Pando runs inside an agentd session (AGENTD_TOKEN set). PANDO_DISABLE_AGENTD=1 also turns it off",
+		"properties": map[string]any{
+			"enabled": map[string]any{
+				"type":        "boolean",
+				"description": "Register the native agentd tools inside agentd sessions (and hide the agentd MCP server tools they duplicate)",
+				"default":     true,
+			},
+		},
+	}
+
 	schema["properties"].(map[string]any)["voice"] = map[string]any{
 		"type":        "object",
 		"description": "Low-latency \"voice\" profile of the chat API",
