@@ -308,7 +308,7 @@ func TestFollowerSyncOverIPC(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	leader := &App{externalRuns: newExternalRuns(externalRunTTL), ipcInstanceID: "leader"}
-	bus := ipc.NewBus("leader")
+	bus := ipc.NewBus("leader", "follower-sync-test-token")
 	bus.RegisterMethod(protocol.MethodFollowerSync, leader.handleFollowerSync)
 	pub, rpc, err := ipc.FindFreePorts()
 	if err != nil {
@@ -319,7 +319,7 @@ func TestFollowerSyncOverIPC(t *testing.T) {
 	}
 	defer func() { _ = bus.Shutdown() }()
 
-	client, err := ipc.NewClient(ctx)
+	client, err := ipc.NewClient(ctx, "follower-sync-test-token")
 	if err != nil {
 		t.Fatalf("client: %v", err)
 	}

@@ -55,6 +55,12 @@ func StartBusWithRetry(ctx context.Context, bus *Bus, pubPort, rpcPort int) erro
 			}
 			return nil
 		}
+		if errors.Is(lastErr, ErrNoToken) {
+			// Not a port problem: retrying cannot help and the bus must not be
+			// served without authentication.
+			logging.Error("IPC: refusing to start the IPC bus without an auth token", "error", lastErr)
+			return fmt.Errorf("%w: %w", ErrBusBindFailed, lastErr)
+		}
 		if ctx.Err() != nil || !time.Now().Before(deadline) {
 			break
 		}

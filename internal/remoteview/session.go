@@ -46,9 +46,11 @@ type RemoteSession struct {
 
 // NewRemoteSession creates a RemoteSession for the given instanceID and session.
 // pubEndpoint and rpcEndpoint are tcp:// addresses (e.g. "tcp://127.0.0.1:5551").
-// The caller must invoke Sync to bootstrap the initial state.
-func NewRemoteSession(ctx context.Context, instanceID, sessionID, pubEndpoint, rpcEndpoint string) (*RemoteSession, error) {
-	client, err := ipc.NewClient(ctx)
+// workdir is the remote instance's working directory; its IPC token
+// authenticates the connections. The caller must invoke Sync to bootstrap the
+// initial state.
+func NewRemoteSession(ctx context.Context, instanceID, sessionID, pubEndpoint, rpcEndpoint, workdir string) (*RemoteSession, error) {
+	client, err := ipc.NewClientForWorkdir(ctx, workdir)
 	if err != nil {
 		return nil, fmt.Errorf("remoteview: new client: %w", err)
 	}

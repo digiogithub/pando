@@ -20,9 +20,10 @@ type RemoteControl struct {
 }
 
 // NewRemoteControl creates a RemoteControl that sends RPC calls to rpcEndpoint
-// (e.g. "tcp://127.0.0.1:5552").
-func NewRemoteControl(ctx context.Context, rpcEndpoint string) (*RemoteControl, error) {
-	client, err := ipc.NewClient(ctx)
+// (e.g. "tcp://127.0.0.1:5552"), the bus of the instance running in workdir.
+// The workdir's IPC token authenticates the connection.
+func NewRemoteControl(ctx context.Context, rpcEndpoint, workdir string) (*RemoteControl, error) {
+	client, err := ipc.NewClientForWorkdir(ctx, workdir)
 	if err != nil {
 		return nil, fmt.Errorf("remoteview: new control client: %w", err)
 	}

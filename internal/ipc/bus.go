@@ -51,6 +51,9 @@ type Bus struct {
 
 	instanceID string
 
+	// token is the per-workdir IPC token every peer must present (security.go).
+	token string
+
 	pubSock    zmq4.Socket
 	routerSock zmq4.Socket
 
@@ -63,10 +66,13 @@ type Bus struct {
 	unguard []func()
 }
 
-// NewBus creates a Bus for the given instanceID.
-func NewBus(instanceID string) *Bus {
+// NewBus creates a Bus for the given instanceID. token is the workdir's IPC
+// token (EnsureToken): both sockets only accept peers presenting it. Start
+// fails with ErrNoToken when token is empty, so a bus is never served open.
+func NewBus(instanceID, token string) *Bus {
 	return &Bus{
 		instanceID: instanceID,
+		token:      token,
 		handlers:   make(map[string]HandlerFunc),
 	}
 }
@@ -74,19 +80,27 @@ func NewBus(instanceID string) *Bus {
 // Start binds the PUB and ROUTER sockets on the given ports and starts a background
 // goroutine to handle incoming ROUTER messages.
 func (b *Bus) Start(ctx context.Context, pubPort, rpcPort int) error {
+	if b.token == "" {
+		return ErrNoToken
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	b.cancel = cancel
 
 	b.PubAddr = fmt.Sprintf("tcp://127.0.0.1:%d", pubPort)
 	b.RPCAddr = fmt.Sprintf("tcp://127.0.0.1:%d", rpcPort)
 
-	b.pubSock = zmq4.NewPub(ctx)
+	// Both sockets authenticate peers at connection time with the IPC token
+	// (see security.go): unauthenticated peers can neither call methods nor
+	// receive events.
+	b.pubSock = zmq4.NewPub(ctx, zmq4.WithSecurity(newTokenSecurity(b.token)))
 	if err := b.pubSock.Listen(b.PubAddr); err != nil {
 		cancel()
 		return fmt.Errorf("ipc: bind PUB socket on %s: %w", b.PubAddr, err)
 	}
 
-	b.routerSock = zmq4.NewRouter(ctx, zmq4.WithID(zmq4.SocketIdentity(b.instanceID)))
+	b.routerSock = zmq4.NewRouter(ctx,
+		zmq4.WithID(zmq4.SocketIdentity(b.instanceID)),
+		zmq4.WithSecurity(newTokenSecurity(b.token)))
 	if err := b.routerSock.Listen(b.RPCAddr); err != nil {
 		_ = b.pubSock.Close()
 		cancel()

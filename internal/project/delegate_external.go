@@ -52,7 +52,12 @@ func (m *Manager) DelegateExternal(ctx context.Context, projectID, projectPath, 
 }
 
 func (m *Manager) delegateViaIPC(ctx context.Context, endpoint, cwd, promptText, correlationID string, external, web bool) (*DelegateResult, error) {
-	client, err := ipc.NewClient(ctx)
+	// cwd is the target project's workdir: its IPC token authenticates us.
+	token, err := ipc.LoadToken(cwd)
+	if err != nil {
+		return nil, ErrExternalUnreachable
+	}
+	client, err := ipc.NewClient(ctx, token)
 	if err != nil {
 		return nil, ErrExternalUnreachable
 	}
@@ -87,7 +92,7 @@ func (m *Manager) delegateViaIPC(ctx context.Context, endpoint, cwd, promptText,
 	go func() {
 		select {
 		case <-ctx.Done():
-			cancelClient, cerr := ipc.NewClient(context.Background())
+			cancelClient, cerr := ipc.NewClient(context.Background(), token)
 			if cerr != nil {
 				return
 			}
@@ -182,11 +187,11 @@ func (m *Manager) RecoverExternalDelegation(ctx context.Context, projectID, proj
 			}
 		}
 	}
-	return m.recoverDelegationViaIPC(ctx, endpoint, correlationID, !webRoute, webRoute)
+	return m.recoverDelegationViaIPC(ctx, endpoint, resolved, correlationID, !webRoute, webRoute)
 }
 
-func (m *Manager) recoverDelegationViaIPC(ctx context.Context, endpoint, correlationID string, external, web bool) (*DelegateResult, string, error) {
-	client, err := ipc.NewClient(ctx)
+func (m *Manager) recoverDelegationViaIPC(ctx context.Context, endpoint, workdir, correlationID string, external, web bool) (*DelegateResult, string, error) {
+	client, err := ipc.NewClientForWorkdir(ctx, workdir)
 	if err != nil {
 		return nil, "", ErrExternalUnreachable
 	}

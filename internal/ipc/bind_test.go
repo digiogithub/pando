@@ -83,7 +83,7 @@ func TestClaimLeaderPortsFallsBackWhenTaken(t *testing.T) {
 	}
 
 	// The claimed ports must be bindable by the bus.
-	bus := NewBus("claim-test")
+	bus := NewBus("claim-test", "test-token")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := StartBusWithRetry(ctx, bus, gotPub, gotRPC); err != nil {

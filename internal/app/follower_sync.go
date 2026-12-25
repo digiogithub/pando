@@ -547,7 +547,7 @@ func (app *App) StartFollowerSync(ctx context.Context) {
 		return
 	}
 	// A dedicated client: promotion closes app.ipcClient under our feet.
-	client, err := ipc.NewClient(ctx)
+	client, err := ipc.NewClientForWorkdir(ctx, app.ipcWorkdir)
 	if err != nil {
 		logging.Warn("follower.sync: cannot create IPC client; the leader will not see this instance's sessions live", "error", err)
 		return

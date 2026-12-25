@@ -2489,7 +2489,13 @@ func (app *App) PromoteToPrimary(ctx context.Context, lockFile *os.File) error {
 		app.ipcClient = nil
 	}
 
-	bus := ipc.NewBus(app.ipcInstanceID)
+	// The promoted leader serves the bus with the workdir's existing IPC token,
+	// so the remaining followers (which already hold it) keep authenticating.
+	token, tokenErr := ipc.EnsureToken(app.ipcWorkdir)
+	if tokenErr != nil {
+		return fmt.Errorf("failover: IPC token: %w", tokenErr)
+	}
+	bus := ipc.NewBus(app.ipcInstanceID, token)
 	if app.ipcBusSetupFunc != nil {
 		if setupErr := app.ipcBusSetupFunc(ctx, bus); setupErr != nil {
 			return fmt.Errorf("failover: bus setup: %w", setupErr)

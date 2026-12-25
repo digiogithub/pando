@@ -129,7 +129,7 @@ func (s *Server) handleInstanceStream(w http.ResponseWriter, r *http.Request) {
 
 	pubEndpoint := fmt.Sprintf("tcp://127.0.0.1:%d", entry.PubPort)
 
-	client, err := ipc.NewClient(r.Context())
+	client, err := ipc.NewClientForWorkdir(r.Context(), entry.Path)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create IPC client: "+err.Error())
 		return
@@ -210,7 +210,7 @@ func (s *Server) handleInstanceListSessions(w http.ResponseWriter, r *http.Reque
 	}
 
 	rpcEndpoint := fmt.Sprintf("tcp://127.0.0.1:%d", entry.RPCPort)
-	client, err := ipc.NewClient(r.Context())
+	client, err := ipc.NewClientForWorkdir(r.Context(), entry.Path)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create IPC client: "+err.Error())
 		return
@@ -292,7 +292,7 @@ func (s *Server) handleInstanceListMessages(w http.ResponseWriter, r *http.Reque
 	}
 
 	rpcEndpoint := fmt.Sprintf("tcp://127.0.0.1:%d", entry.RPCPort)
-	client, err := ipc.NewClient(r.Context())
+	client, err := ipc.NewClientForWorkdir(r.Context(), entry.Path)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create IPC client: "+err.Error())
 		return
@@ -360,7 +360,7 @@ func (s *Server) handleInstanceGetSession(w http.ResponseWriter, r *http.Request
 	}
 
 	rpcEndpoint := fmt.Sprintf("tcp://127.0.0.1:%d", entry.RPCPort)
-	client, err := ipc.NewClient(r.Context())
+	client, err := ipc.NewClientForWorkdir(r.Context(), entry.Path)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create IPC client: "+err.Error())
 		return
@@ -416,7 +416,7 @@ func (s *Server) handleInstanceSessionStream(w http.ResponseWriter, r *http.Requ
 	}
 
 	pubEndpoint := fmt.Sprintf("tcp://127.0.0.1:%d", entry.PubPort)
-	client, err := ipc.NewClient(r.Context())
+	client, err := ipc.NewClientForWorkdir(r.Context(), entry.Path)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create IPC client: "+err.Error())
 		return
@@ -516,7 +516,7 @@ func (s *Server) handleInstanceCancelSession(w http.ResponseWriter, r *http.Requ
 	}
 
 	rpcEndpoint := fmt.Sprintf("tcp://127.0.0.1:%d", entry.RPCPort)
-	client, err := ipc.NewClient(r.Context())
+	client, err := ipc.NewClientForWorkdir(r.Context(), entry.Path)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create IPC client: "+err.Error())
 		return
@@ -594,7 +594,7 @@ func (s *Server) handleInstanceSendMessage(w http.ResponseWriter, r *http.Reques
 
 	rpcEndpoint := fmt.Sprintf("tcp://127.0.0.1:%d", entry.RPCPort)
 
-	client, err := ipc.NewClient(r.Context())
+	client, err := ipc.NewClientForWorkdir(r.Context(), entry.Path)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create IPC client: "+err.Error())
 		return

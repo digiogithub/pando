@@ -25,4 +25,7 @@ var (
 
 	// ErrConnectionFailed is returned when a connection attempt fails.
 	ErrConnectionFailed = errors.New("ipc: connection failed")
+
+	// ErrUnauthorized is returned when the bus rejects this client's IPC token.
+	ErrUnauthorized = errors.New("ipc: unauthorized")
 )

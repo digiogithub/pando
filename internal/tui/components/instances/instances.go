@@ -177,7 +177,7 @@ func fetchSessionsCmd(entry *instanceregistry.Entry) tea.Cmd {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 
-		rc, err := remoteview.NewRemoteControl(ctx, endpoint)
+		rc, err := remoteview.NewRemoteControl(ctx, endpoint, entry.Path)
 		if err != nil {
 			return sessionsUpdatedMsg{}
 		}
@@ -196,7 +196,7 @@ func fetchMessagesCmd(entry *instanceregistry.Entry, sessionID string) tea.Cmd {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 
-		rc, err := remoteview.NewRemoteControl(ctx, endpoint)
+		rc, err := remoteview.NewRemoteControl(ctx, endpoint, entry.Path)
 		if err != nil {
 			return messagesLoadedMsg{err: err}
 		}
@@ -209,7 +209,7 @@ func fetchMessagesCmd(entry *instanceregistry.Entry, sessionID string) tea.Cmd {
 func subscribeLiveCmd(ctx context.Context, entry *instanceregistry.Entry, sessionID string) tea.Cmd {
 	return func() tea.Msg {
 		endpoint := fmt.Sprintf("tcp://127.0.0.1:%d", entry.PubPort)
-		client, err := ipc.NewClient(ctx)
+		client, err := ipc.NewClientForWorkdir(ctx, entry.Path)
 		if err != nil {
 			return liveSubCancelMsg{}
 		}
@@ -298,7 +298,7 @@ func interruptSessionCmd(entry *instanceregistry.Entry, sessionID string) tea.Cm
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 
-		rc, err := remoteview.NewRemoteControl(ctx, endpoint)
+		rc, err := remoteview.NewRemoteControl(ctx, endpoint, entry.Path)
 		if err != nil {
 			return sendMessageResultMsg{err: err}
 		}
@@ -314,7 +314,7 @@ func sendMessageCmd(entry *instanceregistry.Entry, sessionID, content string) te
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 
-		rc, err := remoteview.NewRemoteControl(ctx, endpoint)
+		rc, err := remoteview.NewRemoteControl(ctx, endpoint, entry.Path)
 		if err != nil {
 			return sendMessageResultMsg{err: err}
 		}
@@ -330,7 +330,7 @@ func switchSessionCmd(entry *instanceregistry.Entry, sessionID string) tea.Cmd {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 
-		rc, err := remoteview.NewRemoteControl(ctx, endpoint)
+		rc, err := remoteview.NewRemoteControl(ctx, endpoint, entry.Path)
 		if err != nil {
 			return switchSessionResultMsg{err: err}
 		}

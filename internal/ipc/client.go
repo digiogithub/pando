@@ -24,21 +24,41 @@ type dealerConn struct {
 // A single persistent DEALER socket is reused per endpoint to avoid the
 // overhead of creating/destroying zmq4 goroutines on every RPC call.
 type Client struct {
-	ctx  context.Context
-	opts Options
+	ctx   context.Context
+	opts  Options
+	token string
 
 	// connMu protects the dealers map.
 	connMu  sync.Mutex
 	dealers map[string]*dealerConn
 }
 
-// NewClient creates a new Client for subscribing to events and making RPC calls.
-func NewClient(ctx context.Context) (*Client, error) {
+// NewClient creates a new Client for subscribing to events and making RPC calls
+// on a bus protected by token (the IPC token of the bus's workdir, see
+// LoadToken/EnsureToken). It returns ErrNoToken when token is empty. Every
+// socket the client opens presents the token during the ZMTP handshake.
+func NewClient(ctx context.Context, token string) (*Client, error) {
+	if token == "" {
+		return nil, ErrNoToken
+	}
 	return &Client{
 		ctx:     ctx,
 		opts:    DefaultOptions,
+		token:   token,
 		dealers: make(map[string]*dealerConn),
 	}, nil
+}
+
+// NewClientForWorkdir creates a Client for the bus of workdir, reading that
+// workdir's IPC token. Use it to reach another instance (possibly another
+// project) as the same OS user; it fails when the token file is missing or not
+// private to this user.
+func NewClientForWorkdir(ctx context.Context, workdir string) (*Client, error) {
+	token, err := LoadToken(workdir)
+	if err != nil {
+		return nil, fmt.Errorf("%w: read IPC token of %s: %v", ErrConnectionFailed, workdir, err)
+	}
+	return NewClient(ctx, token)
 }
 
 // getOrCreateDealer returns the cached DEALER for routerEndpoint, creating it
@@ -56,11 +76,12 @@ func (c *Client) getOrCreateDealer(routerEndpoint string) (*dealerConn, error) {
 		zmq4.WithID(zmq4.SocketIdentity(fmt.Sprintf("pando-client-%d", time.Now().UnixNano()))),
 		zmq4.WithDialerTimeout(c.opts.DialTimeout),
 		zmq4.WithDialerMaxRetries(3),
+		zmq4.WithSecurity(newTokenSecurity(c.token)),
 	)
 
 	if err := dealer.Dial(routerEndpoint); err != nil {
 		_ = dealer.Close()
-		return nil, fmt.Errorf("%w: dial ROUTER endpoint %s: %v", ErrConnectionFailed, routerEndpoint, err)
+		return nil, fmt.Errorf("%w: dial ROUTER endpoint %s: %w", ErrConnectionFailed, routerEndpoint, err)
 	}
 
 	dc := &dealerConn{dealer: dealer, addr: routerEndpoint}
@@ -75,11 +96,12 @@ func (c *Client) SubscribeTo(pubEndpoint string, topics ...string) (<-chan Envel
 	sub := zmq4.NewSub(c.ctx,
 		zmq4.WithDialerTimeout(c.opts.DialTimeout),
 		zmq4.WithDialerMaxRetries(3),
+		zmq4.WithSecurity(newTokenSecurity(c.token)),
 	)
 
 	if err := sub.Dial(pubEndpoint); err != nil {
 		_ = sub.Close()
-		return nil, fmt.Errorf("%w: dial PUB endpoint %s: %v", ErrConnectionFailed, pubEndpoint, err)
+		return nil, fmt.Errorf("%w: dial PUB endpoint %s: %w", ErrConnectionFailed, pubEndpoint, err)
 	}
 
 	// Subscribe to all requested topics.

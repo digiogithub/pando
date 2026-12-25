@@ -473,7 +473,7 @@ func TestLeaderFallsBackWhenDerivedPortTaken(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	client, err := ipc.NewClient(ctx)
+	client, err := ipc.NewClientForWorkdir(ctx, env.Workdir)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -181,7 +181,7 @@ func TestStartBusWithRetryFailsLoudlyOnPortConflict(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	bus := NewBus("bind-conflict-test")
+	bus := NewBus("bind-conflict-test", "test-token")
 	startErr := StartBusWithRetry(ctx, bus, taken, taken+1)
 	if startErr == nil {
 		_ = bus.Shutdown()

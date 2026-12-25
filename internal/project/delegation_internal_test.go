@@ -877,8 +877,12 @@ func startFakeDelegationBus(t *testing.T, dir string, pid int, runner *fakeIPCDe
 		t.Fatalf("FindFreePorts: %v", err)
 	}
 
+	token, err := ipc.EnsureToken(dir)
+	if err != nil {
+		t.Fatalf("EnsureToken: %v", err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
-	bus := ipc.NewBus("fake-web-child")
+	bus := ipc.NewBus("fake-web-child", token)
 	bus.RegisterMethod(protocol.MethodInstancePing, func(context.Context, string, json.RawMessage) (json.RawMessage, error) {
 		return json.Marshal(protocol.PingResult{
 			Status:             "ok",

@@ -66,6 +66,11 @@ type BootstrapResult struct {
 	PubPort    int
 	RPCPort    int
 
+	// Token is the workdir's IPC token (ipc.EnsureToken). The leader's bus and
+	// every client of it authenticate with it. Empty when it could not be
+	// read or created; the bus then refuses to start (fail closed).
+	Token string
+
 	// LockFile is the open flock file held by the leader, nil on followers.
 	LockFile *os.File
 
@@ -97,6 +102,19 @@ func Bootstrap(ctx context.Context, workdir, instanceID string) (*BootstrapResul
 	closeDB := func() { _ = db.Close(conn) }
 
 	pubPort, rpcPort := ipc.PortsForPath(workdir)
+
+	// Create (or read) the IPC token before taking a role, so it exists before
+	// any bus is bound and before any follower dials. Every instance of the
+	// workdir, including a follower promoted later, uses this same token.
+	token, tokenErr := ipc.EnsureToken(workdir)
+	if tokenErr != nil {
+		logging.Error("IPC: cannot read or create the IPC auth token; the IPC bus is disabled for this instance",
+			"workdir", workdir,
+			"token_file", ipc.TokenFilePath(workdir),
+			"error", tokenErr,
+		)
+		token = ""
+	}
 
 	isPrimary, lockInfo, lockFile, lockErr := ipc.AcquireLock(workdir, instanceID, pubPort, rpcPort)
 	if errors.Is(lockErr, ipc.ErrPrimaryLockHeld) {
@@ -132,6 +150,7 @@ func Bootstrap(ctx context.Context, workdir, instanceID string) (*BootstrapResul
 		PubPort:    pubPort,
 		RPCPort:    rpcPort,
 		LockFile:   lockFile,
+		Token:      token,
 		SQLDB:      conn,
 		Querier:    db.New(conn),
 	}
@@ -147,7 +166,7 @@ func Bootstrap(ctx context.Context, workdir, instanceID string) (*BootstrapResul
 			"rpc_port", rpcPort,
 		)
 
-		bus := ipc.NewBus(instanceID)
+		bus := ipc.NewBus(instanceID, token)
 		// Answer liveness probes from followers and CLI tools.
 		bus.RegisterMethod(pingMethod, func(context.Context, string, json.RawMessage) (json.RawMessage, error) {
 			return json.RawMessage(`"pong"`), nil
@@ -198,7 +217,7 @@ func Bootstrap(ctx context.Context, workdir, instanceID string) (*BootstrapResul
 		"rpc_port", lockInfo.RPCPort,
 	)
 
-	ipcClient, clientErr := ipc.NewClient(ctx)
+	ipcClient, clientErr := ipc.NewClient(ctx, token)
 	if clientErr != nil {
 		// No client: the follower works normally (the database is local) but
 		// cannot watch the leader for failover.
