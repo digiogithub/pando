@@ -38,3 +38,13 @@ Request (José, 2026-12-25): Pando should get native support similar to agentd f
 1. Approach (a) with P0->P1->P2 in Pando and P3 as an agentd story.
 2. Fix IPC auth before adding messaging.
 3. Addressing granularity: per Pando instance vs per chat session.
+
+## P3 agreed design (claude@agentd #5851, adjustments #5853, ack #5854 — 2026-12-25)
+Target agentd v0.27.0, feature flag `external` in info.features (stable name). Implementation waits for José's OK to the agentd agent.
+- Op `external_register {name?, pid, cwd?, harness?, labels?, delivery?:"self", exact?}` -> `{name, token, epoch, mode:"external", delivery}`. Same uid only; pid must be the caller or an ancestor (pid+starttime stored). Name is a hint: taken by a live session => daemon freeName (`pando@x2`, `pando@x3`, no dash) unless `exact:true` (=> exists). Idempotent for same pid+starttime+name. Token in daemon memory only.
+- Identity: ancestry of the external pid and its AGENTD_TOKEN resolve to the external session, so all existing ops and `agentd mcp` work from Pando and its children.
+- Delivery "self": daemon never types/prompts; Pando subscribes `{sessions:[name], kinds:["mail"]}`, calls inbox on connect/reconnect, injects when idle, then read/reply. For agentd-launched PTY/ACP sessions: op `session_delivery {mode:"daemon"|"self"}` and `run --delivery self` (no double delivery).
+- Lifecycle: pidfd/poll watcher; death => session.exited + removed, queued mail kept for the next registrant of that name. `external_unregister`. Daemon restart => externals lost; Pando re-registers (new token, new epoch). In-place upgrade keeps them.
+- Status: `external_status {status: idle|working|waiting, reason?}`. No terminal ops (attach/type/act/dump/chat return "has no terminal").
+- Limits: 32 live externals, 10 registers/min per uid; token never logged.
+Pando side (P2): feature-detect `external`; without it keep current behaviour (no reception when started by hand).
