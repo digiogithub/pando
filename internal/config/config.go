@@ -80,6 +80,10 @@ const (
 	AgentCLIAssist       AgentName = "cli-assist"
 	AgentPersonaSelector AgentName = "persona-selector"
 	AgentContextEnricher AgentName = "context-enricher"
+	// AgentFetch answers the fetch tool's prompt parameter over a fetched
+	// page. Without a model of its own it follows the summarizer model (see
+	// FetchPromptAgent).
+	AgentFetch AgentName = "fetch"
 )
 
 // KnownAgentNames is the canonical, ordered set of built-in agents. It is the
@@ -95,6 +99,7 @@ var KnownAgentNames = []AgentName{
 	AgentCLIAssist,
 	AgentPersonaSelector,
 	AgentContextEnricher,
+	AgentFetch,
 }
 
 // IsKnownAgent reports whether name is one of the built-in agents.
@@ -2326,6 +2331,8 @@ func AutoBudgetByRole(name AgentName) int64 {
 		return 2048
 	case AgentSummarizer:
 		return 4096
+	case AgentFetch:
+		return 4096
 	case AgentCoder:
 		return 8192
 	default:
@@ -2349,11 +2356,26 @@ func AgentExposesContextControls(name AgentName) bool {
 	return name == AgentCoder
 }
 
+// FetchPromptAgent returns the agent whose model answers the fetch tool's
+// prompt parameter: the fetch agent when it has a model, else the summarizer.
+// ok is false when neither has one.
+func FetchPromptAgent(c *Config) (AgentName, bool) {
+	if c == nil {
+		return "", false
+	}
+	for _, name := range []AgentName{AgentFetch, AgentSummarizer} {
+		if strings.TrimSpace(string(c.Agents[name].Model)) != "" {
+			return name, true
+		}
+	}
+	return "", false
+}
+
 // IsUtilityRole reports whether the agent is a small single-purpose helper
 // call (title, persona selector, cli-assist, context enricher, summarizer, task).
 func IsUtilityRole(name AgentName) bool {
 	switch name {
-	case AgentTitle, AgentPersonaSelector, AgentCLIAssist, AgentContextEnricher, AgentSummarizer, AgentTask:
+	case AgentTitle, AgentPersonaSelector, AgentCLIAssist, AgentContextEnricher, AgentSummarizer, AgentTask, AgentFetch:
 		return true
 	}
 	return false
@@ -2362,10 +2384,10 @@ func IsUtilityRole(name AgentName) bool {
 // alwaysThinkingUtilityFloor is the minimum automatic output budget of a
 // utility role on a model that reasons on every request: the reasoning shares
 // max_tokens with the reply, and the budgets of AutoBudgetByRole assume
-// thinking is off. Summarizer and task write long outputs and get more room.
+// thinking is off. Summarizer, task and fetch write long outputs and get more room.
 func alwaysThinkingUtilityFloor(name AgentName) int64 {
 	switch name {
-	case AgentSummarizer, AgentTask:
+	case AgentSummarizer, AgentTask, AgentFetch:
 		return 16_000
 	}
 	return 4096
@@ -2382,7 +2404,7 @@ func roleCeilingTokens(name AgentName) int64 {
 		return 512
 	case AgentTask:
 		return 4096
-	case AgentSummarizer:
+	case AgentSummarizer, AgentFetch:
 		return 8192
 	case AgentCoder:
 		return coderMaxOutputTokensCeiling
@@ -4521,6 +4543,17 @@ func setDefaultModelForAgent(agent AgentName) bool {
 		cfg.Agents = make(map[AgentName]Agent)
 	}
 
+	if agent == AgentFetch {
+		// The fetch agent follows the summarizer (the small one-shot model)
+		// rather than the coder. Seeded in memory only, so a later summarizer
+		// change is picked up again on the next load.
+		if m := cfg.Agents[AgentSummarizer].Model; strings.TrimSpace(string(m)) != "" {
+			if _, ok := models.SupportedModels()[m]; ok {
+				cfg.Agents[agent] = agentInheritingModel(cfg.Agents[agent], m)
+				return true
+			}
+		}
+	}
 	if agent != AgentCoder {
 		coderModel := cfg.Agents[AgentCoder].Model
 		if strings.TrimSpace(string(coderModel)) == "" {
@@ -5322,7 +5355,9 @@ func propagateCoderModel(modelID models.ModelID, persist bool) {
 
 	updated := make(map[AgentName]Agent)
 	for _, name := range KnownAgentNames {
-		if name == AgentCoder {
+		// The fetch agent is not pinned to the coder model: while it has no
+		// model of its own it follows the summarizer (FetchPromptAgent).
+		if name == AgentCoder || name == AgentFetch {
 			continue
 		}
 		current := cfg.Agents[name]

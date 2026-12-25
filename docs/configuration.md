@@ -97,6 +97,24 @@ debug = false
 autoCompact = true
 ```
 
+## Built-in agents
+
+`agents` holds one entry per built-in agent: `coder`, `summarizer`, `task`, `title`,
+`cli-assist`, `persona-selector`, `context-enricher` and `fetch`. Any other key is dropped on
+load. An agent without a `model` inherits the coder model, except `fetch`.
+
+`fetch` answers the `prompt` parameter of the `fetch` tool: the page (main content, capped at
+100k characters) is sent to this model with a minimal prompt and only its answer is returned.
+Without a model of its own it follows the `summarizer` model, so set it only to use a
+different (usually smaller or cheaper) model for reading web pages:
+
+```toml
+[agents.fetch]
+model = "anthropic.claude-haiku-4-5-20251001"
+```
+
+It is listed with the other agents in the TUI and Web UI settings.
+
 ## Nested project instructions
 
 The root project instruction file (`AGENTS.md` > `PANDO.md` > `CLAUDE.md`, plus the other

@@ -292,6 +292,9 @@
         "coder": {
           "$ref": "#/definitions/agent"
         },
+        "fetch": {
+          "$ref": "#/definitions/agent"
+        },
         "task": {
           "$ref": "#/definitions/agent"
         },

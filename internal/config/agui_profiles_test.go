@@ -103,6 +103,7 @@ func TestAgentStructAndKnownAgentNamesUnchangedByProfileStory(t *testing.T) {
 	wantAgents := []AgentName{
 		AgentCoder, AgentSummarizer, AgentTask, AgentTitle,
 		AgentCLIAssist, AgentPersonaSelector, AgentContextEnricher,
+		AgentFetch, // fetch tool prompt model, not a profile
 	}
 	if len(KnownAgentNames) != len(wantAgents) {
 		t.Fatalf("KnownAgentNames changed length: got %d, want %d", len(KnownAgentNames), len(wantAgents))

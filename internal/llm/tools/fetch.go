@@ -28,7 +28,7 @@ type FetchParams struct {
 	// Raw skips main-content extraction and converts the whole HTML page.
 	Raw bool `json:"raw,omitempty"`
 	// Prompt, when set, is answered over the fetched content by the small
-	// (summarizer) model instead of returning the content itself.
+	// model (fetch agent, else summarizer) instead of returning the content itself.
 	Prompt string `json:"prompt,omitempty"`
 }
 
@@ -60,7 +60,7 @@ const (
 USAGE:
 - url (http/https) and format: markdown, text, html, json or auto.
 - HTML pages are reduced to their main content (readability: navigation, headers, footers, sidebars, scripts and cookie banners removed); it falls back to the full page when too little text is found. Set raw=true to convert the full page instead. format=html always returns the unmodified HTML.
-- prompt: optional question or instruction about the page. The content is processed by the configured small (summarizer) model and only its answer is returned, with the URL. Without a summarizer model the content is returned with a note.
+- prompt: optional question or instruction about the page. The content is processed by the configured small model and only its answer is returned, with the URL. Without such a model the content is returned with a note.
 - browser: auto (default: plain HTTP first, headless Chrome/Firefox/curl fallback only for JavaScript-rendered or blocked pages), http, chrome, firefox or curl.
 - max_length caps the returned characters (default 50000, -1 for no limit); timeout in seconds (max 120).
 

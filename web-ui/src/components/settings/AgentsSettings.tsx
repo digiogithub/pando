@@ -7,7 +7,7 @@ import DecisionModelInUse from './DecisionModelInUse'
 import { Badge, Button, Card, Input, Select, Switch } from '@/components/ui'
 import { ChevronDown, ChevronUp } from '@/components/ui/icons'
 
-const AGENT_NAMES = ['coder', 'summarizer', 'task', 'title', 'cli-assist', 'persona-selector', 'context-enricher']
+const AGENT_NAMES = ['coder', 'summarizer', 'task', 'title', 'cli-assist', 'persona-selector', 'context-enricher', 'fetch']
 
 const AGENT_LABELS: Record<string, string> = {
   coder: 'Coder',
@@ -17,6 +17,7 @@ const AGENT_LABELS: Record<string, string> = {
   'cli-assist': 'CLI Assist',
   'persona-selector': 'Persona Selector',
   'context-enricher': 'Content Enricher',
+  fetch: 'Fetch',
 }
 
 // Automatic token budgets per agent role (mirrors config.AutoBudgetByRole)
@@ -27,6 +28,7 @@ const AUTO_TOKEN_BUDGET: Record<string, number> = {
   'context-enricher': 256,
   task: 2048,
   summarizer: 4096,
+  fetch: 4096,
   coder: 8192,
 }
 
@@ -38,6 +40,7 @@ const AGENT_DESCRIPTIONS: Record<string, string> = {
   'cli-assist': 'Assists with CLI and terminal tasks',
   'persona-selector': 'Selects and switches personas automatically',
   'context-enricher': 'Plans and enriches prompts with relevant remembered context before retrieval',
+  fetch: 'Answers fetch tool prompts over web pages (follows the summarizer model when unset)',
 }
 
 const REASONING_EFFORT_OPTIONS = [

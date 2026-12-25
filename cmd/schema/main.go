@@ -608,6 +608,7 @@ func generateSchema() map[string]any {
 		string(config.AgentCoder),
 		string(config.AgentTask),
 		string(config.AgentTitle),
+		string(config.AgentFetch),
 	}
 
 	for _, agentName := range knownAgents {

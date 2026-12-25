@@ -185,7 +185,7 @@ func TestFetchPromptWithoutModelReturnsContent(t *testing.T) {
 	if err != nil || resp.IsError {
 		t.Fatalf("err=%v resp=%q", err, resp.Content)
 	}
-	if !strings.HasPrefix(resp.Content, "[prompt ignored: no summarizer model configured.") || !strings.Contains(resp.Content, "single YAML file") {
+	if !strings.HasPrefix(resp.Content, "[prompt ignored: no fetch or summarizer model configured.") || !strings.Contains(resp.Content, "single YAML file") {
 		t.Errorf("expected note + content, got %q", resp.Content)
 	}
 

@@ -248,13 +248,13 @@ func (b *PromptBuilder) Build(ctx context.Context) (string, error) {
 const utilityFallbackPrompt = "You are a helpful assistant."
 
 // isUtilityAgent reports whether the agent runs a single auxiliary task with no
-// tools (title, summarizer, persona selector, CLI assist). These agents receive
+// tools (title, summarizer, persona selector, CLI assist, fetch). These agents receive
 // only their own task prompt: the coder workflow, conventions, capability
 // sections, provider template and project context files would only cost tokens
 // on every request.
 func isUtilityAgent(name string) bool {
 	switch config.AgentName(strings.ToLower(name)) {
-	case config.AgentTitle, config.AgentSummarizer, config.AgentPersonaSelector, config.AgentCLIAssist:
+	case config.AgentTitle, config.AgentSummarizer, config.AgentPersonaSelector, config.AgentCLIAssist, config.AgentFetch:
 		return true
 	}
 	return false

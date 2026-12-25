@@ -3517,7 +3517,7 @@ func copilotAgentOptions(agentName config.AgentName) []provider.CopilotOption {
 		return []provider.CopilotOption{provider.WithCopilotInteractionType(provider.CopilotInteractionCompaction)}
 	case config.AgentTask:
 		return []provider.CopilotOption{provider.WithCopilotInteractionType(provider.CopilotInteractionSubagent)}
-	case config.AgentPersonaSelector, config.AgentContextEnricher:
+	case config.AgentPersonaSelector, config.AgentContextEnricher, config.AgentFetch:
 		return []provider.CopilotOption{provider.WithCopilotInteractionType(provider.CopilotInteractionBackground)}
 	default:
 		return []provider.CopilotOption{provider.WithCopilotInteractionType(provider.CopilotInteractionAgent)}

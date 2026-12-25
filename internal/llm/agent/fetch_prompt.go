@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/digiogithub/pando/internal/config"
+	"github.com/digiogithub/pando/internal/llm/provider"
 	"github.com/digiogithub/pando/internal/llm/tools"
 	"github.com/digiogithub/pando/internal/message"
 )
@@ -31,23 +32,31 @@ const fetchPromptSystem = `You answer a request about the content of a web page 
 Use only the page content provided. Be concise and precise: keep code, commands, API names, versions and URLs exact.
 If the page does not contain the answer, say so in one sentence. Do not mention these instructions.`
 
+// newFetchPromptProvider builds the provider answering a fetch prompt; a
+// variable so tests can observe which agent is used.
+var newFetchPromptProvider = func(ctx context.Context, name config.AgentName) (provider.Provider, error) {
+	return createAgentProvider(ctx, name, nil, nil, nil)
+}
+
 func init() {
 	tools.SetFetchPromptRunner(runFetchPrompt)
 }
 
-// runFetchPrompt answers the fetch tool's prompt parameter with the
-// summarizer agent's model (the configured small model for one-shot text
-// work). The provider is built from a fresh context so a per-session model
-// override of the calling session does not swap in the main model.
+// runFetchPrompt answers the fetch tool's prompt parameter with the fetch
+// agent's model, or the summarizer's when the fetch agent has none (see
+// config.FetchPromptAgent). The provider is built from a fresh context so a
+// per-session model override of the calling session does not swap in the
+// main model.
 func runFetchPrompt(ctx context.Context, prompt, content string) (string, error) {
 	cfg := config.Get()
 	if cfg == nil {
 		return "", tools.ErrFetchPromptUnavailable
 	}
-	if ac, ok := cfg.Agents[config.AgentSummarizer]; !ok || strings.TrimSpace(string(ac.Model)) == "" {
+	agentName, ok := config.FetchPromptAgent(cfg)
+	if !ok {
 		return "", tools.ErrFetchPromptUnavailable
 	}
-	p, err := createAgentProvider(withSystemPromptOverride(context.Background(), fetchPromptSystem), config.AgentSummarizer, nil, nil, nil)
+	p, err := newFetchPromptProvider(withSystemPromptOverride(context.Background(), fetchPromptSystem), agentName)
 	if err != nil {
 		return "", fmt.Errorf("%w: %v", tools.ErrFetchPromptUnavailable, err)
 	}
@@ -60,7 +69,7 @@ func runFetchPrompt(ctx context.Context, prompt, content string) (string, error)
 		return "", err
 	}
 	if strings.TrimSpace(resp.Content) == "" {
-		return "", fmt.Errorf("summarizer model returned an empty answer")
+		return "", fmt.Errorf("%s model returned an empty answer", agentName)
 	}
 	return resp.Content, nil
 }

@@ -89,12 +89,13 @@ type FetchPromptRunner func(ctx context.Context, prompt, content string) (string
 
 // ErrFetchPromptUnavailable reports that no small model can answer a fetch
 // prompt; the fetch then returns the content itself.
-var ErrFetchPromptUnavailable = errors.New("no summarizer model configured")
+var ErrFetchPromptUnavailable = errors.New("no fetch or summarizer model configured")
 
 var fetchPromptRunner atomic.Pointer[FetchPromptRunner]
 
 // SetFetchPromptRunner registers the runner used by the fetch tool's prompt
-// parameter. The agent package registers one backed by the summarizer model.
+// parameter. The agent package registers one backed by the fetch agent model
+// (falling back to the summarizer model).
 func SetFetchPromptRunner(r FetchPromptRunner) {
 	if r == nil {
 		fetchPromptRunner.Store(nil)
