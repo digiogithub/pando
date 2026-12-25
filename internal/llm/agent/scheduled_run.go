@@ -89,6 +89,43 @@ func (a *agent) RunScheduled(ctx context.Context, sessionID, taskID, notice stri
 	if strings.TrimSpace(notice) == "" {
 		return nil, fmt.Errorf("cannot run a scheduled task with empty content")
 	}
+	return a.runHarnessNotice(ctx, sessionID, notice, AgentEvent{
+		Type:          AgentEventTypeScheduledFire,
+		SessionID:     sessionID,
+		SystemMessage: fmt.Sprintf("⏰ Scheduled task %s fired.", taskID),
+	})
+}
+
+// NoticeRunner is implemented by agents that can start a system-initiated run
+// for an idle session from any harness notice. The agentd peer uses it to
+// deliver an incoming message (internal/app agentd_peer.go). Like
+// ScheduledRunner it is separate from Service so test doubles need not
+// implement it.
+type NoticeRunner interface {
+	// RunNotice starts a run whose first turn is notice, a harness notice
+	// built with FormatSystemUpdate (stored verbatim). It has the busy
+	// semantics and event-channel contract of RunScheduled; label is shown to
+	// the user as a system message when the run starts.
+	RunNotice(ctx context.Context, sessionID, label, notice string) (<-chan AgentEvent, error)
+	// IsSessionOccupied: see ScheduledRunner.
+	IsSessionOccupied(sessionID string) bool
+}
+
+// RunNotice implements NoticeRunner.
+func (a *agent) RunNotice(ctx context.Context, sessionID, label, notice string) (<-chan AgentEvent, error) {
+	if !IsSystemUpdateText(notice) {
+		return nil, fmt.Errorf("RunNotice needs a harness notice (<system-update>)")
+	}
+	return a.runHarnessNotice(ctx, sessionID, notice, AgentEvent{
+		Type:          AgentEventTypeSystemMessage,
+		SessionID:     sessionID,
+		SystemMessage: label,
+	})
+}
+
+// runHarnessNotice starts a system-initiated run of notice and puts announce
+// first on the returned channel (and on the broker) once the run started.
+func (a *agent) runHarnessNotice(ctx context.Context, sessionID, notice string, announce AgentEvent) (<-chan AgentEvent, error) {
 	// No busy pre-check: runInternal acquires the run slot atomically and
 	// (with withNoPreemptBackground) reports ErrSessionBusy when anything,
 	// background compaction included, holds it.
@@ -97,15 +134,10 @@ func (a *agent) RunScheduled(ctx context.Context, sessionID, taskID, notice stri
 	if err != nil {
 		return nil, err
 	}
-	// Announce the fire only now that the run really started.
-	fired := AgentEvent{
-		Type:          AgentEventTypeScheduledFire,
-		SessionID:     sessionID,
-		SystemMessage: fmt.Sprintf("⏰ Scheduled task %s fired.", taskID),
-	}
-	a.publishEvent(fired)
+	// Announce the run only now that it really started.
+	a.publishEvent(announce)
 	out := make(chan AgentEvent, cap(events)+1)
-	out <- fired
+	out <- announce
 	go func() {
 		defer close(out)
 		for ev := range events {

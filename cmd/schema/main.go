@@ -456,11 +456,16 @@ func generateSchema() map[string]any {
 
 	schema["properties"].(map[string]any)["agentd"] = map[string]any{
 		"type":        "object",
-		"description": "Native agentd messaging (send_message, list_agents, read_inbox, reply_message, agentd_ask, agentd_tasks_set, agentd_task_update). Only active when Pando runs inside an agentd session (AGENTD_TOKEN set). PANDO_DISABLE_AGENTD=1 also turns it off",
+		"description": "Native agentd messaging (send_message, list_agents, read_inbox, reply_message, agentd_ask, agentd_tasks_set, agentd_task_update) and in-process delivery of incoming messages. Active when Pando is an agentd peer: started by agentd (AGENTD_TOKEN set) or registered as an external session (agentd >= 0.27.0). PANDO_DISABLE_AGENTD=1 also turns it off",
 		"properties": map[string]any{
 			"enabled": map[string]any{
 				"type":        "boolean",
-				"description": "Register the native agentd tools inside agentd sessions (and hide the agentd MCP server tools they duplicate)",
+				"description": "Native agentd messaging: tools (hiding the agentd MCP server tools they duplicate), in-process delivery and peer registration",
+				"default":     true,
+			},
+			"registerExternal": map[string]any{
+				"type":        "boolean",
+				"description": "Register a Pando started by hand (TUI, WebUI, desktop, ACP from an editor) as the agentd peer pando@<project> when the daemon serves external sessions, so it can receive messages",
 				"default":     true,
 			},
 		},

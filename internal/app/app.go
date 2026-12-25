@@ -143,6 +143,10 @@ type App struct {
 	// cron_create tools and /loop. Nil when the feature is disabled.
 	SessionCron *sessioncron.Service
 
+	// agentdPeer makes this instance an agentd peer that takes its own mail
+	// (agentd_peer.go). Nil when it is not one.
+	agentdPeer *agentdPeerService
+
 	// acpResumeUnregister removes the in-app ACP server's resume handler.
 	acpResumeUnregister func()
 
@@ -241,6 +245,9 @@ type AppOptions struct {
 	// workdir: the singleton jobs (code index + watcher, evaluator sweeps) are
 	// left to the leader until failover promotes this instance.
 	IPCFollower bool
+	// NonInteractive is true for one-shot runs (`-p`, `--goal`): such a
+	// process never becomes an agentd peer.
+	NonInteractive bool
 	// InstanceID identifies the current Pando process for project child ownership.
 	InstanceID string
 	// WebChildTLSCertFile/WebChildTLSKeyFile configure the certificate the
@@ -1000,6 +1007,8 @@ func New(ctx context.Context, conn *sql.DB, opts ...AppOptions) (*App, error) {
 	// on, an overlay that changes one is announced as needing a restart.
 	config.MarkStartupComplete()
 	app.startSessionPersonaCleanup(ctx)
+	// Last: the peer may refresh the agent's tools once registered.
+	app.startAgentdPeer(ctx, opt)
 
 	logging.Debug("App created", "workingDir", config.WorkingDirectory())
 	return app, nil
@@ -2580,6 +2589,7 @@ func (app *App) Shutdown() {
 	if app.delegationSupervisor != nil {
 		app.delegationSupervisor.Stop()
 	}
+	app.stopAgentdPeer()
 	app.stopSessionCron()
 	if app.MesnadaOrchestrator != nil {
 		if err := app.MesnadaOrchestrator.Shutdown(); err != nil {

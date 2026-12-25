@@ -985,13 +985,20 @@ func SessionCronEnabled() bool {
 }
 
 // AgentdConfig configures native agentd messaging (send_message, list_agents,
-// read_inbox, reply_message, agentd_ask and the agentd task tools). The tools
-// only exist when Pando runs inside an agentd session (AGENTD_TOKEN set by the
-// daemon); this switch can turn them off there. See docs/agentd.md.
+// read_inbox, reply_message, agentd_ask and the agentd task tools) and the
+// in-process delivery of incoming messages. The tools exist when Pando is an
+// agentd peer: started by agentd (AGENTD_TOKEN set by the daemon) or, with a
+// daemon that serves external sessions, registered by Pando itself. See
+// docs/agentd.md.
 type AgentdConfig struct {
-	// Enabled turns native agentd messaging on inside agentd sessions.
-	// Default true; nil inherits the default.
+	// Enabled turns native agentd messaging on (tools, delivery, peer
+	// registration). Default true; nil inherits the default.
 	Enabled *bool `json:"enabled,omitempty" toml:"Enabled,omitempty"`
+	// RegisterExternal registers a Pando started by hand (TUI, WebUI,
+	// desktop, ACP from an editor) as an agentd peer named
+	// pando@<project> when the daemon serves external sessions. Default true;
+	// nil inherits the default. Sessions agentd started are peers anyway.
+	RegisterExternal *bool `json:"registerExternal,omitempty" toml:"RegisterExternal,omitempty"`
 }
 
 // AgentdEnabled reports whether native agentd messaging is allowed: the config
@@ -1008,6 +1015,17 @@ func AgentdEnabled() bool {
 		return true
 	}
 	return *cfg.Agentd.Enabled
+}
+
+// AgentdRegisterExternal reports whether a Pando started by hand may register
+// itself as an agentd peer (agentd.registerExternal, default true). It does
+// not include AgentdEnabled.
+func AgentdRegisterExternal() bool {
+	cfg := Get()
+	if cfg == nil || cfg.Agentd.RegisterExternal == nil {
+		return true
+	}
+	return *cfg.Agentd.RegisterExternal
 }
 
 // DefaultVoiceModel answers voice-profile requests when voice.model is unset.
@@ -1688,7 +1706,7 @@ type Config struct {
 	NativeServerTools *NativeServerTools `json:"nativeServerTools,omitempty" toml:"NativeServerTools,omitempty"`
 	// SessionCron gates the session-scoped scheduler (cron_create & co, /loop).
 	SessionCron SessionCronConfig `json:"sessionCron,omitempty" toml:"SessionCron"`
-	// Agentd gates native agentd messaging inside agentd sessions.
+	// Agentd gates native agentd messaging and in-process delivery.
 	Agentd AgentdConfig `json:"agentd,omitempty" toml:"Agentd"`
 	// Voice configures the "voice" chat request profile.
 	Voice        VoiceConfig        `json:"voice,omitempty" toml:"Voice"`

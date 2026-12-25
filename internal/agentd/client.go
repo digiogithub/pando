@@ -76,9 +76,9 @@ const (
 
 // FeatureExternal is the info.features entry of daemons that serve
 // external_register, external_unregister, external_status and
-// session_delivery (agentd internal/proto/external.go). P1 does not use these
-// ops; P2 feature-detects them to register a Pando started by hand as a peer
-// and to take its own mail (delivery "self").
+// session_delivery (agentd internal/proto/external.go). Peer feature-detects
+// it to register a Pando started by hand as a peer and to take its own mail
+// (delivery "self"); without it Pando keeps the daemon's delivery.
 const FeatureExternal = "external"
 
 // SocketPath resolves the daemon socket like agentd does
@@ -182,21 +182,10 @@ func FromEnv() *Client { return New(SocketPath(), AuthFromEnv()) }
 // Call sends op with args (nil = none) and decodes the response data into out
 // (nil = discard). Daemon-side failures are returned as *RemoteError.
 func (c *Client) Call(ctx context.Context, op string, args, out any) error {
-	c.mu.Lock()
-	req := request{Op: op, Auth: c.Auth}
-	c.mu.Unlock()
-	if args != nil {
-		b, err := json.Marshal(args)
-		if err != nil {
-			return fmt.Errorf("agentd %s: marshal args: %w", op, err)
-		}
-		req.Args = b
-	}
-	line, err := json.Marshal(req)
+	line, err := c.encodeRequest(op, args)
 	if err != nil {
-		return fmt.Errorf("agentd %s: marshal request: %w", op, err)
+		return err
 	}
-	line = append(line, '\n')
 
 	timeout := c.Timeout
 	if timeout <= 0 {
@@ -245,6 +234,26 @@ func (c *Client) Call(ctx context.Context, op string, args, out any) error {
 		return fmt.Errorf("agentd %s: decode response: %w", op, err)
 	}
 	return nil
+}
+
+// encodeRequest builds one request line (newline included) with the current
+// auth.
+func (c *Client) encodeRequest(op string, args any) ([]byte, error) {
+	c.mu.Lock()
+	req := request{Op: op, Auth: c.Auth}
+	c.mu.Unlock()
+	if args != nil {
+		b, err := json.Marshal(args)
+		if err != nil {
+			return nil, fmt.Errorf("agentd %s: marshal args: %w", op, err)
+		}
+		req.Args = b
+	}
+	line, err := json.Marshal(req)
+	if err != nil {
+		return nil, fmt.Errorf("agentd %s: marshal request: %w", op, err)
+	}
+	return append(line, '\n'), nil
 }
 
 func (c *Client) ioError(ctx context.Context, op, what string, err error) error {
@@ -302,6 +311,11 @@ type SessionInfo struct {
 	Status    string `json:"status,omitempty"`
 	Attention bool   `json:"attention,omitempty"`
 	Mode      string `json:"mode,omitempty"`
+	// Pid is the session's process (for an external session the registered
+	// pid) and Delivery is DeliverySelf when the daemon does not deliver mail
+	// to the session.
+	Pid      int    `json:"pid,omitempty"`
+	Delivery string `json:"delivery,omitempty"`
 }
 
 type lsResult struct {

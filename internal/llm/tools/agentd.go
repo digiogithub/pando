@@ -162,6 +162,14 @@ func agentdAge(d time.Duration) string {
 	}
 }
 
+// FormatPeerMessageNotice renders one incoming message for the model the way
+// read_inbox does: the untrusted-input note, then the message inside the
+// <untrusted-peer-message> frame. In-process delivery (agentd peer) uses it so
+// a pushed message looks exactly like a fetched one.
+func FormatPeerMessageNotice(m agentd.Message) string {
+	return untrustedPeerNote + "\n\n" + formatPeerMessage(m)
+}
+
 // formatPeerMessage renders one message inside the untrusted frame.
 func formatPeerMessage(m agentd.Message) string {
 	var b strings.Builder

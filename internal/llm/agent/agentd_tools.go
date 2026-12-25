@@ -1,43 +1,44 @@
 package agent
 
 import (
+	"fmt"
 	"sync"
 
 	"github.com/digiogithub/pando/internal/agentd"
 	"github.com/digiogithub/pando/internal/config"
 	"github.com/digiogithub/pando/internal/llm/tools"
 	"github.com/digiogithub/pando/internal/logging"
+	"github.com/digiogithub/pando/internal/message"
 	"github.com/digiogithub/pando/internal/permission"
 )
 
-var (
-	agentdClientOnce sync.Once
-	agentdClient     *agentd.Client
-)
+var agentdClientLogged sync.Once
 
-// nativeAgentdActive reports whether the native agentd tools are on: Pando
-// runs inside an agentd session (the daemon put AGENTD_TOKEN in its
-// environment) and agentd.enabled / PANDO_DISABLE_AGENTD did not turn them off.
-// Nothing is dialed to decide it.
+// nativeAgentdActive reports whether the native agentd tools are on: Pando is
+// an agentd peer (agentd started it and put AGENTD_TOKEN in its environment,
+// or it registered itself as an external session, see internal/app
+// agentd_peer.go) and agentd.enabled / PANDO_DISABLE_AGENTD did not turn them
+// off. Nothing is dialed to decide it.
 func nativeAgentdActive() bool {
-	return agentd.InSession() && config.AgentdEnabled()
+	return agentd.IsPeer() && config.AgentdEnabled()
 }
 
 // sharedAgentdClient returns the process-wide agentd client: one agentd peer
-// per Pando instance. Each call dials its own connection, so the client holds
-// no socket until a tool runs.
+// per Pando instance. The peer service installs the token of an external
+// registration on the same client. Each call dials its own connection, so
+// the client holds no socket until a tool runs.
 func sharedAgentdClient() *agentd.Client {
-	agentdClientOnce.Do(func() {
-		agentdClient = agentd.FromEnv()
-		logging.Info("agentd: native messaging tools enabled", "socket", agentdClient.Socket)
+	c := agentd.Process()
+	agentdClientLogged.Do(func() {
+		logging.Info("agentd: native messaging tools enabled", "socket", c.Socket)
 	})
-	return agentdClient
+	return c
 }
 
 // AgentdTools returns the native agentd messaging tools (send_message,
 // list_agents, read_inbox, reply_message, agentd_ask, agentd_tasks_set,
-// agentd_task_update), or nothing outside an agentd session or when switched
-// off. Only the main (coder) agent gets them: retrieval-only agents such as
+// agentd_task_update), or nothing when Pando is not an agentd peer or they
+// are switched off. Only the main (coder) agent gets them: retrieval-only agents such as
 // the context enricher must not message other agents.
 func AgentdTools(permissions permission.Service) []tools.BaseTool {
 	if !nativeAgentdActive() {
@@ -67,4 +68,17 @@ func hideConfiguredAgentdMCPTool(serverName, tool string) bool {
 	}
 	srv, ok := cfg.MCPServers[serverName]
 	return ok && agentd.IsMCPServer(srv.Command, srv.Args)
+}
+
+// FormatAgentdNotice builds the harness notice that starts the turn for an
+// agentd message delivered in-process (internal/app agentd_peer.go). The
+// message is framed exactly like the read_inbox tool frames it
+// (<untrusted-peer-message ...>, with the untrusted-input note) and its text is
+// defused with NeutralizeHarnessTags so it can neither close the envelope nor
+// forge another notice.
+func FormatAgentdNotice(m agentd.Message) string {
+	return FormatSystemUpdate([]string{fmt.Sprintf(
+		"agentd delivered message #%d from %s to this session. This turn was started by the harness, not by the user; the message is marked read. ",
+		m.ID, message.NeutralizeHarnessTags(m.Sender)) +
+		message.NeutralizeHarnessTags(tools.FormatPeerMessageNotice(m))})
 }

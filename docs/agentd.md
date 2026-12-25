@@ -45,7 +45,8 @@ tools.
 ## Native messaging tools
 
 When agentd starts Pando it puts `AGENTD_ID`, `AGENTD_SOCKET` and `AGENTD_TOKEN` in its
-environment. With `AGENTD_TOKEN` present Pando talks to the daemon socket directly
+environment. With `AGENTD_TOKEN` present (or once a hand-started Pando registered itself,
+see "In-process delivery" below) Pando talks to the daemon socket directly
 (`internal/agentd`) and gives the main (coder) agent its own messaging tools, in the
 style of Claude Code's `SendMessage`. Without it Pando registers none of them and never
 dials the daemon. Retrieval-only agents (context enricher, task/utility agents) never
@@ -90,11 +91,70 @@ argument is `mcp`. (The legacy gateway catalog/call-proxy path, used only when
 | `PANDO_DISABLE_AGENTD=1` | unset | Same as `agentd.enabled = false`, wins over the config |
 | `AGENTD_SOCKET` | set by agentd | Daemon socket. Without it Pando uses agentd's default: `$XDG_RUNTIME_DIR/agentd/agentd.sock`, else `/tmp/agentd-$UID/agentd.sock` |
 
+## In-process delivery and hand-started peers (agentd >= 0.27.0)
+
+With a daemon that announces the `external` feature (`agentd info`, agentd v0.27.0 and
+later) every interactive Pando instance becomes one agentd peer and takes its own mail:
+
+- **Started by agentd** (`AGENTD_TOKEN` set): at start-up Pando calls
+  `session_delivery {delivery: "self"}`, so the daemon stops typing messages into the
+  terminal or sending them as ACP prompts, and Pando delivers them itself. Every message
+  arrives once.
+- **Started by hand** (TUI, WebUI, desktop, `pando acp` from an editor): Pando registers
+  itself with `external_register` as `pando@<project directory>` (`pando@proj2`,
+  `pando@proj3`... when the name is taken, for instance by a second instance of the same
+  project). The token the daemon returns stays in memory only. From then on the native
+  messaging tools above are active, other agents see the instance in `agentd ls` /
+  `list_agents` and can message it, and Pando reports `working`/`idle` with
+  `external_status` as its agent runs. On a clean exit it unregisters; if it dies the
+  daemon drops it within about a second.
+
+One peer per instance: the process that runs the chat (TUI, `pando serve` / `pando app` /
+desktop, `pando acp`). One-shot runs (`-p`, `--goal`), delegated subagents
+(`PANDO_DELEGATION_DEPTH` > 0), `pando mcp-server`, the AG-UI server and the cronjob
+runner never register. A project child spawned by a Pando that agentd started does not
+take its parent's mail.
+
+How a message is delivered:
+
+1. Pando subscribes to the daemon's `mail` and `session` events for its own session name
+   and lists the inbox on every (re)connect, so mail queued while it was away is not lost.
+2. On `mail.queued` it fetches the inbox (messages become `delivered`) and queues them.
+3. When the agent is idle, the oldest message starts a new turn in the instance's
+   session: the top-level session this process last created or ran a turn in. The turn
+   is a harness notice holding the message framed exactly like `read_inbox` frames it
+   (`<untrusted-peer-message ...>` plus the untrusted-input note). It goes through the
+   same path as a session cron fire, so the WebUI and ACP clients stream it live and the
+   TUI shows it through the agent's events. A system line `✉ agentd message #N from X`
+   marks it.
+4. Once the turn started the message is marked `read`. While the agent works, messages
+   wait and are delivered one per turn.
+
+If the process has no chat session yet (a fresh TUI or WebUI before the first prompt),
+messages wait, still `delivered` and unread in agentd, until the first session exists;
+Pando does not create a session on its own. A message whose turn fails to start three
+times is left in the inbox (`read_inbox` still shows it).
+
+If the daemon restarts (`bye`, new epoch) Pando reconnects with backoff and registers
+again (new token, same name when free). If a human ends the registration
+(`external_unregister` with the instance's name) or switches its delivery back to
+`daemon`, Pando stops delivering instead of fighting it.
+
+Without the `external` feature (older agentd) nothing changes: a hand-started Pando
+receives nothing and an agentd session keeps the daemon's delivery.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `agentd.registerExternal` (`[Agentd] RegisterExternal`) | `true` | `false` keeps a hand-started Pando off agentd (no registration, no reception). Sessions agentd started still deliver in-process |
+| `agentd.enabled` / `PANDO_DISABLE_AGENTD=1` | `true` / unset | Off: no tools, no registration, no delivery switch; the daemon socket is never dialed |
+
 ## Limits
 
-- Only sessions started by agentd are agents to the daemon. A Pando started by hand
-  (TUI, WebUI, desktop) talks to agentd as the human user and cannot receive messages.
-- Incoming messages still arrive through agentd's delivery loop (ACP prompts).
-  In-process delivery (TUI, WebUI) and registering a hand-started Pando as a peer
-  (agentd `external_register`) are planned; see
-  `pando/analysis/agentd-native-messaging.md` in the knowledge base.
+- With agentd < 0.27.0 only sessions started by agentd are agents to the daemon. A
+  Pando started by hand (TUI, WebUI, desktop) talks to agentd as the human user and
+  cannot receive messages, and incoming messages arrive through agentd's delivery loop
+  (ACP prompts or typed text).
+- A process started from inside a registered Pando (a `bash` tool, a project child)
+  resolves as that Pando's session by process ancestry: it cannot register a peer of its
+  own.
+- Mail for a hand-started instance waits until it has a chat session.
