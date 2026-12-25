@@ -997,8 +997,13 @@ func (a *PandoACPAgent) streamSessionHistory(ctx context.Context, sessionID acps
 
 	// Routing notices are not stored as messages; replay the last one so the
 	// client shows which model Auto picked for the most recent turn.
+	// They all share one messageId, so separate them into paragraphs.
+	routingID := pandoSessionID + "-routing"
+	var routingText agentTextTracker
 	for _, notice := range a.replayRoutingNotices(acpSession, pandoSessionID) {
-		sendUpdate(updateAgentMessageTextWithID(notice, pandoSessionID+"-routing"))
+		text := routingText.notice(routingID, notice)
+		sendUpdate(updateAgentMessageTextWithID(text, routingID))
+		routingText.record(routingID, text, true)
 	}
 
 	a.logger.Printf("[ACP AGENT] streamSessionHistory: completed replaying history for session %s", sessionID)

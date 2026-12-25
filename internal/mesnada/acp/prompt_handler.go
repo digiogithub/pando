@@ -412,6 +412,9 @@ func (a *PandoACPAgent) processAgentEventStream(
 ) (acpsdk.StopReason, error) {
 	var finalStopReason acpsdk.StopReason
 	var currentMessageID string
+	// Tracks the agent text sent per messageId so system notices become their
+	// own paragraph instead of gluing onto the surrounding text.
+	var agentText agentTextTracker
 	thinkingStreamMode := acpSession.ThinkingStreamMode()
 	a.logger.Printf("[ACP AGENT] Applied thinking stream mode %q for session %s", thinkingStreamMode, acpSession.ID)
 	// Track whether streaming deltas were sent so processAgentResponse can skip
@@ -484,7 +487,7 @@ func (a *PandoACPAgent) processAgentEventStream(
 		case AgentEventTypeResponse:
 			currentMessageID = event.Message.ID
 			flushThinking(true)
-			if err := a.processAgentResponse(acpSession, event.Message, sentContentDeltas, sentThinkingDeltas); err != nil {
+			if err := a.processAgentResponseTracked(acpSession, event.Message, sentContentDeltas, sentThinkingDeltas, &agentText); err != nil {
 				a.logger.Printf("[ACP AGENT] Failed to process response: %v", err)
 				return acpsdk.StopReasonRefusal, err
 			}
@@ -500,9 +503,11 @@ func (a *PandoACPAgent) processAgentEventStream(
 				if event.MessageID != "" {
 					currentMessageID = event.MessageID
 				}
-				if err := acpSession.SendUpdate(updateAgentMessageTextWithID(event.Delta, currentMessageID)); err != nil {
+				delta := agentText.text(currentMessageID, event.Delta)
+				if err := acpSession.SendUpdate(updateAgentMessageTextWithID(delta, currentMessageID)); err != nil {
 					a.logger.Printf("[ACP AGENT] Failed to send content delta: %v", err)
 				} else {
+					agentText.record(currentMessageID, delta, false)
 					sentContentDeltas = true
 				}
 			}
@@ -540,10 +545,18 @@ func (a *PandoACPAgent) processAgentEventStream(
 					if err := acpSession.SendUpdate(updateAgentMessageTextWithID(normalized, event.MessageID)); err != nil {
 						a.logger.Printf("[ACP AGENT] Failed to send notice update: %v", err)
 					}
-				} else if err := acpSession.SendUpdate(updateAgentMessageTextWithID(normalized, currentMessageID)); err != nil {
-					a.logger.Printf("[ACP AGENT] Failed to send system message update: %v", err)
 				} else {
-					sentContentDeltas = true
+					// The notice shares the current assistant message: make it its
+					// own paragraph (no leading break at the start of the message).
+					noticeText := agentText.notice(currentMessageID, normalized)
+					if err := acpSession.SendUpdate(updateAgentMessageTextWithID(noticeText, currentMessageID)); err != nil {
+						a.logger.Printf("[ACP AGENT] Failed to send system message update: %v", err)
+					} else {
+						// A notice is not part of the model's answer: it must not set
+						// sentContentDeltas, or a non-streaming provider's full
+						// response would be dropped by processAgentResponse.
+						agentText.record(currentMessageID, noticeText, true)
+					}
 				}
 			}
 
@@ -920,9 +933,11 @@ func (a *PandoACPAgent) processAgentEventStream(
 		case AgentEventTypeSummarize:
 			flushThinking(true)
 			if event.Progress != "" {
-				if err := acpSession.SendUpdate(updateAgentMessageTextWithID(event.Progress+"\n", currentMessageID)); err != nil {
+				progress := agentText.text(currentMessageID, event.Progress+"\n")
+				if err := acpSession.SendUpdate(updateAgentMessageTextWithID(progress, currentMessageID)); err != nil {
 					a.logger.Printf("[ACP AGENT] Failed to send summarize update: %v", err)
 				} else {
+					agentText.record(currentMessageID, progress, false)
 					sentContentDeltas = true
 				}
 			}
@@ -1009,11 +1024,30 @@ func (a *PandoACPAgent) processAgentResponse(
 	sentContentDeltas bool,
 	sentThinkingDeltas bool,
 ) error {
+	return a.processAgentResponseTracked(acpSession, msg, sentContentDeltas, sentThinkingDeltas, nil)
+}
+
+// processAgentResponseTracked is processAgentResponse with the turn's agent
+// text tracker, so a full (non-streamed) answer sent after a notice under the
+// same messageId starts on its own paragraph. agentText may be nil.
+func (a *PandoACPAgent) processAgentResponseTracked(
+	acpSession *ACPServerSession,
+	msg message.Message,
+	sentContentDeltas bool,
+	sentThinkingDeltas bool,
+	agentText *agentTextTracker,
+) error {
 	if !sentContentDeltas {
 		if content := msg.Content(); content.String() != "" {
-			update := updateAgentMessageTextWithID(content.String(), msg.ID)
+			text := content.String()
+			if agentText != nil {
+				text = agentText.text(msg.ID, text)
+			}
+			update := updateAgentMessageTextWithID(text, msg.ID)
 			if err := acpSession.SendUpdate(update); err != nil {
 				a.logger.Printf("[ACP AGENT] Failed to send message update: %v", err)
+			} else if agentText != nil {
+				agentText.record(msg.ID, text, false)
 			}
 		}
 	}
