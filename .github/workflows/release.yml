@@ -211,115 +211,60 @@ jobs:
           path: dist/*.zip
           if-no-files-found: error
 
-  macos:
-    name: macOS (signed + notarized)
+  # macOS: GitHub often cannot acquire a hosted macOS runner ("not acquired by
+  # Runner of type hosted even after multiple attempts", arm64 capacity). Each
+  # attempt below runs only when the previous ones did not succeed, on another
+  # label, x64 first (both darwin archs are built on either host). The first
+  # success uploads dist-macos; later attempts are then skipped.
+  macos-1:
+    name: macOS attempt 1
     if: ${{ !inputs.skip_macos }}
-    runs-on: macos-15
-    # Notarization submits several artifacts to Apple with --wait.
-    timeout-minutes: 120
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.tag || github.ref }}
-          fetch-depth: 0
+    uses: ./.github/workflows/release-macos.yml
+    secrets: inherit
+    with:
+      runner: macos-26-intel
+      ref: ${{ inputs.tag || github.ref }}
+      tag: ${{ inputs.tag || github.ref_name }}
 
-      - name: Set up Go
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          cache: true
+  macos-2:
+    name: macOS attempt 2
+    needs: [macos-1]
+    if: ${{ always() && !inputs.skip_macos && needs.macos-1.result != 'success' }}
+    uses: ./.github/workflows/release-macos.yml
+    secrets: inherit
+    with:
+      runner: macos-15-intel
+      ref: ${{ inputs.tag || github.ref }}
+      tag: ${{ inputs.tag || github.ref_name }}
 
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
-
-      - name: Set up Zig
-        # The Makefile requires zig to be present for the non-native darwin
-        # arch, even though it compiles that one with `clang -arch`.
-        uses: digiogithub/ci-actions/setup-zig@v1
-        with:
-          version: ${{ env.ZIG_VERSION }}
-
-      - name: Set up the signing keychain
-        # Exports SIGNING_IDENTITY, PKG_SIGN_IDENTITY, NOTARY_PROFILE and
-        # MACOS_SIGN_KEYCHAIN_PATH/PASSWORD for every step below; the Makefile
-        # and scripts/ read exactly those variables.
-        uses: digiogithub/ci-actions/macos-signing-keychain@v1
-        with:
-          signing-bundle: ${{ secrets.MACOS_SIGNING_BUNDLE }}
-          env-file: kvagerc
-          keychain-name: pando-build
-          notary-profile: pando-notary
-
-      - name: Build the embedded web-ui
-        run: make web-ui-embedded
-
-      - name: Fetch and sign the embedded libghostty-vt
-        # Signed with the Developer ID from the keychain above (hardened
-        # runtime + timestamp, scripts/codesign-macos) BEFORE pando is
-        # compiled around it: library validation requires the dylib to carry
-        # the same Team ID as pando-bin. NATIVES_SIGN=required fails the job
-        # instead of embedding an unsigned library.
-        run: make natives-darwin-arm64 natives-darwin-amd64 NATIVES_SIGN=required
-
-      - name: Build and sign the CLI release archives
-        env:
-          PANDO_BETTERSTACK_TOKEN: ${{ secrets.PANDO_BETTERSTACK_TOKEN }}
-        run: make release-darwin-arm64 release-darwin-amd64
-
-      - name: Build, sign and notarize the .app bundles and .pkg installers
-        # Also notarizes the two CLI zips (submit-only: a bare Mach-O cannot
-        # carry a stapled ticket).
-        run: bash scripts/build-macos-app "${{ inputs.tag || github.ref_name }}"
-
-      - name: Verify notarization staples
-        run: |
-          set -euo pipefail
-          status=0
-          for f in dist/Pando-arm64.app dist/Pando-x64.app dist/*.pkg; do
-            [ -e "$f" ] || continue
-            echo "-- $f"
-            xcrun stapler validate "$f" || { echo "::error::Not stapled: $f"; status=1; }
-          done
-          exit $status
-
-      - name: Archive the .app bundles
-        # A release asset must be a single file, and ditto preserves the
-        # stapled ticket and the signature inside the archive.
-        run: |
-          set -euo pipefail
-          for app in dist/Pando-arm64.app dist/Pando-x64.app; do
-            [ -d "$app" ] || continue
-            ditto -c -k --keepParent "$app" "${app}.zip"
-          done
-          ls -la dist/
-
-      - name: Clean up the signing keychain
-        if: always()
-        uses: digiogithub/ci-actions/macos-keychain-cleanup@v1
-
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v7
-        with:
-          name: dist-macos
-          path: |
-            dist/*.zip
-            dist/*.pkg
-          if-no-files-found: error
+  macos-3:
+    name: macOS attempt 3
+    needs: [macos-1, macos-2]
+    if: >-
+      ${{ always() && !inputs.skip_macos &&
+          needs.macos-1.result != 'success' &&
+          needs.macos-2.result != 'success' }}
+    uses: ./.github/workflows/release-macos.yml
+    secrets: inherit
+    with:
+      runner: macos-latest
+      ref: ${{ inputs.tag || github.ref }}
+      tag: ${{ inputs.tag || github.ref_name }}
 
   release:
     name: Publish release
-    needs: [linux-windows, windows-sign, macos]
-    # With skip_macos the macos job is skipped, which would skip this job too;
-    # always() plus explicit results keeps every other failure blocking.
+    needs: [linux-windows, windows-sign, macos-1, macos-2, macos-3]
+    # With skip_macos the macOS attempts are skipped, which would skip this job
+    # too; always() plus explicit results keeps every other failure blocking.
+    # Without skip_macos one macOS attempt must have succeeded.
     if: >-
       ${{ always() &&
           needs.linux-windows.result == 'success' &&
           needs.windows-sign.result == 'success' &&
-          (needs.macos.result == 'success' ||
-           (inputs.skip_macos && needs.macos.result == 'skipped')) }}
+          (inputs.skip_macos ||
+           needs.macos-1.result == 'success' ||
+           needs.macos-2.result == 'success' ||
+           needs.macos-3.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

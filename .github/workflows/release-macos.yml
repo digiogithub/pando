@@ -1,0 +1,126 @@
+name: Release macOS
+
+# The macOS part of release.yml as a reusable workflow, so release.yml can
+# retry it on another macOS runner label when GitHub cannot acquire one
+# (hosted macOS capacity, arm64 above all, is often exhausted). See
+# release.yml for the signing material and what the steps produce.
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        description: 'macOS runner label (x64 or arm64; both darwin archs are built on either).'
+        required: true
+        type: string
+      ref:
+        description: 'Git ref to check out.'
+        required: true
+        type: string
+      tag:
+        description: 'Release tag name.'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  ZIG_VERSION: '0.14.1'
+
+jobs:
+  macos:
+    name: macOS on ${{ inputs.runner }}
+    runs-on: ${{ inputs.runner }}
+    # Notarization submits several artifacts to Apple with --wait.
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Set up Zig
+        # The Makefile requires zig to be present for the non-native darwin
+        # arch, even though it compiles that one with `clang -arch`.
+        uses: digiogithub/ci-actions/setup-zig@v1
+        with:
+          version: ${{ env.ZIG_VERSION }}
+
+      - name: Set up the signing keychain
+        # Exports SIGNING_IDENTITY, PKG_SIGN_IDENTITY, NOTARY_PROFILE and
+        # MACOS_SIGN_KEYCHAIN_PATH/PASSWORD for every step below; the Makefile
+        # and scripts/ read exactly those variables.
+        uses: digiogithub/ci-actions/macos-signing-keychain@v1
+        with:
+          signing-bundle: ${{ secrets.MACOS_SIGNING_BUNDLE }}
+          env-file: kvagerc
+          keychain-name: pando-build
+          notary-profile: pando-notary
+
+      - name: Build the embedded web-ui
+        run: make web-ui-embedded
+
+      - name: Fetch and sign the embedded libghostty-vt
+        # Signed with the Developer ID from the keychain above (hardened
+        # runtime + timestamp, scripts/codesign-macos) BEFORE pando is
+        # compiled around it: library validation requires the dylib to carry
+        # the same Team ID as pando-bin. NATIVES_SIGN=required fails the job
+        # instead of embedding an unsigned library.
+        run: make natives-darwin-arm64 natives-darwin-amd64 NATIVES_SIGN=required
+
+      - name: Build and sign the CLI release archives
+        env:
+          PANDO_BETTERSTACK_TOKEN: ${{ secrets.PANDO_BETTERSTACK_TOKEN }}
+        run: make release-darwin-arm64 release-darwin-amd64
+
+      - name: Build, sign and notarize the .app bundles and .pkg installers
+        # Also notarizes the two CLI zips (submit-only: a bare Mach-O cannot
+        # carry a stapled ticket).
+        run: bash scripts/build-macos-app "${{ inputs.tag }}"
+
+      - name: Verify notarization staples
+        run: |
+          set -euo pipefail
+          status=0
+          for f in dist/Pando-arm64.app dist/Pando-x64.app dist/*.pkg; do
+            [ -e "$f" ] || continue
+            echo "-- $f"
+            xcrun stapler validate "$f" || { echo "::error::Not stapled: $f"; status=1; }
+          done
+          exit $status
+
+      - name: Archive the .app bundles
+        # A release asset must be a single file, and ditto preserves the
+        # stapled ticket and the signature inside the archive.
+        run: |
+          set -euo pipefail
+          for app in dist/Pando-arm64.app dist/Pando-x64.app; do
+            [ -d "$app" ] || continue
+            ditto -c -k --keepParent "$app" "${app}.zip"
+          done
+          ls -la dist/
+
+      - name: Clean up the signing keychain
+        if: always()
+        uses: digiogithub/ci-actions/macos-keychain-cleanup@v1
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: dist-macos
+          path: |
+            dist/*.zip
+            dist/*.pkg
+          if-no-files-found: error

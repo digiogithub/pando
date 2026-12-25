@@ -211,8 +211,16 @@ notarization without moving the tag.
 
 - Notarization submits half a dozen artifacts to Apple with `--wait`; the macOS
   job typically takes 25–45 minutes and has a 120-minute timeout.
-- The GitHub macOS runner is arm64. `pando-darwin-x64` is cross-compiled with
-  `clang -arch x86_64`, exactly like the local build; `zig` is installed anyway
+- Hosted macOS runners are often unavailable ("not acquired by Runner of type
+  hosted even after multiple attempts"; GitHub cites arm64 capacity). The macOS
+  steps live in `.github/workflows/release-macos.yml` (reusable) and
+  `release.yml` tries up to three labels in turn — `macos-26-intel`,
+  `macos-15-intel`, then `macos-latest` (arm64) — each only when the previous
+  attempts did not succeed. Each attempt waits about 15 minutes for a runner
+  before GitHub cancels it. The release publishes when one attempt succeeds, or
+  with `skip_macos` (workflow_dispatch) when no macOS build is wanted.
+- Either host builds both darwin archs: the non-native one is cross-compiled
+  with `clang -arch`, exactly like the local build; `zig` is installed anyway
   because the Makefile requires it to be present for the non-native arch.
 - The desktop wrapper embedded in the Linux and Windows binaries is the one
   built on the Linux runner, matching what the local `xc build` produces.
