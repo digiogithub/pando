@@ -37,3 +37,9 @@ go build ./...; go vet agentd/app/llm/config/cmd; go test ./internal/agentd/... 
 - PTY TUI launched by agentd: confirm daemon stops typing after session_delivery self and the TUI renders the injected turn.
 - Processes started inside a registered Pando (bash, project children) resolve to its session by ancestry and cannot register their own peer.
 - Mail waits while an instance has no session.
+
+## E2E with agentd v0.27.0 (2026-12-25)
+Isolated temp daemon (release v0.27.0 linux_amd64, SHA256 checked; XDG_* dirs and AGENTD_SOCKET under /tmp/ad27, AGENTD_TOKEN/ID unset) + Pando built from c0d6f5e6.
+- Hand-started `pando serve` in /tmp/ad27/proj: registered as `pando@proj` (mode external). Message sent before any session stayed queued (UNREAD 1). After one /api/v1/chat turn created a session, the message was injected and Pando answered with reply_message ("PONG"). SIGTERM: daemon logged session exited code=0, removed, "external session unregistered" by pando@proj.
+- `agentd run --harness pando --acp`: Pando called session_delivery self at start (daemon log `delivery=self caller=pando@acp`). Message injected in-process; `agentd chat` showed "✉ agentd message #3 from human:sevir", the context enricher run, reply_message -> #4 "PONG2".
+Not tested: TUI under agentd PTY. Cosmetic, pre-existing: ACP streams system notices as agent text chunks without separators (notice + enricher notice appear glued); left as is (shared with Xcode/Zed formatting in internal/mesnada/acp normalizeSystemMessage). The enricher also runs for injected agentd notices.
