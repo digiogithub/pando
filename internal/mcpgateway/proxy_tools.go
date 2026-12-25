@@ -79,8 +79,9 @@ func runCatalogQuery(ctx context.Context, gw *Gateway, query string, maxResults,
 	}
 
 	// Hide global Xcode mcpbridge servers from a session that attached its own
-	// bridge (PANDO-US-0068); gw.CallTool refuses them as well.
-	results, total, err := gw.registry.listCatalogExcluding(ctx, query, offset, maxResults, excludedServers(ctx))
+	// bridge (PANDO-US-0068), and the tools Pando exposes natively instead
+	// (hidden_tools.go); gw.CallTool refuses both as well.
+	results, total, err := gw.registry.listCatalogExcluding(ctx, query, offset, maxResults, excludedServers(ctx), hiddenTools())
 	if err != nil {
 		return tools.NewTextErrorResponse(fmt.Sprintf("search failed: %s", err))
 	}

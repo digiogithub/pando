@@ -77,11 +77,12 @@ setup above adds it to `MCPServers`. While the native tools are active, Pando hi
 tools of that server that the native tools duplicate (`agentd_peers`, `agentd_send`,
 `agentd_ask`, `agentd_inbox`, `agentd_read`, `agentd_reply`, `agentd_tasks_set`,
 `agentd_task_update`) from ACP session servers, configured servers, the tool-search
-catalog and gateway favorites. Its other tools (`agentd_claim`, `agentd_queue`,
-`agentd_view`, team and lease tools) have no native equivalent and stay available. A
-server counts as agentd's when its command's base name is `agentd` and its first
-argument is `mcp`. (The legacy gateway catalog/call-proxy path, used only when
-`toolDiscovery.enabled` is false, is not filtered.)
+catalog, gateway favorites and the legacy gateway path used when
+`toolDiscovery.enabled` is false: `mcp_query_catalog` does not list them, and
+`mcp_call_tool` refuses them with an error naming the native tool to call instead. Its
+other tools (`agentd_claim`, `agentd_queue`, `agentd_view`, team and lease tools) have
+no native equivalent and stay available. A server counts as agentd's when its command's
+base name is `agentd` and its first argument is `mcp`.
 
 ### Configuration
 

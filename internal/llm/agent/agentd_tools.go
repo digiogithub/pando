@@ -2,12 +2,14 @@ package agent
 
 import (
 	"fmt"
+	"sort"
 	"sync"
 
 	"github.com/digiogithub/pando/internal/agentd"
 	"github.com/digiogithub/pando/internal/config"
 	"github.com/digiogithub/pando/internal/llm/tools"
 	"github.com/digiogithub/pando/internal/logging"
+	"github.com/digiogithub/pando/internal/mcpgateway"
 	"github.com/digiogithub/pando/internal/message"
 	"github.com/digiogithub/pando/internal/permission"
 )
@@ -68,6 +70,46 @@ func hideConfiguredAgentdMCPTool(serverName, tool string) bool {
 	}
 	srv, ok := cfg.MCPServers[serverName]
 	return ok && agentd.IsMCPServer(srv.Command, srv.Args)
+}
+
+func init() {
+	mcpgateway.SetHiddenToolsHook(agentdHiddenGatewayTools)
+}
+
+// agentdHiddenGatewayTools lists, for the legacy gateway path
+// (mcp_query_catalog / mcp_call_tool, used when toolDiscovery.enabled is
+// false), the tools of every configured agentd MCP server that
+// hideConfiguredAgentdMCPTool hides. A call to one of them returns an error
+// naming the native tool to use instead.
+func agentdHiddenGatewayTools() []mcpgateway.HiddenTool {
+	if !nativeAgentdActive() {
+		return nil
+	}
+	cfg := config.Get()
+	if cfg == nil {
+		return nil
+	}
+	servers := make([]string, 0, len(cfg.MCPServers))
+	for name := range cfg.MCPServers {
+		servers = append(servers, name)
+	}
+	sort.Strings(servers)
+	var hidden []mcpgateway.HiddenTool
+	for _, server := range servers {
+		for _, tool := range agentd.CoveredMCPTools() {
+			if !hideConfiguredAgentdMCPTool(server, tool) {
+				continue
+			}
+			native, _ := agentd.NativeToolFor(tool)
+			hidden = append(hidden, mcpgateway.HiddenTool{
+				ServerName: server,
+				ToolName:   tool,
+				Reason: fmt.Sprintf("Pando's native agentd tools are active and %q duplicates the native tool %q; call %q directly instead",
+					tool, native, native),
+			})
+		}
+	}
+	return hidden
 }
 
 // FormatAgentdNotice builds the harness notice that starts the turn for an

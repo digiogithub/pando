@@ -180,3 +180,40 @@ func TestFormatAgentdNoticeIsAHarnessNotice(t *testing.T) {
 		t.Fatalf("frame missing: %q", n)
 	}
 }
+
+// The legacy gateway path (mcp_query_catalog / mcp_call_tool) hides the same
+// agentd MCP tools as the other paths, through the hook installed in init.
+func TestAgentdHiddenGatewayTools(t *testing.T) {
+	previous := config.Get()
+	t.Cleanup(func() { config.SetForTests(previous) })
+	config.SetForTests(&config.Config{MCPServers: map[string]config.MCPServer{
+		"agentd": {Type: config.MCPStdio, Command: "/usr/bin/agentd", Args: []string{"mcp"}},
+		"other":  {Type: config.MCPStdio, Command: "/usr/bin/other", Args: []string{"mcp"}},
+	}})
+	t.Setenv("PANDO_DISABLE_AGENTD", "")
+
+	t.Setenv(agentd.EnvToken, "")
+	if got := agentdHiddenGatewayTools(); len(got) != 0 {
+		t.Fatalf("outside an agentd session nothing is hidden, got %v", got)
+	}
+
+	t.Setenv(agentd.EnvToken, "tok")
+	got := agentdHiddenGatewayTools()
+	if len(got) != len(agentd.CoveredMCPTools()) {
+		t.Fatalf("hidden %d tools, want %d: %v", len(got), len(agentd.CoveredMCPTools()), got)
+	}
+	for _, h := range got {
+		if h.ServerName != "agentd" || !agentd.CoveredByNative(h.ToolName) {
+			t.Errorf("unexpected hidden tool %+v", h)
+		}
+		native, _ := agentd.NativeToolFor(h.ToolName)
+		if !strings.Contains(h.Reason, native) {
+			t.Errorf("reason for %s does not name native tool %s: %s", h.ToolName, native, h.Reason)
+		}
+	}
+
+	t.Setenv("PANDO_DISABLE_AGENTD", "1")
+	if got := agentdHiddenGatewayTools(); len(got) != 0 {
+		t.Fatalf("with the native tools disabled nothing is hidden, got %v", got)
+	}
+}

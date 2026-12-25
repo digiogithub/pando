@@ -125,6 +125,9 @@ func (g *Gateway) CallTool(ctx context.Context, toolID string, params map[string
 	if isExcluded(excludedServers(ctx), tool.ServerName) {
 		return nil, supersededServerError(tool.ServerName)
 	}
+	if err := hiddenToolError(hiddenTools(), tool.ServerName, tool.ToolName); err != nil {
+		return nil, err
+	}
 
 	cfg := config.Get()
 	if cfg == nil {

@@ -2,6 +2,7 @@ package agentd
 
 import (
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -40,4 +41,22 @@ var nativeCoveredMCPTools = map[string]string{
 func CoveredByNative(tool string) bool {
 	_, ok := nativeCoveredMCPTools[strings.TrimSpace(tool)]
 	return ok
+}
+
+// NativeToolFor returns the native agentd tool that replaces tool (a raw tool
+// name of agentd's MCP server), and whether tool is covered at all.
+func NativeToolFor(tool string) (string, bool) {
+	native, ok := nativeCoveredMCPTools[strings.TrimSpace(tool)]
+	return native, ok
+}
+
+// CoveredMCPTools returns the tools of agentd's MCP server that the native
+// agentd tools replace, sorted.
+func CoveredMCPTools() []string {
+	names := make([]string, 0, len(nativeCoveredMCPTools))
+	for name := range nativeCoveredMCPTools {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }

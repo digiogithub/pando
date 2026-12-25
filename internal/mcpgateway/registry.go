@@ -189,12 +189,12 @@ func (r *Registry) SearchTools(ctx context.Context, query string, maxResults int
 // pagination). An empty query lists the entire catalog. Results are ordered by
 // server_name, tool_name so pagination via offset/limit is stable.
 func (r *Registry) ListCatalog(ctx context.Context, query string, offset, limit int) ([]RegisteredTool, int, error) {
-	return r.listCatalogExcluding(ctx, query, offset, limit, nil)
+	return r.listCatalogExcluding(ctx, query, offset, limit, nil, nil)
 }
 
 // listCatalogExcluding is ListCatalog without the rows of the servers listed
-// in exclude (both in the page and in the total).
-func (r *Registry) listCatalogExcluding(ctx context.Context, query string, offset, limit int, exclude []string) ([]RegisteredTool, int, error) {
+// in exclude and without the hidden tools (both in the page and in the total).
+func (r *Registry) listCatalogExcluding(ctx context.Context, query string, offset, limit int, exclude []string, hidden []HiddenTool) ([]RegisteredTool, int, error) {
 	if limit <= 0 {
 		limit = 10
 	}
@@ -216,6 +216,10 @@ func (r *Registry) listCatalogExcluding(ctx context.Context, query string, offse
 		for _, name := range exclude {
 			filterArgs = append(filterArgs, name)
 		}
+	}
+	for _, h := range hidden {
+		conditions = append(conditions, "NOT (server_name = ? AND tool_name = ?)")
+		filterArgs = append(filterArgs, h.ServerName, h.ToolName)
 	}
 	whereClause := ""
 	if len(conditions) > 0 {
