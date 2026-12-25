@@ -2934,6 +2934,9 @@ func (a *agent) generateAndPersistSummary(ctx context.Context, sessionID string,
 	// rebuilt from the current state too: the notices that carried later
 	// switches are now behind the summary boundary.
 	invalidateSessionSystemPrompt(sessionID)
+	// The nested AGENTS.md notes are behind the boundary now: show each file
+	// again on the next touch (also clears the persisted set).
+	nestedCtx.forget(sessionID)
 	if mode == summaryModeCompaction {
 		// Goal, todo list and running subagents right after the boundary,
 		// created in the same operation (the history stays append-only).

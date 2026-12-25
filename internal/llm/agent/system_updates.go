@@ -493,9 +493,6 @@ func fileChangeNotices(prev, cur map[string]string, content map[string]string) [
 // summary: the goal reminder (goal mode) and the todo list, which live outside
 // the conversation and would otherwise be lost in the summary.
 func (s *systemUpdates) afterCompaction(sessionID string, todos []tools.TodoItem, extra ...string) []string {
-	// The summary drops earlier nested-instruction notes: show them again on
-	// the next touch.
-	nestedCtx.forget(sessionID)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st := s.state(sessionID)

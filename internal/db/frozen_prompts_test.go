@@ -70,3 +70,47 @@ func TestSessionFrozenPromptQueriesAndCascade(t *testing.T) {
 		t.Fatalf("prompt state must be deleted with its session, err = %v", err)
 	}
 }
+
+func TestSessionNestedContextFilesQueriesAndCascade(t *testing.T) {
+	conn, err := Open(filepath.Join(t.TempDir(), "pando.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = Close(conn) })
+	ctx := context.Background()
+	q := New(conn)
+	if _, err := q.CreateSession(ctx, CreateSessionParams{ID: "s1", Title: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := q.ListSessionNestedContextFiles(ctx, "s1")
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("empty: %+v (%v)", rows, err)
+	}
+	up := func(path, hash string) {
+		t.Helper()
+		if err := q.UpsertSessionNestedContextFile(ctx, UpsertSessionNestedContextFileParams{SessionID: "s1", AbsPath: path, ContentHash: hash}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	up("/p/b/AGENTS.md", "h1")
+	up("/p/a/AGENTS.md", "h1")
+	up("/p/b/AGENTS.md", "h2") // edited file replaces its hash
+	rows, err = q.ListSessionNestedContextFiles(ctx, "s1")
+	if err != nil || len(rows) != 2 || rows[0].AbsPath != "/p/a/AGENTS.md" || rows[1].ContentHash != "h2" {
+		t.Fatalf("rows = %+v (%v)", rows, err)
+	}
+	if err := q.DeleteSessionNestedContextFiles(ctx, "s1"); err != nil {
+		t.Fatal(err)
+	}
+	if rows, _ = q.ListSessionNestedContextFiles(ctx, "s1"); len(rows) != 0 {
+		t.Fatalf("after delete: %+v", rows)
+	}
+
+	up("/p/a/AGENTS.md", "h1")
+	if err := q.DeleteSession(ctx, "s1"); err != nil {
+		t.Fatal(err)
+	}
+	if rows, _ = q.ListSessionNestedContextFiles(ctx, "s1"); len(rows) != 0 {
+		t.Fatalf("rows must cascade with the session: %+v", rows)
+	}
+}

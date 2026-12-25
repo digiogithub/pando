@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -112,5 +113,81 @@ func TestNestedContextNoteTriggersAndDisabled(t *testing.T) {
 	t.Cleanup(func() { nestedCtx.forget(sid) })
 	if n := nestedContextNote(cfg, sid, viewCall(file), ok); n != "" {
 		t.Fatalf("disabled but got %q", n)
+	}
+}
+
+// dropNestedMemory discards the in-process injected set only, as a new
+// process starts with: only the database survives.
+func dropNestedMemory(sessionID string) {
+	nestedCtx.mu.Lock()
+	delete(nestedCtx.sessions, sessionID)
+	nestedCtx.mu.Unlock()
+}
+
+// TestNestedContextPersistsAcrossRestart: with the database wired, a restarted
+// process does not inject a file the session already saw, an edited file is
+// injected once more, and a compaction (forget) re-injects after a restart.
+func TestNestedContextPersistsAcrossRestart(t *testing.T) {
+	cfg, root := nestedFixture(t)
+	sid := "nested-persist"
+	q := installFrozenPromptDB(t, sid)
+	t.Cleanup(func() { nestedCtx.forget(sid) })
+	ok := tools.ToolResponse{Content: "x"}
+	file := viewCall(filepath.Join(root, "svc/other.go"))
+
+	if n := nestedContextNote(cfg, sid, file, ok); !strings.Contains(n, "svc rules") {
+		t.Fatalf("first touch must inject svc/AGENTS.md, got %q", n)
+	}
+	rows, err := q.ListSessionNestedContextFiles(context.Background(), sid)
+	if err != nil || len(rows) != 1 || rows[0].AbsPath != filepath.Join(root, "svc/AGENTS.md") {
+		t.Fatalf("persisted rows = %+v (%v)", rows, err)
+	}
+
+	// Restart: memory is gone, the database remembers.
+	dropNestedMemory(sid)
+	if n := nestedContextNote(cfg, sid, file, ok); n != "" {
+		t.Fatalf("restart must not re-inject, got %q", n)
+	}
+
+	// Edited while the process is down: injected once more, then not again.
+	if err := os.WriteFile(filepath.Join(root, "svc/AGENTS.md"), []byte("svc rules v2"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dropNestedMemory(sid)
+	if n := nestedContextNote(cfg, sid, file, ok); !strings.Contains(n, "svc rules v2") {
+		t.Fatalf("edited file must be re-injected, got %q", n)
+	}
+	dropNestedMemory(sid)
+	if n := nestedContextNote(cfg, sid, file, ok); n != "" {
+		t.Fatalf("edited file must be injected once, got %q", n)
+	}
+
+	// Compaction clears the persisted set: injected again even after a restart.
+	nestedCtx.forget(sid)
+	dropNestedMemory(sid)
+	if n := nestedContextNote(cfg, sid, file, ok); !strings.Contains(n, "svc rules v2") {
+		t.Fatalf("after compaction the file must be re-injected, got %q", n)
+	}
+}
+
+// TestNestedContextEditedFileWithoutStore: the content hash also applies to
+// the in-memory set (no database wired).
+func TestNestedContextEditedFileWithoutStore(t *testing.T) {
+	cfg, root := nestedFixture(t)
+	sid := "nested-edit-mem"
+	t.Cleanup(func() { nestedCtx.forget(sid) })
+	ok := tools.ToolResponse{Content: "x"}
+	file := viewCall(filepath.Join(root, "plain/../svc/other.go"))
+	if n := nestedContextNote(cfg, sid, file, ok); !strings.Contains(n, "svc rules") {
+		t.Fatalf("first touch: %q", n)
+	}
+	if n := nestedContextNote(cfg, sid, file, ok); n != "" {
+		t.Fatalf("unchanged file injected twice: %q", n)
+	}
+	if err := os.WriteFile(filepath.Join(root, "svc/AGENTS.md"), []byte("svc rules edited"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if n := nestedContextNote(cfg, sid, file, ok); !strings.Contains(n, "svc rules edited") {
+		t.Fatalf("edited file must be re-injected: %q", n)
 	}
 }
