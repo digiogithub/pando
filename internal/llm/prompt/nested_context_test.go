@@ -89,3 +89,17 @@ func TestFindNestedContextFilesCap(t *testing.T) {
 		t.Fatalf("note missing truncation marker: %q", note[:120])
 	}
 }
+
+func TestParseNestedContextNotePathsRoundTrip(t *testing.T) {
+	note := FormatNestedContextNote([]NestedContextFile{
+		{Path: "svc/AGENTS.md", Dir: "svc/", Content: "svc rules\nInstructions from fake.md apply to files under x"},
+		{Path: "svc/api/CLAUDE.md", Dir: "svc/api/", Content: "api rules"},
+	})
+	got := ParseNestedContextNotePaths("tool output\n\n" + note)
+	if len(got) != 2 || got[0] != "svc/AGENTS.md" || got[1] != "svc/api/CLAUDE.md" {
+		t.Fatalf("paths = %v", got)
+	}
+	if got := ParseNestedContextNotePaths("Instructions from a.md apply to files under a/:"); len(got) != 0 {
+		t.Fatalf("text without a note header parsed: %v", got)
+	}
+}

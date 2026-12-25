@@ -63,3 +63,17 @@ func (q *Queries) DeleteSessionNestedContextFiles(ctx context.Context, sessionID
 	_, err := q.db.ExecContext(ctx, `DELETE FROM session_nested_context_files WHERE session_id = ?`, sessionID)
 	return err
 }
+
+type DeleteSessionNestedContextFileParams struct {
+	SessionID string `json:"session_id"`
+	AbsPath   string `json:"abs_path"`
+}
+
+// DeleteSessionNestedContextFile forgets one injected nested instruction file
+// of a session (its note left the context, so it must be injected again).
+func (q *Queries) DeleteSessionNestedContextFile(ctx context.Context, arg DeleteSessionNestedContextFileParams) error {
+	_, err := q.db.ExecContext(ctx,
+		`DELETE FROM session_nested_context_files WHERE session_id = ? AND abs_path = ?`,
+		arg.SessionID, arg.AbsPath)
+	return err
+}

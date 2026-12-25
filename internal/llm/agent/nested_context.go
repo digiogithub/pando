@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -38,12 +39,21 @@ import (
 // summary clears both (the summary drops the earlier notes, so re-injecting is
 // correct), and the rows go away with their session (ON DELETE CASCADE). Store
 // errors are logged and ignored: the worst case is one duplicate injection.
+//
+// owners records, in memory only, which tool call carried the latest note of
+// each file. When client-side tool-result clearing (context_budget.go) replaces
+// that result with a placeholder, the note leaves the context and forgetCleared
+// drops the file so the next touch injects it again.
 type nestedContextTracker struct {
 	mu       sync.Mutex
 	sessions map[string]map[string]string // session -> abs path -> content hash
+	owners   map[string]map[string]string // session -> abs path -> tool call id
 }
 
-var nestedCtx = &nestedContextTracker{sessions: make(map[string]map[string]string)}
+var nestedCtx = &nestedContextTracker{
+	sessions: make(map[string]map[string]string),
+	owners:   make(map[string]map[string]string),
+}
 
 // NestedContextStore persists the nested instruction files injected per
 // session. *db.Queries implements it; it is picked up from the store passed to
@@ -51,6 +61,7 @@ var nestedCtx = &nestedContextTracker{sessions: make(map[string]map[string]strin
 type NestedContextStore interface {
 	ListSessionNestedContextFiles(ctx context.Context, sessionID string) ([]db.SessionNestedContextFile, error)
 	UpsertSessionNestedContextFile(ctx context.Context, arg db.UpsertSessionNestedContextFileParams) error
+	DeleteSessionNestedContextFile(ctx context.Context, arg db.DeleteSessionNestedContextFileParams) error
 	DeleteSessionNestedContextFiles(ctx context.Context, sessionID string) error
 }
 
@@ -98,9 +109,10 @@ func (t *nestedContextTracker) load(sessionID string) {
 	t.mu.Unlock()
 }
 
-// claim marks path (with its content hash) as injected for the session and
-// reports whether it was new: never injected, or injected with other content.
-func (t *nestedContextTracker) claim(sessionID, path, hash string) bool {
+// claim marks path (with its content hash) as injected for the session by the
+// tool call callID and reports whether it was new: never injected, or injected
+// with other content.
+func (t *nestedContextTracker) claim(sessionID, path, hash, callID string) bool {
 	t.load(sessionID)
 	t.mu.Lock()
 	set := t.sessions[sessionID]
@@ -113,6 +125,14 @@ func (t *nestedContextTracker) claim(sessionID, path, hash string) bool {
 		return false
 	}
 	set[path] = hash
+	if callID != "" {
+		owners := t.owners[sessionID]
+		if owners == nil {
+			owners = make(map[string]string)
+			t.owners[sessionID] = owners
+		}
+		owners[path] = callID
+	}
 	t.mu.Unlock()
 	withNestedContextStore("upsert", sessionID, func(ctx context.Context, s NestedContextStore) error {
 		return s.UpsertSessionNestedContextFile(ctx, db.UpsertSessionNestedContextFileParams{
@@ -127,10 +147,62 @@ func (t *nestedContextTracker) claim(sessionID, path, hash string) bool {
 func (t *nestedContextTracker) forget(sessionID string) {
 	t.mu.Lock()
 	delete(t.sessions, sessionID)
+	delete(t.owners, sessionID)
 	t.mu.Unlock()
 	withNestedContextStore("delete", sessionID, func(ctx context.Context, s NestedContextStore) error {
 		return s.DeleteSessionNestedContextFiles(ctx, sessionID)
 	})
+}
+
+// forgetCleared is called when the result of tool call callID was replaced by a
+// placeholder: the nested notes it carried left the context, so their files
+// are forgotten (memory and store) and the next touch injects them again. The
+// files are those whose latest note this call carried; when the call is not
+// known (the process restarted since), the note text in content is parsed and
+// only files with no known carrier are forgotten, so a file re-injected later
+// by a still-visible result is never duplicated. workDir resolves the note's
+// root-relative paths. It returns the forgotten absolute paths.
+func (t *nestedContextTracker) forgetCleared(sessionID, callID, content, workDir string) []string {
+	if sessionID == "" || callID == "" {
+		return nil
+	}
+	t.load(sessionID)
+	var drop []string
+	t.mu.Lock()
+	set := t.sessions[sessionID]
+	owners := t.owners[sessionID]
+	for path, owner := range owners {
+		if owner == callID {
+			drop = append(drop, path)
+		}
+	}
+	if len(drop) == 0 && len(set) > 0 && workDir != "" {
+		if root, err := filepath.Abs(workDir); err == nil {
+			for _, rel := range prompt.ParseNestedContextNotePaths(content) {
+				abs := filepath.Join(filepath.Clean(root), filepath.FromSlash(rel))
+				if _, injected := set[abs]; !injected {
+					continue
+				}
+				if _, owned := owners[abs]; owned {
+					continue
+				}
+				drop = append(drop, abs)
+			}
+		}
+	}
+	for _, path := range drop {
+		delete(set, path)
+		delete(owners, path)
+	}
+	t.mu.Unlock()
+	for _, path := range drop {
+		withNestedContextStore("delete-one", sessionID, func(ctx context.Context, s NestedContextStore) error {
+			return s.DeleteSessionNestedContextFile(ctx, db.DeleteSessionNestedContextFileParams{
+				SessionID: sessionID, AbsPath: path,
+			})
+		})
+	}
+	return drop
 }
 
 // nestedContextTargets returns the files a successful tool call touched, for
@@ -175,7 +247,7 @@ func nestedContextNote(cfg *config.Config, sessionID string, call message.ToolCa
 	var fresh []prompt.NestedContextFile
 	for _, target := range targets {
 		for _, f := range prompt.FindNestedContextFiles(cfg.WorkingDir, target, cfg.ContextPaths) {
-			if !nestedCtx.claim(sessionID, f.AbsPath, nestedContentHash(f.Content)) {
+			if !nestedCtx.claim(sessionID, f.AbsPath, nestedContentHash(f.Content), call.ID) {
 				continue
 			}
 			if f.Truncated {

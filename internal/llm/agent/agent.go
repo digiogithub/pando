@@ -1492,7 +1492,10 @@ func (a *agent) processGeneration(ctx context.Context, sessionID, content string
 	// after the user message so the user intent is clear and context follows naturally.
 	// The enrichment agent loop itself runs as an agent, so it must never enrich its
 	// own prompt (that would recurse into a new enrichment run on every retrieval).
-	if globalContextEnricher != nil && a.agentName != config.AgentContextEnricher && !isVoice {
+	// Turns started by a harness notice (session cron fire, agentd mail delivery)
+	// carry no user query worth retrieving for, so they skip enrichment too: it
+	// would only cost an extra model call.
+	if globalContextEnricher != nil && a.agentName != config.AgentContextEnricher && !isVoice && !harnessNotice {
 		enriched := ""
 		if sessionAware, ok := globalContextEnricher.(SessionContextEnricher); ok {
 			// A session-start-only enricher runs once per session: later turns build on

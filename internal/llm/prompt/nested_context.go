@@ -3,6 +3,7 @@ package prompt
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -155,6 +156,34 @@ func readNestedContextFile(root, dir, name string) (NestedContextFile, bool) {
 	return f, true
 }
 
+// NestedContextNoteHeader opens every nested instruction note; it marks a tool
+// result that carries one.
+const NestedContextNoteHeader = "Nested project instructions apply to the file you just touched."
+
+var nestedNoteFileLine = regexp.MustCompile(`(?m)^Instructions from (.+) apply to files under .+/:$`)
+
+// ParseNestedContextNotePaths returns the file paths (relative to the project
+// root, slash separated) named by the nested instruction notes in content, a
+// tool result that may carry them. It is the fallback used when the tool call
+// that carried a note is no longer known (after a restart).
+func ParseNestedContextNotePaths(content string) []string {
+	var out []string
+	for {
+		i := strings.Index(content, NestedContextNoteHeader)
+		if i < 0 {
+			return out
+		}
+		content = content[i+len(NestedContextNoteHeader):]
+		block := content
+		if end := strings.Index(block, "</system-reminder>"); end >= 0 {
+			block = block[:end]
+		}
+		for _, m := range nestedNoteFileLine.FindAllStringSubmatch(block, -1) {
+			out = append(out, m[1])
+		}
+	}
+}
+
 // FormatNestedContextNote renders nested instruction files as a harness note
 // appended to a tool result. files must be ordered outermost first.
 func FormatNestedContextNote(files []NestedContextFile) string {
@@ -163,7 +192,8 @@ func FormatNestedContextNote(files []NestedContextFile) string {
 	}
 	var b strings.Builder
 	b.WriteString("<system-reminder>\n")
-	b.WriteString("Nested project instructions apply to the file you just touched. They add to the root project instructions; on conflict the file nearest to the touched file wins.\n")
+	b.WriteString(NestedContextNoteHeader)
+	b.WriteString(" They add to the root project instructions; on conflict the file nearest to the touched file wins.\n")
 	for _, f := range files {
 		b.WriteString("\nInstructions from ")
 		b.WriteString(f.Path)

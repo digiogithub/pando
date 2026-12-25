@@ -99,6 +99,12 @@ func TestSessionNestedContextFilesQueriesAndCascade(t *testing.T) {
 	if err != nil || len(rows) != 2 || rows[0].AbsPath != "/p/a/AGENTS.md" || rows[1].ContentHash != "h2" {
 		t.Fatalf("rows = %+v (%v)", rows, err)
 	}
+	if err := q.DeleteSessionNestedContextFile(ctx, DeleteSessionNestedContextFileParams{SessionID: "s1", AbsPath: "/p/b/AGENTS.md"}); err != nil {
+		t.Fatal(err)
+	}
+	if rows, _ = q.ListSessionNestedContextFiles(ctx, "s1"); len(rows) != 1 || rows[0].AbsPath != "/p/a/AGENTS.md" {
+		t.Fatalf("after single delete: %+v", rows)
+	}
 	if err := q.DeleteSessionNestedContextFiles(ctx, "s1"); err != nil {
 		t.Fatal(err)
 	}

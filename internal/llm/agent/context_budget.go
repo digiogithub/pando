@@ -178,6 +178,9 @@ type toolClearParams struct {
 	limit       int64 // compaction trigger in tokens (0 = no clearing)
 	lastPrompt  int64 // real input tokens of the previous request (0 = unknown)
 	historyTool bool  // the agent can call session_history
+	// onClear, when set, receives each result newly cleared by this pass,
+	// after the state lock is released.
+	onClear func(message.ToolResult)
 }
 
 // prepareRequestHistory returns the history to send for this request with
@@ -191,6 +194,7 @@ func (a *agent) prepareRequestHistory(sessionID string, msgs []message.Message, 
 		limit:       a.requestContextLimit(window),
 		lastPrompt:  lastPrompt,
 		historyTool: a.hasSessionHistoryTool(),
+		onClear:     func(tr message.ToolResult) { forgetClearedNestedContext(sessionID, tr) },
 	})
 	if n > 0 {
 		logging.Info("Cleared old tool results from the request context", "sessionID", sessionID, "cleared", n)
@@ -206,6 +210,14 @@ type toolResultRef struct {
 // context passed the trigger. It returns the request history and the number
 // of results cleared by this call.
 func (st *toolClearState) apply(msgs []message.Message, p toolClearParams) ([]message.Message, int) {
+	var newly []message.ToolResult
+	if p.onClear != nil {
+		defer func() {
+			for _, tr := range newly {
+				p.onClear(tr)
+			}
+		}()
+	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
 
@@ -297,6 +309,7 @@ func (st *toolClearState) apply(msgs []message.Message, p toolClearParams) ([]me
 			continue
 		}
 		st.cleared[tr.ToolCallID] = struct{}{}
+		newly = append(newly, tr)
 		size -= saved
 		added++
 	}
@@ -366,4 +379,17 @@ func clearedToolResult(tr message.ToolResult, call message.ToolCall, messageID s
 	tr.Content = fmt.Sprintf("[tool result cleared to save context — %s; %s]", label, hint)
 	tr.Images = nil
 	return tr
+}
+
+// forgetClearedNestedContext drops the nested instruction files whose note was
+// carried by a result that clearing just replaced by a placeholder, so the next
+// touch of their subtree injects them again (nested_context.go).
+func forgetClearedNestedContext(sessionID string, tr message.ToolResult) {
+	cfg := config.Get()
+	if cfg == nil || !cfg.NestedContextFilesEnabled() {
+		return
+	}
+	if dropped := nestedCtx.forgetCleared(sessionID, tr.ToolCallID, tr.Content, cfg.WorkingDir); len(dropped) > 0 {
+		logging.Debug("nested instruction notes cleared from context", "sessionID", sessionID, "toolCallID", tr.ToolCallID, "files", len(dropped))
+	}
 }

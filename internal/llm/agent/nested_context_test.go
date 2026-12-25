@@ -121,6 +121,7 @@ func TestNestedContextNoteTriggersAndDisabled(t *testing.T) {
 func dropNestedMemory(sessionID string) {
 	nestedCtx.mu.Lock()
 	delete(nestedCtx.sessions, sessionID)
+	delete(nestedCtx.owners, sessionID)
 	nestedCtx.mu.Unlock()
 }
 
@@ -189,5 +190,106 @@ func TestNestedContextEditedFileWithoutStore(t *testing.T) {
 	}
 	if n := nestedContextNote(cfg, sid, file, ok); !strings.Contains(n, "svc rules edited") {
 		t.Fatalf("edited file must be re-injected: %q", n)
+	}
+}
+
+func viewCallID(id, path string) message.ToolCall {
+	c := viewCall(path)
+	c.ID = id
+	return c
+}
+
+// TestNestedContextClearedResultReinjects: when tool-result clearing stubs the
+// result that carried a note, the file is forgotten (memory and database) and
+// the next touch injects it again; clearing an older carrier of a file that a
+// later, still-visible result re-injected forgets nothing.
+func TestNestedContextClearedResultReinjects(t *testing.T) {
+	cfg, root := nestedFixture(t)
+	sid := "nested-cleared"
+	q := installFrozenPromptDB(t, sid)
+	t.Cleanup(func() { nestedCtx.forget(sid) })
+	ok := tools.ToolResponse{Content: "x"}
+	file := filepath.Join(root, "svc/other.go")
+	svc := filepath.Join(root, "svc/AGENTS.md")
+
+	note := nestedContextNote(cfg, sid, viewCallID("c1", file), ok)
+	if !strings.Contains(note, "svc rules") {
+		t.Fatalf("first touch: %q", note)
+	}
+	// A result that carried no note forgets nothing.
+	if got := nestedCtx.forgetCleared(sid, "unrelated", "plain output", root); len(got) != 0 {
+		t.Fatalf("unrelated result forgot %v", got)
+	}
+	if n := nestedContextNote(cfg, sid, viewCallID("c2", file), ok); n != "" {
+		t.Fatalf("re-injected while still in context: %q", n)
+	}
+
+	got := nestedCtx.forgetCleared(sid, "c1", "x\n\n"+note, root)
+	if len(got) != 1 || got[0] != svc {
+		t.Fatalf("forgotten = %v, want [%s]", got, svc)
+	}
+	if rows, _ := q.ListSessionNestedContextFiles(context.Background(), sid); len(rows) != 0 {
+		t.Fatalf("store still has %+v", rows)
+	}
+	note2 := nestedContextNote(cfg, sid, viewCallID("c3", file), ok)
+	if !strings.Contains(note2, "svc rules") {
+		t.Fatalf("cleared note must be re-injected on the next touch: %q", note2)
+	}
+
+	// c1 is cleared again (its placeholder already counted): c3 owns the file now.
+	if got := nestedCtx.forgetCleared(sid, "c1", "x\n\n"+note, root); len(got) != 0 {
+		t.Fatalf("older carrier forgot a file a newer result carries: %v", got)
+	}
+	if n := nestedContextNote(cfg, sid, viewCallID("c4", file), ok); n != "" {
+		t.Fatalf("duplicate injection: %q", n)
+	}
+}
+
+// TestNestedContextClearedAfterRestartParsesNote: after a restart the carrier
+// call is unknown, so the note text of the cleared result names the files.
+func TestNestedContextClearedAfterRestartParsesNote(t *testing.T) {
+	cfg, root := nestedFixture(t)
+	sid := "nested-cleared-restart"
+	q := installFrozenPromptDB(t, sid)
+	t.Cleanup(func() { nestedCtx.forget(sid) })
+	ok := tools.ToolResponse{Content: "x"}
+	file := filepath.Join(root, "svc/api/handler.go")
+
+	note := nestedContextNote(cfg, sid, viewCallID("c1", file), ok)
+	if !strings.Contains(note, "api rules") {
+		t.Fatalf("first touch: %q", note)
+	}
+	dropNestedMemory(sid)
+
+	got := nestedCtx.forgetCleared(sid, "c1", "package api\n\n"+note, root)
+	if len(got) != 2 {
+		t.Fatalf("forgotten = %v, want svc and svc/api AGENTS.md", got)
+	}
+	if rows, _ := q.ListSessionNestedContextFiles(context.Background(), sid); len(rows) != 0 {
+		t.Fatalf("store still has %+v", rows)
+	}
+	if n := nestedContextNote(cfg, sid, viewCallID("c2", file), ok); !strings.Contains(n, "svc rules") || !strings.Contains(n, "api rules") {
+		t.Fatalf("must re-inject both: %q", n)
+	}
+}
+
+// TestToolClearingReportsNewlyClearedResults: the clearing pass hands every
+// newly cleared result to onClear once (the hook that forgets nested notes).
+func TestToolClearingReportsNewlyClearedResults(t *testing.T) {
+	st := &toolClearState{cleared: map[string]struct{}{}}
+	var seen []string
+	p := toolClearParams{limit: 1000, historyTool: true, onClear: func(tr message.ToolResult) {
+		seen = append(seen, tr.ToolCallID)
+	}}
+	out, n := st.apply(clearHistory(12, 8000), p)
+	if n == 0 || len(seen) != n {
+		t.Fatalf("onClear saw %v for %d cleared", seen, n)
+	}
+	if want := clearedIDs(out); len(want) != len(seen) {
+		t.Fatalf("seen %v, cleared %v", seen, want)
+	}
+	seen = nil
+	if _, n := st.apply(clearHistory(12, 8000), p); n != 0 || len(seen) != 0 {
+		t.Fatalf("already cleared results reported again: %v", seen)
 	}
 }
