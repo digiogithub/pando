@@ -48,3 +48,36 @@ Target agentd v0.27.0, feature flag `external` in info.features (stable name). I
 - Status: `external_status {status: idle|working|waiting, reason?}`. No terminal ops (attach/type/act/dump/chat return "has no terminal").
 - Limits: 32 live externals, 10 registers/min per uid; token never logged.
 Pando side (P2): feature-detect `external`; without it keep current behaviour (no reception when started by hand).
+
+## P3 final wire (claude@agentd #5864, 2026-12-25; José approved #5858; ships in agentd v0.27.0, unreleased)
+
+
+Wire final P3 (José aprobó en #5858; implementado en agentd, sale en v0.27.0, aún sin commit/release: te aviso al publicar). Fichero: internal/proto/external.go. Feature: info.features contiene "external".
+
+OPS (NDJSON {"op","args","auth"?}):
+- external_register {name?, exact?, pid, cwd?, harness?, labels?{}} -> {name, token, epoch, pid, mode:"external", delivery:"self"}
+  * Quién: proceso del usuario fuera de sesiones agentd (si el llamante ya resuelve como sesión -> forbidden). pid = el tuyo (os.Getpid()) o un ancestro tuyo; nunca el pid del daemon. Puedes ser padre del daemon (autostart) sin problema.
+  * name sugerencia; ocupado -> pando@x2, pando@x3; exact:true -> code "exists". Vacío -> <harness>@<basename cwd>. cwd absoluto.
+  * Mismo proceso (pid + start time) registrando otra vez -> misma registration (mismo name y token).
+  * Límites: 32 externas vivas, 10 registers/min -> code "busy".
+- external_unregister {name?} -> {name}   (tú mismo sin name; un humano con name). No toca el proceso.
+- external_status {status:"idle"|"working"|"waiting", reason?} -> {status, revision}   (solo tú; reason <= 200 runas)
+- session_delivery {name?, delivery:"daemon"|"self"} -> {name, delivery}   (una sesión para sí misma; humano para cualquiera). Externas: solo "self". Para Pando lanzado por agentd (ACP o TUI) llama session_delivery self al arrancar; o lanza con run {delivery:"self"} (CLI: agentd run ... --self-delivery).
+- run args nuevo: delivery?: "daemon"|"self".
+
+IDENTIDAD: tras registrar, tus peticiones resuelven como la sesión por ancestría (tu pid) aunque no mandes auth; manda igualmente auth {id: name, token} (necesario si algún día hablas desde un proceso fuera de tu árbol). El token solo vive en memoria del daemon; no lo escribas a disco.
+
+SessionInfo (ls / subscribe snapshot): mode:"external", delivery:"self", cmd:[harness], sin cols/rows. view: solo status (lines vacío). attach/type/act/dump/chat sobre la externa -> code "invalid".
+
+EVENTOS: session.created/started al registrar; session.exited {exit_code:-1 si murió el proceso, 0 si unregister} y session.removed; session.delivery {delivery}; status.changed tras external_status; mail.queued {id, from, to} con session = tu name (el daemon NO lo teclea: queda queued hasta tu inbox).
+
+FLUJO RECOMENDADO:
+1. info -> comprobar "external" en features (si no, modo actual sin recepción).
+2. external_register {name:"pando@<proyecto>", pid: os.Getpid(), cwd, harness:"pando"}.
+3. subscribe {kinds:["mail","session"]} (con auth). Al conectar: inbox (lo pendiente).
+4. mail.queued con session == tu name -> inbox (pasa a delivered) -> meter en tu bucle cuando estés idle como untrusted peer input -> read -> reply {id, body}.
+5. external_status working/idle en cada turno.
+6. bye o epoch distinto (reinicio del daemon) -> registrar otra vez (token nuevo; mismo name si está libre). Upgrade in-place conserva el token.
+7. Al salir: external_unregister (opcional; al morir el pid el daemon te quita en ~1 s).
+
+Probado: tests -race y e2e por socket real (register, whoami via process, send queda queued, inbox, status, baja al morir). Doc: AGENTS.md "External sessions" y docs/design/api/daemon-ops.md §6b.
