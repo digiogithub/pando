@@ -69,13 +69,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag || github.ref }}
           fetch-depth: 0
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
@@ -116,7 +116,7 @@ jobs:
         run: ls -la dist/
 
       - name: Upload the Linux artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: dist-linux
           path: dist/pando-linux-*.zip
@@ -125,7 +125,7 @@ jobs:
       - name: Upload the unsigned Windows artifact
         # Deliberately not named dist-* : the release job globs dist-* and must
         # pick up the signed zip produced by the windows-sign job instead.
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: unsigned-windows
           path: dist/pando-windows-*.zip
@@ -144,7 +144,7 @@ jobs:
       id-token: write
     steps:
       - name: Download the unsigned Windows artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: unsigned-windows
           path: dist
@@ -161,7 +161,7 @@ jobs:
           Get-ChildItem unsigned
 
       - name: Azure login (OIDC)
-        uses: azure/login@v2
+        uses: azure/login@v3
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
@@ -205,7 +205,7 @@ jobs:
           Get-ChildItem dist
 
       - name: Upload the signed Windows artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: dist-windows
           path: dist/*.zip
@@ -219,13 +219,13 @@ jobs:
     timeout-minutes: 120
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag || github.ref }}
           fetch-depth: 0
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
@@ -301,7 +301,7 @@ jobs:
         uses: digiogithub/ci-actions/macos-keychain-cleanup@v1
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: dist-macos
           path: |
@@ -325,13 +325,13 @@ jobs:
       contents: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag || github.ref }}
           fetch-depth: 0
 
       - name: Download artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           # dist-* only: it skips the unsigned Windows zip, which the
           # windows-sign job has already replaced with dist-windows.
@@ -348,6 +348,33 @@ jobs:
           sha256sum *.zip *.pkg > SHA256SUMS
           cat SHA256SUMS
 
+      - name: Release notes header
+        # The macOS job may be skipped (skip_macos) or fail to get a runner:
+        # only mention the .pkg installers when they are really attached.
+        id: notes
+        run: |
+          shopt -s nullglob
+          pkgs=(dist/*.pkg)
+          {
+            echo 'header<<PANDO_NOTES_EOF'
+            if [ ${#pkgs[@]} -gt 0 ]; then
+              echo 'Downloads: `.pkg` for macOS (signed, notarized and stapled),'
+              echo '`pando-linux-*.zip` for Linux and `pando-windows-x64.zip`'
+              echo '(Authenticode-signed) for Windows. `SHA256SUMS` lists the'
+              echo 'SHA-256 of every file.'
+              echo
+              echo 'Install script (Linux and macOS):'
+            else
+              echo 'Downloads: `pando-linux-*.zip` for Linux and `pando-windows-x64.zip`'
+              echo '(Authenticode-signed) for Windows. `SHA256SUMS` lists the'
+              echo 'SHA-256 of every file. This release has no macOS build.'
+              echo
+              echo 'Install script (Linux):'
+            fi
+            echo '`curl -fsSL https://raw.githubusercontent.com/digiogithub/pando/main/scripts/install.sh | bash`'
+            echo 'PANDO_NOTES_EOF'
+          } >> "$GITHUB_OUTPUT"
+
       - name: Publish
         uses: digiogithub/ci-actions/github-release@v1
         with:
@@ -357,12 +384,5 @@ jobs:
             dist/*.pkg
             dist/SHA256SUMS
           draft: ${{ inputs.draft || false }}
-          notes-header: |
-            Downloads: `.pkg` for macOS (signed, notarized and stapled),
-            `pando-linux-*.zip` for Linux and `pando-windows-x64.zip`
-            (Authenticode-signed) for Windows. `SHA256SUMS` lists the
-            SHA-256 of every file.
-
-            Install script (Linux and macOS):
-            `curl -fsSL https://raw.githubusercontent.com/digiogithub/pando/main/scripts/install.sh | bash`
+          notes-header: ${{ steps.notes.outputs.header }}
           token: ${{ github.token }}
