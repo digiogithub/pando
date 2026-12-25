@@ -20,7 +20,7 @@ func NewHybridSearchRemembrancesTool(service *rag.RemembrancesService) BaseTool 
 func (t *HybridSearchRemembrancesTool) Info() ToolInfo {
 	return ToolInfo{
 		Name:        hybridSearchRemembrancesToolName,
-		Description: "Searches remembrances using hybrid search across the knowledge base, indexed conversation sessions, and indexed code projects.",
+		Description: "Searches remembrances using hybrid search across the knowledge base, indexed conversation sessions, and indexed code projects. Sources run in parallel and are fused by rank (RRF); session hits are excerpts.",
 		Parameters: map[string]any{
 			"query":            map[string]any{"type": "string", "description": "Natural language query to search across remembrances."},
 			"limit":            map[string]any{"type": "integer", "description": "Maximum number of results to return (default: 10, max: 50)."},
@@ -68,7 +68,7 @@ func (t *HybridSearchRemembrancesTool) Run(ctx context.Context, params ToolCall)
 		includeCode = *req.IncludeCode
 	}
 
-	results, err := t.service.HybridSearch(ctx, rag.HybridSearchOptions{
+	resp, err := t.service.HybridSearchWithNotes(ctx, rag.HybridSearchOptions{
 		Query:           req.Query,
 		Limit:           req.Limit,
 		ProjectIDs:      req.ProjectIDs,
@@ -79,5 +79,9 @@ func (t *HybridSearchRemembrancesTool) Run(ctx context.Context, params ToolCall)
 	if err != nil {
 		return NewTextErrorResponse(fmt.Sprintf("hybrid remembrances search error: %v", err)), nil
 	}
-	return NewStructuredResponse(map[string]any{"count": len(results), "results": results}), nil
+	out := map[string]any{"count": len(resp.Results), "results": resp.Results}
+	if len(resp.Notes) > 0 {
+		out["notes"] = resp.Notes
+	}
+	return NewStructuredResponse(out), nil
 }
