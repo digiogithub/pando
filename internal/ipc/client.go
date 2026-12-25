@@ -79,7 +79,7 @@ func (c *Client) getOrCreateDealer(routerEndpoint string) (*dealerConn, error) {
 		zmq4.WithSecurity(newTokenSecurity(c.token)),
 	)
 
-	if err := dealer.Dial(routerEndpoint); err != nil {
+	if err := dealer.Dial(guardedEndpoint(routerEndpoint)); err != nil {
 		_ = dealer.Close()
 		return nil, fmt.Errorf("%w: dial ROUTER endpoint %s: %w", ErrConnectionFailed, routerEndpoint, err)
 	}
@@ -99,7 +99,7 @@ func (c *Client) SubscribeTo(pubEndpoint string, topics ...string) (<-chan Envel
 		zmq4.WithSecurity(newTokenSecurity(c.token)),
 	)
 
-	if err := sub.Dial(pubEndpoint); err != nil {
+	if err := sub.Dial(guardedEndpoint(pubEndpoint)); err != nil {
 		_ = sub.Close()
 		return nil, fmt.Errorf("%w: dial PUB endpoint %s: %w", ErrConnectionFailed, pubEndpoint, err)
 	}

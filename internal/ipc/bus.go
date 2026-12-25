@@ -92,8 +92,10 @@ func (b *Bus) Start(ctx context.Context, pubPort, rpcPort int) error {
 	// Both sockets authenticate peers at connection time with the IPC token
 	// (see security.go): unauthenticated peers can neither call methods nor
 	// receive events.
+	// The sockets listen through the guarded transport (guard.go), which
+	// screens handshakes concurrently and bounds pre-auth frame sizes.
 	b.pubSock = zmq4.NewPub(ctx, zmq4.WithSecurity(newTokenSecurity(b.token)))
-	if err := b.pubSock.Listen(b.PubAddr); err != nil {
+	if err := b.pubSock.Listen(guardedEndpoint(b.PubAddr)); err != nil {
 		cancel()
 		return fmt.Errorf("ipc: bind PUB socket on %s: %w", b.PubAddr, err)
 	}
@@ -101,7 +103,7 @@ func (b *Bus) Start(ctx context.Context, pubPort, rpcPort int) error {
 	b.routerSock = zmq4.NewRouter(ctx,
 		zmq4.WithID(zmq4.SocketIdentity(b.instanceID)),
 		zmq4.WithSecurity(newTokenSecurity(b.token)))
-	if err := b.routerSock.Listen(b.RPCAddr); err != nil {
+	if err := b.routerSock.Listen(guardedEndpoint(b.RPCAddr)); err != nil {
 		_ = b.pubSock.Close()
 		cancel()
 		return fmt.Errorf("ipc: bind ROUTER socket on %s: %w", b.RPCAddr, err)

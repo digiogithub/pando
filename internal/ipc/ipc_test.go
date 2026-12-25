@@ -144,7 +144,7 @@ func TestAcquireLockSecondaryUsesPrimaryPortsFromLockFile(t *testing.T) {
 // primary" — the one outcome that would put two writers on the same database.
 func TestAcquireLockUnreadableLockInfoIsNotPrimary(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("flock semantics differ on Windows; covered by waitForLockInfo there")
+		t.Skip("flock semantics differ on Windows; covered by waitForLockInfoRetry there")
 	}
 	dir := t.TempDir()
 

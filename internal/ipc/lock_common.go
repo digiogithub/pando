@@ -25,10 +25,14 @@ type LockInfo struct {
 }
 
 const (
-	// lockInfoReadAttempts / lockInfoReadDelay bound the retry used when the lock
-	// file cannot be parsed, which is normally a race with the primary rewriting it.
-	lockInfoReadAttempts = 10
-	lockInfoReadDelay    = 20 * time.Millisecond
+	// lockInfoReadTimeout / lockInfoReadDelay bound the retry used when the lock
+	// file cannot be parsed, which is normally a race with the primary writing
+	// it. The bound is wall-clock time, not a number of attempts: the writer may
+	// be descheduled for a long time between creating (or truncating) the file
+	// and writing it, and a short attempt budget then turned a transient empty
+	// file into "parse lock file: unexpected end of JSON input" under load.
+	lockInfoReadTimeout = time.Second
+	lockInfoReadDelay   = 20 * time.Millisecond
 )
 
 // lockFilePath returns the path to the IPC lock file for the given workdir.
@@ -68,26 +72,29 @@ func readLockInfo(path string) (*LockInfo, error) {
 	return &info, nil
 }
 
-// waitForLockInfoRetry reads the lock file, retrying briefly while it is
-// unreadable or unparseable. The primary truncates the file before rewriting it
-// (see writeLockInfo), so a reader that lands inside that window sees an empty or
-// half-written file. Without the retry the caller would conclude "there is no
-// primary" while another process is actually holding the lock, and would start a
-// second primary on the same database.
+// waitForLockInfoRetry reads the lock file, retrying for up to
+// lockInfoReadTimeout while it is unreadable or unparseable. A starting leader
+// creates the file before writing it, and a failover winner rewrites it in
+// place (see writeLockInfo), so a reader can see an empty file, a document
+// still being copied, or a new document followed by the tail of a longer old
+// one. Writing a temp file and renaming it over the lock file would avoid that,
+// but it would replace the inode the leader holds its flock on, letting a
+// second process lock the new file and become a second leader; readers retry
+// instead. Without the retry the caller would conclude "there is no primary"
+// while another process is actually holding the lock, and would start a second
+// primary on the same database.
 func waitForLockInfoRetry(path string) (*LockInfo, error) {
-	var lastErr error
-	for i := 0; i < lockInfoReadAttempts; i++ {
+	deadline := time.Now().Add(lockInfoReadTimeout)
+	for {
 		info, err := readLockInfo(path)
 		if err == nil {
 			return info, nil
 		}
-		lastErr = err
-		if os.IsNotExist(err) {
+		if os.IsNotExist(err) || time.Now().After(deadline) {
 			return nil, err
 		}
 		time.Sleep(lockInfoReadDelay)
 	}
-	return nil, lastErr
 }
 
 // ReadLockForPath reads the IPC lock file for the given workdir and returns

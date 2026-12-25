@@ -29,7 +29,7 @@ func AcquireLock(workdir, instanceID string, pubPort, rpcPort int) (isPrimary bo
 	f, openErr := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
 	if openErr != nil {
 		if os.IsExist(openErr) {
-			existing, readErr := waitForLockInfo(path)
+			existing, readErr := waitForLockInfoRetry(path)
 			if readErr != nil {
 				// Another process holds the lock but we cannot learn its ports; see
 				// the same branch in lock_unix.go.
@@ -64,24 +64,4 @@ func ReleaseLock(lockFile *os.File) {
 	path := lockFile.Name()
 	_ = lockFile.Close()
 	_ = os.Remove(path)
-}
-
-func waitForLockInfo(path string) (*LockInfo, error) {
-	var lastErr error
-	for i := 0; i < 20; i++ {
-		info, err := readLockInfo(path)
-		if err == nil {
-			return info, nil
-		}
-		if os.IsNotExist(err) {
-			lastErr = err
-			break
-		}
-		lastErr = err
-		time.Sleep(25 * time.Millisecond)
-	}
-	if lastErr != nil {
-		return nil, lastErr
-	}
-	return nil, os.ErrNotExist
 }

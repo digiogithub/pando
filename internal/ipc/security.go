@@ -5,6 +5,7 @@ package ipc
 
 import (
 	"crypto/subtle"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -102,9 +103,9 @@ func (s *tokenSecurity) serverHandshake(conn *zmq4.Conn) error {
 		_ = conn.Close()
 		return errors.New("ipc: auth: expected INITIATE")
 	}
-	if err := conn.Peer.Meta.UnmarshalZMTP(cmd.Body); err != nil {
+	if err := readPeerMeta(conn, cmd.Body); err != nil {
 		_ = conn.Close()
-		return fmt.Errorf("ipc: auth: peer metadata: %w", err)
+		return err
 	}
 	raw, err := conn.Meta.MarshalZMTP()
 	if err != nil {
@@ -159,10 +160,58 @@ func (s *tokenSecurity) clientHandshake(conn *zmq4.Conn) error {
 		_ = conn.Close()
 		return fmt.Errorf("ipc: auth: expected READY, got %q", cmd.Name)
 	}
-	if err := conn.Peer.Meta.UnmarshalZMTP(cmd.Body); err != nil {
-		return fmt.Errorf("ipc: auth: peer metadata: %w", err)
+	if err := readPeerMeta(conn, cmd.Body); err != nil {
+		_ = conn.Close()
+		return err
 	}
 	return nil
+}
+
+// readPeerMeta decodes the peer metadata of INITIATE/READY into conn.Peer.Meta
+// and checks the peer socket type.
+//
+// zmq4's Metadata.UnmarshalZMTP indexes the body without full bounds checks
+// (a truncated property panics, which would kill the accept goroutine and the
+// process), so the body is validated first. The socket-type check duplicates
+// the one zmq4 runs after the handshake, because zmq4 then returns without
+// closing the connection (leaking its descriptor); failing here closes it.
+func readPeerMeta(conn *zmq4.Conn, body []byte) error {
+	if !validZMTPMetadata(body) {
+		return errors.New("ipc: auth: malformed peer metadata")
+	}
+	if err := conn.Peer.Meta.UnmarshalZMTP(body); err != nil {
+		return fmt.Errorf("ipc: auth: peer metadata: %w", err)
+	}
+	peer := zmq4.SocketType(conn.Peer.Meta[zmtpSocketTypeKey])
+	local := zmq4.SocketType(conn.Meta[zmtpSocketTypeKey])
+	if !peer.IsCompatible(local) {
+		return fmt.Errorf("ipc: auth: peer socket type %q not compatible with %q", peer, local)
+	}
+	return nil
+}
+
+// zmtpSocketTypeKey is the ZMTP metadata property naming the socket type, as
+// zmq4 stores it in Conn.Meta / Conn.Peer.Meta.
+const zmtpSocketTypeKey = "Socket-Type"
+
+// validZMTPMetadata reports whether body is a well-formed sequence of ZMTP
+// properties: name-len(1) name value-len(4, big endian) value.
+func validZMTPMetadata(body []byte) bool {
+	for i := 0; i < len(body); {
+		klen := int(body[i])
+		i++
+		if klen > len(body)-i || len(body)-i-klen < 4 {
+			return false
+		}
+		i += klen
+		vlen := binary.BigEndian.Uint32(body[i : i+4])
+		i += 4
+		if uint64(vlen) > uint64(len(body)-i) {
+			return false
+		}
+		i += int(vlen)
+	}
+	return true
 }
 
 // Encrypt is the identity: PLAIN does not encrypt (see the package comment).
