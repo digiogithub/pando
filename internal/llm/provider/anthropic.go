@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,7 +27,6 @@ import (
 	"github.com/digiogithub/pando/internal/logging"
 	"github.com/digiogithub/pando/internal/message"
 	"github.com/digiogithub/pando/internal/version"
-	"github.com/google/uuid"
 )
 
 type anthropicOptions struct {
@@ -64,103 +63,24 @@ type anthropicClient struct {
 
 type AnthropicClient ProviderClient
 
-// claudeInstallVersion detects the version of the locally installed claude
-// binary so that Pando can present the same User-Agent to the Anthropic API.
-// The result is cached after the first successful detection.
-var (
-	detectedClaudeVersion     string
-	detectedClaudeVersionOnce sync.Once
-)
-
 func isEnvTruthy(val string) bool {
 	val = strings.ToLower(strings.TrimSpace(val))
 	return val == "1" || val == "true" || val == "yes"
 }
 
-func claudeInstallVersion() string {
-	detectedClaudeVersionOnce.Do(func() {
-		// Allow explicit override via environment variable.
-		if v := strings.TrimSpace(os.Getenv("CLAUDE_CODE_VERSION")); v != "" {
-			detectedClaudeVersion = v
-			return
-		}
-
-		// Search common installation paths for the claude binary.
-		candidates := []string{}
-		if home, err := os.UserHomeDir(); err == nil {
-			candidates = append(candidates, home+"/.local/bin/claude")
-		}
-		candidates = append(candidates, "/usr/local/bin/claude", "/usr/bin/claude")
-		if p, err := exec.LookPath("claude"); err == nil {
-			candidates = append([]string{p}, candidates...)
-		}
-
-		for _, p := range candidates {
-			if _, err := os.Stat(p); err != nil {
-				continue
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			out, err := exec.CommandContext(ctx, p, "--version").Output()
-			cancel()
-			if err != nil {
-				continue
-			}
-			// Output is like "2.1.96 (Claude Code)" — take the first token.
-			if parts := strings.Fields(strings.TrimSpace(string(out))); len(parts) > 0 {
-				detectedClaudeVersion = parts[0]
-				return
-			}
-		}
-	})
-	if detectedClaudeVersion != "" {
-		return detectedClaudeVersion
-	}
-	return version.Version
+// pandoUserAgent identifies Pando itself to the Anthropic API. Pando must not
+// present itself as another client (such as Claude Code).
+func pandoUserAgent() string {
+	return fmt.Sprintf("pando/%s (%s; %s)", version.Version, runtime.GOOS, runtime.GOARCH)
 }
 
-func claudeCodeUserAgent() string {
-	userType := strings.TrimSpace(os.Getenv("USER_TYPE"))
-	if userType == "" {
-		userType = "external"
-	}
-
-	entrypoint := strings.TrimSpace(os.Getenv("CLAUDE_CODE_ENTRYPOINT"))
-	if entrypoint == "" {
-		entrypoint = "cli"
-	}
-
-	return fmt.Sprintf("claude-cli/%s (%s, %s)", claudeInstallVersion(), userType, entrypoint)
-}
-
-func claudeCodeSessionID() string {
-	if sessionID := strings.TrimSpace(os.Getenv("X_CLAUDE_CODE_SESSION_ID")); sessionID != "" {
-		return sessionID
-	}
-	return uuid.NewString()
-}
-
-func claudeCodeHeaders(betaHeader string) []option.RequestOption {
-	headers := []option.RequestOption{
+// anthropicHeaders returns the per-client headers sent with an API key: the
+// combined anthropic-beta header and Pando's own User-Agent.
+func anthropicHeaders(betaHeader string) []option.RequestOption {
+	return []option.RequestOption{
 		option.WithHeader("anthropic-beta", betaHeader),
-		option.WithHeader("User-Agent", claudeCodeUserAgent()),
-		option.WithHeader("x-app", "cli"),
-		option.WithHeader("X-Claude-Code-Session-Id", claudeCodeSessionID()),
+		option.WithHeader("User-Agent", pandoUserAgent()),
 	}
-
-	if clientApp := strings.TrimSpace(os.Getenv("CLAUDE_AGENT_SDK_CLIENT_APP")); clientApp != "" {
-		headers = append(headers, option.WithHeader("x-client-app", clientApp))
-	}
-	if containerID := strings.TrimSpace(os.Getenv("CLAUDE_CODE_CONTAINER_ID")); containerID != "" {
-		headers = append(headers, option.WithHeader("x-claude-remote-container-id", containerID))
-	}
-	if remoteSessionID := strings.TrimSpace(os.Getenv("CLAUDE_CODE_REMOTE_SESSION_ID")); remoteSessionID != "" {
-		headers = append(headers, option.WithHeader("x-claude-remote-session-id", remoteSessionID))
-	}
-	if additionalProtection := strings.TrimSpace(os.Getenv("CLAUDE_CODE_ADDITIONAL_PROTECTION")); additionalProtection == "1" || strings.EqualFold(additionalProtection, "true") {
-		headers = append(headers, option.WithHeader("x-anthropic-additional-protection", "true"))
-	}
-
-	return headers
 }
 
 // anthropicBaseBetaHeader returns the client-level anthropic-beta list for a
@@ -210,7 +130,7 @@ func newAnthropicClient(opts providerClientOptions) AnthropicClient {
 	if opts.apiKey != "" {
 		betaHeaderInUse = anthropicBetaHeader
 		anthropicClientOptions = append(anthropicClientOptions, option.WithAPIKey(opts.apiKey))
-		anthropicClientOptions = append(anthropicClientOptions, claudeCodeHeaders(anthropicBetaHeader)...)
+		anthropicClientOptions = append(anthropicClientOptions, anthropicHeaders(anthropicBetaHeader)...)
 	}
 	if anthropicOpts.useBedrock {
 		anthropicClientOptions = append(anthropicClientOptions, bedrock.WithLoadDefaultConfig(context.Background()))
