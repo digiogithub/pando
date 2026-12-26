@@ -51,6 +51,9 @@ type TokenUsage struct {
 	// Web search is billed per call on top of tokens (see ServerToolCost).
 	WebSearchRequests int64
 	WebFetchRequests  int64
+	// CostUSD is the request cost the provider reported itself (OpenRouter
+	// usage.cost); zero when it reported none.
+	CostUSD float64
 }
 
 type ProviderResponse struct {
@@ -217,7 +220,7 @@ func NewProvider(providerName models.ModelProvider, opts ...ProviderClientOption
 		clientOptions.openaiOptions = append(clientOptions.openaiOptions,
 			WithOpenAIBaseURL("https://openrouter.ai/api/v1"),
 			WithOpenAIExtraHeaders(map[string]string{
-				"HTTP-Referer": "github.com/digiogithub/pando",
+				"HTTP-Referer": "https://github.com/digiogithub/pando",
 				"X-Title":      "Pando",
 			}),
 		)
@@ -238,6 +241,9 @@ func NewProvider(providerName models.ModelProvider, opts ...ProviderClientOption
 			clientOptions.openaiOptions,
 			models.ResolveLlamaCppBaseURL(""),
 		)
+		// Reasoning templates without a reasoning parser leave <think> tags
+		// in content; the parser is a no-op when there are none.
+		clientOptions.openaiOptions = append(clientOptions.openaiOptions, WithThinkTagParsing())
 		return wrapInstrumented(&baseProvider[OpenAIClient]{
 			options: clientOptions,
 			client:  newOpenAIClient(clientOptions),
@@ -245,6 +251,7 @@ func NewProvider(providerName models.ModelProvider, opts ...ProviderClientOption
 	case models.ProviderLocal:
 		clientOptions.openaiOptions = append(clientOptions.openaiOptions,
 			WithOpenAIBaseURL(os.Getenv("LOCAL_ENDPOINT")),
+			WithThinkTagParsing(),
 		)
 		return wrapInstrumented(&baseProvider[OpenAIClient]{
 			options: clientOptions,
@@ -253,6 +260,9 @@ func NewProvider(providerName models.ModelProvider, opts ...ProviderClientOption
 	case models.ProviderOpenAICompatible:
 		// openai-compatible endpoints use the standard OpenAI client with a custom base URL.
 		// BaseURL and ExtraHeaders must be set via WithOpenAIOptions before calling NewProvider.
+		// Many gateways serve reasoning models that inline <think> tags in
+		// content; the parser is a no-op when there are none.
+		clientOptions.openaiOptions = append(clientOptions.openaiOptions, WithThinkTagParsing())
 		return wrapInstrumented(&baseProvider[OpenAIClient]{
 			options: clientOptions,
 			client:  newOpenAIClient(clientOptions),

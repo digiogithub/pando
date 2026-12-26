@@ -60,14 +60,16 @@ type openaiClient struct {
 type OpenAIClient ProviderClient
 
 func newOpenAIClient(opts providerClientOptions) OpenAIClient {
-	openaiOpts := openaiOptions{
-		reasoningEffort: "medium",
-	}
+	// No default effort: reasoning_effort is only sent when the caller chose
+	// one and the model accepts it (see reasoningEffortParam).
+	openaiOpts := openaiOptions{}
 	for _, o := range opts.openaiOptions {
 		o(&openaiOpts)
 	}
 
-	openaiClientOptions := []option.RequestOption{}
+	// Pando's retry loop (retry.go) is the only retry layer; the SDK's own
+	// retries would multiply every attempt by three.
+	openaiClientOptions := []option.RequestOption{option.WithMaxRetries(0)}
 	if opts.apiKey != "" {
 		openaiClientOptions = append(openaiClientOptions, option.WithAPIKey(opts.apiKey))
 	}
@@ -108,26 +110,54 @@ func newOpenAIClient(opts providerClientOptions) OpenAIClient {
 	if cfg := config.Get(); cfg != nil && cfg.Debug {
 		logging.Debug("Creating OpenAI client", "model", opts.model.APIModel, "baseURL", openaiOpts.baseURL)
 	}
+	responsesEligible := openaiResponsesEligible(opts, openaiOpts)
+	if responsesEligible && opts.model.CanReason && openaiOpts.reasoningEffort == "" {
+		// The Responses API request always names an effort for reasoning
+		// models; use the model's own default when the caller set none.
+		openaiOpts.reasoningEffort = models.DefaultReasoningEffort(opts.model)
+	}
 	return &openaiClient{
 		providerOptions:   opts,
 		options:           openaiOpts,
 		client:            client,
-		responsesEligible: openaiResponsesEligible(opts, openaiOpts),
+		responsesEligible: responsesEligible,
 	}
 }
 
 func (o *openaiClient) convertMessages(messages []message.Message) (openaiMessages []openai.ChatCompletionMessageParamUnion) {
 	serverIDs := serverToolCallIDs(messages)
+	cacheControl := o.openRouterCacheControl()
 	// Add system message first
 	if o.providerOptions.systemMessage != "" {
-		openaiMessages = append(openaiMessages, openai.SystemMessage(o.providerOptions.systemMessage))
+		if cacheControl {
+			part := openai.ChatCompletionContentPartTextParam{Text: o.providerOptions.systemMessage}
+			part.WithExtraFields(ephemeralCacheControl())
+			openaiMessages = append(openaiMessages, openai.SystemMessage([]openai.ChatCompletionContentPartTextParam{part}))
+		} else {
+			openaiMessages = append(openaiMessages, openai.SystemMessage(o.providerOptions.systemMessage))
+		}
 	}
 
-	for _, msg := range messages {
+	lastUser := -1
+	if cacheControl {
+		for i := len(messages) - 1; i >= 0; i-- {
+			if messages[i].Role == message.User {
+				lastUser = i
+				break
+			}
+		}
+	}
+
+	for i, msg := range messages {
 		switch msg.Role {
 		case message.User:
 			var content []openai.ChatCompletionContentPartUnionParam
 			textBlock := openai.ChatCompletionContentPartTextParam{Text: msg.Content().String()}
+			if i == lastUser {
+				// Second breakpoint: everything up to the newest user turn
+				// is reused by the next request of the agent loop.
+				textBlock.WithExtraFields(ephemeralCacheControl())
+			}
 			content = append(content, openai.ChatCompletionContentPartUnionParam{OfText: &textBlock})
 			for _, binaryContent := range msg.BinaryContent() {
 				imageURL := openai.ChatCompletionContentPartImageImageURLParam{URL: binaryContent.String(models.ProviderOpenAI)}
@@ -147,21 +177,8 @@ func (o *openaiClient) convertMessages(messages []message.Message) (openaiMessag
 			// with providers like Ollama that require a non-nil content field.
 			contentStr := msg.Content().String()
 
-			thinking := msg.ReasoningContent().Thinking
-			if thinking != "" {
-				if o.options.parseThinkTags {
-					// For providers using <think> tags (Ollama), re-inject the thinking
-					// into the content field so multi-turn history preserves the
-					// model's reasoning context exactly as it was generated.
-					contentStr = "<think>" + thinking + "</think>" + contentStr
-				} else {
-					// For providers that use a separate reasoning_content field
-					// (e.g. SiliconFlow via OpenRouter), pass it back as an extra field.
-					// Without this, multi-turn conversations with thinking models return a 400 error.
-					assistantMsg.WithExtraFields(map[string]any{
-						"reasoning_content": thinking,
-					})
-				}
+			if extra := o.reasoningReplayFields(msg); len(extra) > 0 {
+				assistantMsg.WithExtraFields(extra)
 			}
 
 			assistantMsg.Content = openai.ChatCompletionAssistantMessageParamContentUnion{
@@ -272,26 +289,91 @@ func (o *openaiClient) preparedParams(messages []openai.ChatCompletionMessagePar
 
 	if o.providerOptions.model.CanReason == true {
 		params.MaxCompletionTokens = openai.Int(o.providerOptions.maxTokens)
-		// clampReasoningEffort has already validated the value, so pass it
-		// through verbatim (including none/minimal/xhigh, which the SDK models
-		// as a plain string enum).
-		params.ReasoningEffort = shared.ReasoningEffort(o.options.reasoningEffort)
+		if effort := o.reasoningEffortParam(); effort != "" {
+			// clampReasoningEffort has already validated the value, so pass
+			// it through verbatim (including none/minimal/xhigh/default,
+			// which the SDK models as a plain string enum).
+			params.ReasoningEffort = shared.ReasoningEffort(effort)
+		}
 	} else {
 		params.MaxTokens = openai.Int(o.providerOptions.maxTokens)
 	}
 
-	// For providers that route thinking via the Ollama "reasoning" field,
-	// explicitly request thinking output so the model activates its reasoning mode.
-	if o.options.parseThinkTags {
-		params.WithExtraFields(map[string]any{"think": true})
+	extra := map[string]any{}
+	if o.providerOptions.model.Provider == models.ProviderOpenRouter {
+		// Report the request cost in usage (usage.cost).
+		extra["usage"] = map[string]any{"include": true}
+		if len(tools) > 0 {
+			// Route only to upstream providers that honour every request
+			// parameter, tools included; otherwise OpenRouter may pick one
+			// that silently drops them.
+			extra["provider"] = map[string]any{"require_parameters": true}
+		}
+	}
+	if len(extra) > 0 {
+		params.WithExtraFields(extra)
 	}
 
 	return params
 }
 
+// reasoningEffortParam is the reasoning_effort value to send, or "" to omit
+// the parameter: when no effort was chosen, or when the model does not take
+// one (xAI grok-4 family, most Groq models), where sending it is a 400.
+func (o *openaiClient) reasoningEffortParam() string {
+	effort := o.options.reasoningEffort
+	if effort == "" {
+		return ""
+	}
+	model := o.providerOptions.model
+	if !models.ReasoningEffortParamSupported(model) {
+		return ""
+	}
+	if efforts := models.ReasoningEffortsFor(model); len(efforts) > 0 {
+		if normalized := models.NormalizeReasoningEffort(model, effort); normalized != "" {
+			return normalized
+		}
+		// A value the model does not list (an account-wide setting applied
+		// to a different model): fall back to the model's own default.
+		return models.DefaultReasoningEffort(model)
+	}
+	return effort
+}
+
+// requestOptions returns per-request options: xAI routes requests that share
+// x-grok-conv-id to the same server, which keeps its prompt cache warm.
+func (o *openaiClient) requestOptions(ctx context.Context) []option.RequestOption {
+	if o.providerOptions.model.Provider != models.ProviderXAI {
+		return nil
+	}
+	sid, _ := ctx.Value(tools.SessionIDContextKey).(string)
+	if sid = strings.TrimSpace(sid); sid == "" {
+		return nil
+	}
+	return []option.RequestOption{option.WithHeader("x-grok-conv-id", sid)}
+}
+
+// resolveToolCalls applies the finish-reason rules shared with Copilot: a
+// response cut by max_tokens loses the tool calls whose JSON arguments were
+// truncated (repairing and executing them would write truncated files), calls
+// without ID or name are dropped, and the turn only becomes ToolUse when
+// complete calls remain. Otherwise the max_tokens finish is kept so the agent
+// can continue the answer.
+func resolveToolCalls(toolCalls []message.ToolCall, finishReason message.FinishReason) ([]message.ToolCall, message.FinishReason) {
+	if finishReason == message.FinishReasonMaxTokens {
+		toolCalls = dropTruncatedToolCalls(toolCalls)
+	}
+	toolCalls = dropIncompleteToolCalls(toolCalls)
+	if len(toolCalls) > 0 {
+		finishReason = message.FinishReasonToolUse
+	}
+	return toolCalls, finishReason
+}
+
 func (o *openaiClient) sendChat(ctx context.Context, messages []message.Message, tools []tools.BaseTool) (response *ProviderResponse, err error) {
 	params := o.preparedParams(o.convertMessages(messages), o.convertTools(tools))
 	applyChatResponseFormat(ctx, &params)
+	reqOpts := o.requestOptions(ctx)
 	cfg := config.Get()
 	if cfg.Debug {
 		jsonData, _ := json.Marshal(params)
@@ -303,16 +385,13 @@ func (o *openaiClient) sendChat(ctx context.Context, messages []message.Message,
 		openaiResponse, err := o.client.Chat.Completions.New(
 			ctx,
 			params,
+			reqOpts...,
 		)
 		// If there is an error we are going to see if we can retry the call
 		if err != nil {
-			retry, after, retryErr := o.shouldRetry(attempts, err)
-			if retryErr != nil {
-				return nil, retryErr
-			}
+			retry, after, retryErr := o.retryDecision(attempts, err, true)
 			if retry {
-				logging.WarnPersist(fmt.Sprintf("Retrying due to rate limit... attempt %d of %d", attempts, o.providerOptions.retryLimit()), logging.PersistTimeArg, time.Millisecond*time.Duration(after+100))
-				notify.Warn(notify.SourceLLMProvider, fmt.Sprintf("Retrying due to rate limit... attempt %d of %d", attempts, o.providerOptions.retryLimit()), 10*time.Second)
+				o.warnRetry(attempts, after)
 				select {
 				case <-ctx.Done():
 					return nil, ctx.Err()
@@ -346,11 +425,11 @@ func (o *openaiClient) sendChat(ctx context.Context, messages []message.Message,
 			content = filterImageTags(content)
 		}
 
-		toolCalls := o.toolCalls(*openaiResponse)
-		finishReason := o.finishReason(string(openaiResponse.Choices[0].FinishReason))
-
-		if len(toolCalls) > 0 {
-			finishReason = message.FinishReasonToolUse
+		toolCalls, finishReason := resolveToolCalls(o.toolCalls(*openaiResponse),
+			o.finishReason(string(openaiResponse.Choices[0].FinishReason)))
+		if o.providerOptions.model.Provider == models.ProviderOpenRouter {
+			details := reasoningDetailsFromMessage(openaiResponse.Choices[0].Message.RawJSON())
+			attachReasoningDetails(toolCalls, o.providerOptions.model.APIModel, details)
 		}
 
 		if cfg := config.Get(); cfg != nil && cfg.Debug {
@@ -365,12 +444,19 @@ func (o *openaiClient) sendChat(ctx context.Context, messages []message.Message,
 	}
 }
 
+func (o *openaiClient) warnRetry(attempts int, afterMs int64) {
+	msg := fmt.Sprintf("Retrying after a transient provider error... attempt %d of %d", attempts, o.providerOptions.retryLimit())
+	logging.WarnPersist(msg, logging.PersistTimeArg, time.Millisecond*time.Duration(afterMs+100))
+	notify.Warn(notify.SourceLLMProvider, msg, 10*time.Second)
+}
+
 func (o *openaiClient) streamChat(ctx context.Context, messages []message.Message, tools []tools.BaseTool) <-chan ProviderEvent {
 	params := o.preparedParams(o.convertMessages(messages), o.convertTools(tools))
 	applyChatResponseFormat(ctx, &params)
 	params.StreamOptions = openai.ChatCompletionStreamOptionsParam{
 		IncludeUsage: openai.Bool(true),
 	}
+	reqOpts := o.requestOptions(ctx)
 
 	cfg := config.Get()
 	if cfg.Debug {
@@ -392,6 +478,14 @@ func (o *openaiClient) streamChat(ctx context.Context, messages []message.Messag
 				close(eventChan)
 			}
 		}()
+		// emitted turns true once any delta reached the caller. From then on
+		// the request is never retried: a new request would stream the same
+		// text again and the UI would show it twice.
+		emitted := false
+		emit := func(ev ProviderEvent) {
+			emitted = true
+			eventChan <- ev
+		}
 		for {
 			attempts++
 			if cfg.Debug {
@@ -400,11 +494,14 @@ func (o *openaiClient) streamChat(ctx context.Context, messages []message.Messag
 			openaiStream := o.client.Chat.Completions.NewStreaming(
 				ctx,
 				params,
+				reqOpts...,
 			)
 
 			acc := openai.ChatCompletionAccumulator{}
 			currentContent := ""
 			toolCalls := make([]message.ToolCall, 0)
+			var details reasoningDetailsAccumulator
+			usageRaw := ""
 
 			var thinkParser *thinkTagParser
 			if o.options.parseThinkTags {
@@ -414,38 +511,42 @@ func (o *openaiClient) streamChat(ctx context.Context, messages []message.Messag
 			for openaiStream.Next() {
 				chunk := openaiStream.Current()
 				acc.AddChunk(chunk)
+				if raw := chunk.Usage.RawJSON(); raw != "" {
+					usageRaw = raw
+				}
 
 				for _, choice := range chunk.Choices {
 					if choice.Delta.Content != "" {
 						if thinkParser != nil {
 							thinking, regular := thinkParser.feed(choice.Delta.Content)
 							if thinking != "" {
-								eventChan <- ProviderEvent{
+								emit(ProviderEvent{
 									Type:     EventThinkingDelta,
 									Thinking: thinking,
-								}
+								})
 							}
 							regular = filterImageTags(regular)
 							if regular != "" {
-								eventChan <- ProviderEvent{
+								emit(ProviderEvent{
 									Type:    EventContentDelta,
 									Content: regular,
-								}
+								})
 								currentContent += regular
 							}
 						} else {
-							eventChan <- ProviderEvent{
+							emit(ProviderEvent{
 								Type:    EventContentDelta,
 								Content: choice.Delta.Content,
-							}
+							})
 							currentContent += choice.Delta.Content
 						}
 					}
-					// Capture "reasoning" (Ollama) and "reasoning_content" (SiliconFlow/OpenRouter)
-					// from the raw delta JSON. Both providers route thinking tokens to a
-					// dedicated field rather than embedding <think> tags in content.
-					// Parsing RawJSON() directly is more reliable than ExtraFields because
-					// it doesn't depend on the SDK's reflection-based unmarshalling.
+					// Capture "reasoning" (Ollama, Groq, OpenRouter) and
+					// "reasoning_content" (DeepSeek, SiliconFlow, xAI) from
+					// the raw delta JSON, plus OpenRouter's structured
+					// reasoning_details. Parsing RawJSON() directly is more
+					// reliable than ExtraFields because it doesn't depend on
+					// the SDK's reflection-based unmarshalling.
 					if rawDelta := choice.Delta.RawJSON(); rawDelta != "" {
 						var deltaMap map[string]json.RawMessage
 						if err := json.Unmarshal([]byte(rawDelta), &deltaMap); err == nil {
@@ -453,13 +554,15 @@ func (o *openaiClient) streamChat(ctx context.Context, messages []message.Messag
 								if rcRaw, ok := deltaMap[fieldName]; ok {
 									var rcStr string
 									if err := json.Unmarshal(rcRaw, &rcStr); err == nil && rcStr != "" {
-										logging.Debug("Thinking token received", "field", fieldName, "len", len(rcStr))
-										eventChan <- ProviderEvent{
+										emit(ProviderEvent{
 											Type:     EventThinkingDelta,
 											Thinking: rcStr,
-										}
+										})
 									}
 								}
+							}
+							if rd, ok := deltaMap["reasoning_details"]; ok {
+								details.add(rd)
 							}
 						}
 					}
@@ -470,17 +573,21 @@ func (o *openaiClient) streamChat(ctx context.Context, messages []message.Messag
 			if thinkParser != nil {
 				thinking, regular := thinkParser.flush()
 				if thinking != "" {
-					eventChan <- ProviderEvent{Type: EventThinkingDelta, Thinking: thinking}
+					emit(ProviderEvent{Type: EventThinkingDelta, Thinking: thinking})
 				}
 				regular = filterImageTags(regular)
 				if regular != "" {
-					eventChan <- ProviderEvent{Type: EventContentDelta, Content: regular}
+					emit(ProviderEvent{Type: EventContentDelta, Content: regular})
 					currentContent += regular
 				}
 			}
 
 			err := openaiStream.Err()
 			if err == nil || errors.Is(err, io.EOF) {
+				usage := o.usage(acc.ChatCompletion)
+				if cost, ok := usageCost(usageRaw); ok {
+					usage.CostUSD = cost
+				}
 				// Stream completed successfully.
 				// Guard against empty choices (e.g. Ollama returning zero tokens when
 				// the model is overloaded or cannot handle the request).
@@ -489,18 +596,19 @@ func (o *openaiClient) streamChat(ctx context.Context, messages []message.Messag
 					eventChan <- ProviderEvent{Type: EventComplete, Response: &ProviderResponse{
 						Content:      currentContent,
 						ToolCalls:    toolCalls,
-						Usage:        o.usage(acc.ChatCompletion),
+						Usage:        usage,
 						FinishReason: message.FinishReasonUnknown,
 					}}
 					close(eventChan)
 					return
 				}
-				finishReason := o.finishReason(string(acc.ChatCompletion.Choices[0].FinishReason))
 				if len(acc.ChatCompletion.Choices[0].Message.ToolCalls) > 0 {
 					toolCalls = append(toolCalls, o.toolCalls(acc.ChatCompletion)...)
 				}
-				if len(toolCalls) > 0 {
-					finishReason = message.FinishReasonToolUse
+				toolCalls, finishReason := resolveToolCalls(toolCalls,
+					o.finishReason(string(acc.ChatCompletion.Choices[0].FinishReason)))
+				if o.providerOptions.model.Provider == models.ProviderOpenRouter {
+					attachReasoningDetails(toolCalls, o.providerOptions.model.APIModel, details.json())
 				}
 
 				if cfg.Debug {
@@ -511,7 +619,7 @@ func (o *openaiClient) streamChat(ctx context.Context, messages []message.Messag
 					Response: &ProviderResponse{
 						Content:      currentContent,
 						ToolCalls:    toolCalls,
-						Usage:        o.usage(acc.ChatCompletion),
+						Usage:        usage,
 						FinishReason: finishReason,
 					},
 				}
@@ -519,29 +627,24 @@ func (o *openaiClient) streamChat(ctx context.Context, messages []message.Messag
 				return
 			}
 
-			// If there is an error we are going to see if we can retry the call
-			retry, after, retryErr := o.shouldRetry(attempts, err)
-			if retryErr != nil {
-				eventChan <- ProviderEvent{Type: EventError, Error: retryErr}
-				close(eventChan)
-				return
-			}
+			// If there is an error we are going to see if we can retry the
+			// call; only while nothing was emitted (see emitted above).
+			retry, after, retryErr := o.retryDecision(attempts, err, !emitted)
 			if retry {
-				logging.WarnPersist(fmt.Sprintf("Retrying due to rate limit... attempt %d of %d", attempts, o.providerOptions.retryLimit()), logging.PersistTimeArg, time.Millisecond*time.Duration(after+100))
-				notify.Warn(notify.SourceLLMProvider, fmt.Sprintf("Retrying due to rate limit... attempt %d of %d", attempts, o.providerOptions.retryLimit()), 10*time.Second)
+				o.warnRetry(attempts, after)
 				select {
 				case <-ctx.Done():
-					// context cancelled
-					if ctx.Err() == nil {
-						eventChan <- ProviderEvent{Type: EventError, Error: ctx.Err()}
-					}
+					eventChan <- ProviderEvent{Type: EventError, Error: ctx.Err()}
 					close(eventChan)
 					return
 				case <-time.After(time.Duration(after) * time.Millisecond):
 					continue
 				}
 			}
-			if retryErr != nil {
+			if retryErr == nil {
+				retryErr = err
+			}
+			if ctx.Err() == nil {
 				notify.Error(notify.SourceLLMProvider, retryErr.Error())
 			}
 			eventChan <- ProviderEvent{Type: EventError, Error: retryErr}
@@ -553,40 +656,38 @@ func (o *openaiClient) streamChat(ctx context.Context, messages []message.Messag
 	return eventChan
 }
 
+// shouldRetry is the retry decision for requests whose failure cannot have
+// emitted anything (HTTP status errors, connection set-up). It is shared with
+// the Responses API path, which tracks emission itself.
 func (o *openaiClient) shouldRetry(attempts int, err error) (bool, int64, error) {
+	return o.retryDecision(attempts, err, false)
+}
+
+// retryDecision applies the shared retry policy (retry.go). streamSafe is
+// true when nothing reached the caller yet, so mid-stream failures (reset
+// connections, SSE error events) may be retried as well.
+func (o *openaiClient) retryDecision(attempts int, err error, streamSafe bool) (bool, int64, error) {
+	r := retryRequest{
+		attempts:   attempts,
+		limit:      o.providerOptions.retryLimit(),
+		err:        err,
+		streamSafe: streamSafe,
+	}
 	var apierr *openai.Error
-	if !errors.As(err, &apierr) {
-		return false, 0, err
-	}
-
-	if apierr.StatusCode == 413 {
-		return false, 0, fmt.Errorf("request too large: the conversation context exceeds the model's token limit. Try starting a new session or switching to a model with a larger context window. Details: %s", apierr.Message)
-	}
-
-	if apierr.StatusCode != 429 && apierr.StatusCode != 500 {
-		return false, 0, err
-	}
-
-	if cfg := config.Get(); cfg != nil && cfg.Debug {
-		logging.Debug("OpenAI retry evaluation", "attempts", attempts, "statusCode", apierr.StatusCode)
-	}
-
-	if attempts > o.providerOptions.retryLimit() {
-		return false, 0, fmt.Errorf("maximum retry attempts reached for rate limit: %d retries", o.providerOptions.retryLimit())
-	}
-
-	retryMs := 0
-	retryAfterValues := apierr.Response.Header.Values("Retry-After")
-
-	backoffMs := 2000 * (1 << (attempts - 1))
-	jitterMs := int(float64(backoffMs) * 0.2)
-	retryMs = backoffMs + jitterMs
-	if len(retryAfterValues) > 0 {
-		if _, err := fmt.Sscanf(retryAfterValues[0], "%d", &retryMs); err == nil {
-			retryMs = retryMs * 1000
+	if errors.As(err, &apierr) && apierr != nil {
+		if apierr.StatusCode == 413 {
+			return false, 0, fmt.Errorf("request too large: the conversation context exceeds the model's token limit. Try starting a new session or switching to a model with a larger context window. Details: %s", apierr.Message)
+		}
+		r.status = apierr.StatusCode
+		if apierr.Response != nil {
+			r.header = apierr.Response.Header
 		}
 	}
-	return true, int64(retryMs), nil
+	if cfg := config.Get(); cfg != nil && cfg.Debug {
+		logging.Debug("OpenAI retry evaluation", "attempts", attempts, "statusCode", r.status, "streamSafe", streamSafe)
+	}
+	retry, wait, rerr := decideRetry(r, retryExhaustedError(r.limit))
+	return retry, wait.Milliseconds(), rerr
 }
 
 func (o *openaiClient) toolCalls(completion openai.ChatCompletion) []message.ToolCall {
@@ -612,13 +713,17 @@ func (o *openaiClient) usage(completion openai.ChatCompletion) TokenUsage {
 	cachedTokens := completion.Usage.PromptTokensDetails.CachedTokens
 	inputTokens := completion.Usage.PromptTokens - cachedTokens
 
-	return TokenUsage{
+	usage := TokenUsage{
 		InputTokens:         inputTokens,
 		OutputTokens:        completion.Usage.CompletionTokens,
 		CacheCreationTokens: 0, // OpenAI doesn't provide this directly
 		CacheReadTokens:     cachedTokens,
 		ReasoningTokens:     completion.Usage.CompletionTokensDetails.ReasoningTokens,
 	}
+	if cost, ok := usageCost(completion.Usage.RawJSON()); ok {
+		usage.CostUSD = cost
+	}
+	return usage
 }
 
 func WithOpenAIBaseURL(baseURL string) OpenAIOption {
@@ -671,7 +776,7 @@ func WithThinkTagParsing() OpenAIOption {
 
 func WithReasoningEffort(effort string) OpenAIOption {
 	return func(options *openaiOptions) {
-		options.reasoningEffort = clampReasoningEffort(effort)
+		options.reasoningEffort = clampOpenAIReasoningEffort(effort)
 	}
 }
 
@@ -679,7 +784,7 @@ func WithReasoningEffort(effort string) OpenAIOption {
 // expose (none/minimal/low/medium/high/xhigh/max; GPT-6 adds "max") and falls
 // back to "medium" only for a value outside that set. The agent layer has
 // already resolved a valid, model-specific value, so this is a last-resort
-// safety net, not a per-model filter.
+// safety net, not a per-model filter. Copilot uses it as is.
 func clampReasoningEffort(effort string) string {
 	switch effort {
 	case "none", "minimal", "low", "medium", "high", "xhigh", "max":
@@ -690,4 +795,21 @@ func clampReasoningEffort(effort string) string {
 		logging.Warn("Invalid reasoning effort, using default: medium")
 		return "medium"
 	}
+}
+
+// clampOpenAIReasoningEffort is the OpenAI-client variant: it also accepts
+// "default" (Groq qwen3), and an empty or unknown value yields "", which
+// omits reasoning_effort so the provider applies its own default.
+func clampOpenAIReasoningEffort(effort string) string {
+	effort = strings.ToLower(strings.TrimSpace(effort))
+	switch effort {
+	case "":
+		return ""
+	case "default":
+		return effort
+	}
+	if clampReasoningEffort(effort) == effort {
+		return effort
+	}
+	return ""
 }

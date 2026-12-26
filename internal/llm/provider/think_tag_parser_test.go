@@ -4,45 +4,35 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/digiogithub/pando/internal/llm/models"
 	"github.com/digiogithub/pando/internal/message"
 	"github.com/openai/openai-go"
 )
 
-// TestConvertMessagesReInjectsThinkTags verifies that for Ollama (parseThinkTags=true),
-// the thinking content is re-injected as <think>...</think> in the assistant message
-// so multi-turn conversations preserve the model's reasoning context.
-func TestConvertMessagesReInjectsThinkTags(t *testing.T) {
+// TestConvertMessagesDoesNotReplayThinkTags verifies that for <think>-tag
+// providers (Ollama, parseThinkTags=true) the thinking is not replayed: it
+// only costs context and the model does not need it.
+func TestConvertMessagesDoesNotReplayThinkTags(t *testing.T) {
 	client := &openaiClient{
-		options: openaiOptions{parseThinkTags: true},
-		client:  openai.NewClient(),
-		providerOptions: providerClientOptions{systemMessage: "sys"},
+		options:         openaiOptions{parseThinkTags: true},
+		client:          openai.NewClient(),
+		providerOptions: providerClientOptions{systemMessage: "sys", model: models.Model{Provider: models.ProviderOllama}},
 	}
 
-	// Build a prior assistant message that has both thinking and content.
 	assistantMsg := message.Message{Role: message.Assistant}
 	assistantMsg.AppendReasoningContent("I need to think about this carefully.")
 	assistantMsg.AppendContent("The answer is 42.")
 
 	msgs := client.convertMessages([]message.Message{assistantMsg})
-
-	// messages[0] is the system message; messages[1] is assistant.
-	if len(msgs) < 2 {
-		t.Fatalf("expected at least 2 messages, got %d", len(msgs))
+	if len(msgs) < 2 || msgs[1].OfAssistant == nil {
+		t.Fatalf("unexpected messages: %+v", msgs)
 	}
-	assistantParam := msgs[1]
-	if assistantParam.OfAssistant == nil {
-		t.Fatal("second message is not an assistant message")
+	content := msgs[1].OfAssistant.Content.OfString.Value
+	if content != "The answer is 42." {
+		t.Errorf("content = %q, want the answer only", content)
 	}
-
-	content := assistantParam.OfAssistant.Content.OfString.Value
-	if !strings.HasPrefix(content, "<think>") {
-		t.Errorf("expected content to start with <think>, got: %q", content)
-	}
-	if !strings.Contains(content, "I need to think about this carefully.") {
-		t.Errorf("expected thinking content in message, got: %q", content)
-	}
-	if !strings.HasSuffix(content, "The answer is 42.") {
-		t.Errorf("expected answer after </think>, got: %q", content)
+	if extras := msgs[1].OfAssistant.GetExtraFields(); len(extras) != 0 {
+		t.Errorf("no reasoning field expected for Ollama, got %v", extras)
 	}
 }
 
@@ -50,8 +40,8 @@ func TestConvertMessagesReInjectsThinkTags(t *testing.T) {
 // (e.g. SiliconFlow/OpenRouter), thinking is passed as reasoning_content extra field.
 func TestConvertMessagesReasoningContentField(t *testing.T) {
 	client := &openaiClient{
-		options: openaiOptions{parseThinkTags: false},
-		client:  openai.NewClient(),
+		options:         openaiOptions{parseThinkTags: false},
+		client:          openai.NewClient(),
 		providerOptions: providerClientOptions{systemMessage: "sys"},
 	}
 
@@ -207,9 +197,9 @@ func TestThinkTagParser_OllamaStreamingPattern(t *testing.T) {
 
 func TestExtractThinkTags(t *testing.T) {
 	cases := []struct {
-		input           string
-		wantThinking    string
-		wantContent     string
+		input        string
+		wantThinking string
+		wantContent  string
 	}{
 		{
 			input:        "<think>I need to reason about this</think>The answer is 42.",

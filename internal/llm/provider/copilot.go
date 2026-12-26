@@ -108,6 +108,8 @@ func resolveCopilotAccess(token, enterpriseURL, configuredBaseURL string) (strin
 
 func newCopilotOpenAIClient(accessToken, baseURL string, headers map[string]string) openai.Client {
 	options := []option.RequestOption{
+		// Pando's retry loop (retry.go) is the only retry layer.
+		option.WithMaxRetries(0),
 		option.WithBaseURL(baseURL),
 		option.WithAPIKey(accessToken),
 		option.WithMiddleware(sseNormalizeMimeMiddleware),
@@ -500,12 +502,10 @@ func (c *copilotClient) send(ctx context.Context, messages []message.Message, to
 			params,
 		)
 
-		// If there is an error we are going to see if we can retry the call
+		// If there is an error we are going to see if we can retry the call.
+		// Nothing was streamed, so transient network failures retry too.
 		if err != nil {
-			retry, after, retryErr := c.shouldRetry(attempts, err)
-			if retryErr != nil {
-				return nil, retryErr
-			}
+			retry, after, retryErr := c.retryDecision(attempts, err, true)
 			if retry {
 				logging.WarnPersist(fmt.Sprintf("Retrying due to rate limit... attempt %d of %d", attempts, c.providerOptions.retryLimit()), logging.PersistTimeArg, time.Millisecond*time.Duration(after+100))
 				notify.Warn(notify.SourceLLMProvider, fmt.Sprintf("Retrying due to rate limit... attempt %d of %d", attempts, c.providerOptions.retryLimit()), 10*time.Second)
@@ -1194,50 +1194,48 @@ func (c *copilotClient) streamWithResponsesAPI(ctx context.Context, msgs []messa
 	return eventChan
 }
 
+// shouldRetry is the retry decision for failures that cannot have emitted
+// anything (HTTP status errors, connection set-up).
 func (c *copilotClient) shouldRetry(attempts int, err error) (bool, int64, error) {
+	return c.retryDecision(attempts, err, false)
+}
+
+// retryDecision applies the shared retry policy (retry.go) plus Copilot's
+// credential reload on 401. streamSafe is true when nothing reached the
+// caller yet, so mid-stream failures may be retried as well.
+func (c *copilotClient) retryDecision(attempts int, err error, streamSafe bool) (bool, int64, error) {
+	r := retryRequest{
+		attempts:   attempts,
+		limit:      c.providerOptions.retryLimit(),
+		err:        err,
+		streamSafe: streamSafe,
+	}
 	var apierr *openai.Error
-	if !errors.As(err, &apierr) {
-		return false, 0, err
-	}
-
-	// Check for token expiration (401 Unauthorized)
-	if apierr.StatusCode == 401 {
-		if c.reloadCredentials() {
-			logging.Info("Reloaded GitHub Copilot credentials from the latest login state")
-			return true, 1000, nil
+	if errors.As(err, &apierr) && apierr != nil {
+		// Check for token expiration (401 Unauthorized)
+		if apierr.StatusCode == 401 {
+			if c.reloadCredentials() {
+				logging.Info("Reloaded GitHub Copilot credentials from the latest login state")
+				return true, 1000, nil
+			}
+			return false, 0, fmt.Errorf("authentication failed: %w. Run `pando auth copilot login`", err)
 		}
-		return false, 0, fmt.Errorf("authentication failed: %w. Run `pando auth copilot login`", err)
-	}
-	logging.Debug("Copilot API Error", "status", apierr.StatusCode, "headers", apierr.Response.Header, "body", apierr.RawJSON())
-
-	if apierr.StatusCode != 429 && apierr.StatusCode != 500 {
-		return false, 0, err
-	}
-
-	if apierr.StatusCode == 500 {
-		logging.Warn("Copilot API returned 500 error, retrying", "error", err)
+		r.status = apierr.StatusCode
+		if apierr.Response != nil {
+			r.header = apierr.Response.Header
+			logging.Debug("Copilot API Error", "status", apierr.StatusCode, "headers", apierr.Response.Header, "body", apierr.RawJSON())
+		}
+		if apierr.StatusCode >= 500 {
+			logging.Warn("Copilot API returned a server error, retrying", "status", apierr.StatusCode, "error", err)
+		}
 	}
 
 	if cfg := config.Get(); cfg != nil && cfg.Debug {
-		logging.Debug("Copilot retry evaluation", "attempts", attempts, "statusCode", apierr.StatusCode)
+		logging.Debug("Copilot retry evaluation", "attempts", attempts, "statusCode", r.status, "streamSafe", streamSafe)
 	}
 
-	if attempts > c.providerOptions.retryLimit() {
-		return false, 0, fmt.Errorf("maximum retry attempts reached for rate limit: %d retries", c.providerOptions.retryLimit())
-	}
-
-	retryMs := 0
-	retryAfterValues := apierr.Response.Header.Values("Retry-After")
-
-	backoffMs := 2000 * (1 << (attempts - 1))
-	jitterMs := int(float64(backoffMs) * 0.2)
-	retryMs = backoffMs + jitterMs
-	if len(retryAfterValues) > 0 {
-		if _, err := fmt.Sscanf(retryAfterValues[0], "%d", &retryMs); err == nil {
-			retryMs = retryMs * 1000
-		}
-	}
-	return true, int64(retryMs), nil
+	retry, wait, rerr := decideRetry(r, retryExhaustedError(r.limit))
+	return retry, wait.Milliseconds(), rerr
 }
 
 func (c *copilotClient) toolCalls(completion openai.ChatCompletion) []message.ToolCall {

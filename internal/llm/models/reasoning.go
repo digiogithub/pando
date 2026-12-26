@@ -50,17 +50,21 @@ var (
 // catalog) is authoritative; otherwise a per-provider/family fallback table is
 // consulted. It returns nil when the model's effort set is unknown.
 func ReasoningEffortsFor(model Model) []string {
+	id := reasoningEffortID(model)
+	// xAI and Groq document per-model effort sets that differ from the
+	// OpenAI-style defaults (and some models reject the parameter outright);
+	// the provider docs win over the catalog for the models they cover.
+	if efforts, known := gatewayReasoningEfforts(model.Provider, id); known {
+		return cloneEfforts(efforts)
+	}
 	if len(model.ReasoningEfforts) > 0 {
 		return model.ReasoningEfforts
 	}
-	id := reasoningEffortID(model)
 	switch model.Provider {
 	case ProviderAnthropic:
 		return cloneEfforts(anthropicReasoningEfforts(id))
 	case ProviderOpenAI, ProviderCopilot, ProviderAzure, ProviderOpenAICompatible, ProviderOpenRouter:
 		return cloneEfforts(openaiReasoningEfforts(id))
-	case ProviderGROQ:
-		return cloneEfforts([]string{"none", "low", "medium", "high"})
 	case ProviderGemini, ProviderVertexAI:
 		return cloneEfforts(geminiReasoningEfforts(id))
 	default:
@@ -115,6 +119,10 @@ func NormalizeReasoningEffort(model Model, value string) string {
 //     Gemini, and the API default for Gemini 3 Pro / 3 Flash.
 func modelDefaultReasoningEffort(model Model) string {
 	switch model.Provider {
+	case ProviderXAI, ProviderGROQ:
+		// The documented API default of each model, so selecting a model
+		// without an explicit effort behaves as the provider intends.
+		return gatewayDefaultReasoningEffort(model.Provider, reasoningEffortID(model))
 	case ProviderGemini, ProviderVertexAI:
 		if isGemini3OrLater(reasoningEffortID(model)) {
 			return "high"
@@ -323,4 +331,140 @@ func atoi(primary, fallback string) int {
 		n = n*10 + int(c-'0')
 	}
 	return n
+}
+
+// xAI reasoning_effort per model (docs.x.ai reasoning guide, 2026-12):
+//
+//	grok-3-mini, grok-3-mini-fast   low, high
+//	grok-4.3                        none, low (default), medium
+//	grok-4.5                        low, medium, high (default)
+//	grok-4.6, grok-4.7 and later    low, medium, high (default), xhigh
+//	grok-4.20-multi-agent           low, medium, high, xhigh (agent count)
+//
+// grok-3, grok-4 (0709), grok-4-fast, grok-4.1-fast and grok-code-fast reason
+// (or not) on their own and answer 400 when reasoning_effort is sent.
+//
+// Groq reasoning_effort per model (console.groq.com/docs/reasoning):
+//
+//	openai/gpt-oss-*   low, medium, high
+//	qwen/qwen3-32b     none, default
+//	qwen 3.x (newer)   none, default, low, medium, high
+//
+// Other Groq reasoning models (DeepSeek R1 distills, QwQ) take
+// reasoning_format only, never reasoning_effort.
+var (
+	xaiGrok3MiniEfforts  = []string{"low", "high"}
+	xaiGrok43Efforts     = []string{"none", "low", "medium"}
+	xaiGrok45Efforts     = []string{"low", "medium", "high"}
+	xaiGrok46PlusEfforts = []string{"low", "medium", "high", "xhigh"}
+
+	groqGPTOSSEfforts   = []string{"low", "medium", "high"}
+	groqQwen3Efforts    = []string{"none", "default"}
+	groqQwen3xEfforts   = []string{"none", "default", "low", "medium", "high"}
+	grokVersionRE       = regexp.MustCompile(`grok-(\d+)(?:\.(\d+))?`)
+	groqQwenVersionedRE = regexp.MustCompile(`qwen3\.\d+`)
+)
+
+// gatewayReasoningEfforts returns the documented effort set for xAI and Groq
+// models. known is false when the table has no opinion about the model (the
+// caller then uses the catalog). known with a nil list means the model does
+// not accept reasoning_effort at all.
+func gatewayReasoningEfforts(provider ModelProvider, id string) (efforts []string, known bool) {
+	switch provider {
+	case ProviderXAI:
+		return xaiReasoningEfforts(id)
+	case ProviderGROQ:
+		return groqReasoningEfforts(id)
+	}
+	return nil, false
+}
+
+func xaiReasoningEfforts(id string) ([]string, bool) {
+	if !strings.Contains(id, "grok") {
+		return nil, false
+	}
+	if strings.Contains(id, "grok-3-mini") {
+		return xaiGrok3MiniEfforts, true
+	}
+	if strings.Contains(id, "multi-agent") {
+		return xaiGrok46PlusEfforts, true
+	}
+	m := grokVersionRE.FindStringSubmatch(id)
+	if m == nil {
+		// grok-code-fast and other unversioned ids: no effort control.
+		return nil, true
+	}
+	major, minor := atoi(m[1], ""), atoi(m[2], "")
+	switch {
+	case major < 4:
+		return nil, true
+	case major == 4 && minor == 3:
+		return xaiGrok43Efforts, true
+	case major == 4 && minor == 5:
+		return xaiGrok45Efforts, true
+	case major == 4 && minor >= 6 && minor < 20, major > 4:
+		return xaiGrok46PlusEfforts, true
+	}
+	// grok-4, grok-4-0709, grok-4-fast, grok-4.1-fast, grok-4.20 (non
+	// multi-agent): reasoning without an effort parameter.
+	return nil, true
+}
+
+func groqReasoningEfforts(id string) ([]string, bool) {
+	switch {
+	case strings.Contains(id, "gpt-oss"):
+		return groqGPTOSSEfforts, true
+	case strings.Contains(id, "qwen3-32b"):
+		return groqQwen3Efforts, true
+	case groqQwenVersionedRE.MatchString(id):
+		return groqQwen3xEfforts, true
+	case strings.Contains(id, "deepseek-r1"), strings.Contains(id, "qwq"):
+		return nil, true
+	}
+	return nil, false
+}
+
+func gatewayDefaultReasoningEffort(provider ModelProvider, id string) string {
+	switch provider {
+	case ProviderXAI:
+		efforts, _ := xaiReasoningEfforts(id)
+		switch {
+		case len(efforts) == 0:
+			return ""
+		case strings.Contains(id, "grok-3-mini"), effortContains(efforts, "none"):
+			return "low" // grok-3-mini and grok-4.3 API default
+		case effortContains(efforts, "high") && len(efforts) > 2:
+			return "high" // grok-4.5 and later
+		}
+	case ProviderGROQ:
+		efforts, _ := groqReasoningEfforts(id)
+		if effortContains(efforts, "default") {
+			return "default"
+		}
+	}
+	return ""
+}
+
+// ReasoningEffortParamSupported reports whether an OpenAI-style request for
+// this model may carry reasoning_effort. Sending it to a model that does not
+// take it is a 400 on several providers (xAI grok-4 family, Groq models other
+// than gpt-oss / qwen3), so the parameter is only sent when the model is
+// known to accept it.
+func ReasoningEffortParamSupported(model Model) bool {
+	id := reasoningEffortID(model)
+	if efforts, known := gatewayReasoningEfforts(model.Provider, id); known {
+		return len(efforts) > 0
+	}
+	switch model.Provider {
+	case ProviderXAI, ProviderGROQ:
+		// Unknown gateway model: only the catalog can vouch for it.
+		return model.SupportsReasoningEffort && len(model.ReasoningEfforts) > 0
+	}
+	if !model.CanReason {
+		return false
+	}
+	if model.SupportsReasoningEffort {
+		return true
+	}
+	return len(ReasoningEffortsFor(model)) > 0
 }

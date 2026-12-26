@@ -7,8 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
-	"math/rand/v2"
 	"os"
 	"os/exec"
 	"regexp"
@@ -187,7 +185,9 @@ func newAnthropicClient(opts providerClientOptions) AnthropicClient {
 		o(&anthropicOpts)
 	}
 
-	anthropicClientOptions := []option.RequestOption{}
+	// Pando's retry loop (retry.go) is the only retry layer; the SDK's own
+	// retries would multiply every attempt by three.
+	anthropicClientOptions := []option.RequestOption{option.WithMaxRetries(0)}
 	// Base beta headers for the standard Anthropic API (firstParty), synced with
 	// Claude Code's getAllModelBetas() for Claude 4+ interactive sessions.
 	// Removed: fine-grained-tool-streaming-2025-05-14 (no longer in Claude Code).
@@ -508,10 +508,7 @@ func (a *anthropicClient) send(ctx context.Context, messages []message.Message, 
 				}
 			}
 
-			retry, after, retryErr := a.shouldRetry(attempts, err)
-			if retryErr != nil {
-				return nil, retryErr
-			}
+			retry, after, retryErr := a.retryDecision(attempts, err, true)
 			if retry {
 				logging.WarnPersist(fmt.Sprintf("Retrying (attempt %d/%d)...", attempts, a.providerOptions.retryLimit()), logging.PersistTimeArg, time.Millisecond*time.Duration(after+100))
 				select {
@@ -573,6 +570,10 @@ func (a *anthropicClient) stream(ctx context.Context, messages []message.Message
 	attempts := 0
 	eventChan := make(chan ProviderEvent)
 	go func() {
+		// emitted turns true once a delta or tool call reached the caller.
+		// From then on the request is never retried: a new request would
+		// stream the same text again and the UI would show it twice.
+		emitted := false
 		for {
 			attempts++
 			if cfg != nil && cfg.Debug {
@@ -611,12 +612,14 @@ func (a *anthropicClient) stream(ctx context.Context, messages []message.Message
 						if blocks := thinkingBlocksBeforeTool(accumulatedMessage, event.ContentBlock.ID); len(blocks) > 0 {
 							startCall.ThoughtSignature = encodeThinkingPayload(a.providerOptions.model.APIModel, blocks)
 						}
+						emitted = true
 						eventChan <- ProviderEvent{
 							Type:     EventToolUseStart,
 							ToolCall: startCall,
 						}
 					} else if event.ContentBlock.Type == "server_tool_use" {
 						currentToolCallID = event.ContentBlock.ID
+						emitted = true
 						eventChan <- ProviderEvent{
 							Type: EventToolUseStart,
 							ToolCall: &message.ToolCall{
@@ -629,17 +632,20 @@ func (a *anthropicClient) stream(ctx context.Context, messages []message.Message
 
 				case anthropic.ContentBlockDeltaEvent:
 					if event.Delta.Type == "thinking_delta" && event.Delta.Thinking != "" {
+						emitted = true
 						eventChan <- ProviderEvent{
 							Type:     EventThinkingDelta,
 							Thinking: event.Delta.Thinking,
 						}
 					} else if event.Delta.Type == "text_delta" && event.Delta.Text != "" {
+						emitted = true
 						eventChan <- ProviderEvent{
 							Type:    EventContentDelta,
 							Content: event.Delta.Text,
 						}
 					} else if event.Delta.Type == "input_json_delta" {
 						if currentToolCallID != "" {
+							emitted = true
 							eventChan <- ProviderEvent{
 								Type: EventToolUseDelta,
 								ToolCall: &message.ToolCall{
@@ -729,9 +735,11 @@ func (a *anthropicClient) stream(ctx context.Context, messages []message.Message
 			// appears in the debug log / log file even when a retry follows.
 			logging.Error("Anthropic stream error", "error", err, "attempt", attempts, "model", a.providerOptions.model.APIModel)
 
-			// If there is an error we are going to see if we can retry the call
-			retry, after, retryErr := a.shouldRetry(attempts, err)
-			if retryErr != nil {
+			// If there is an error we are going to see if we can retry the
+			// call; mid-stream failures (SSE overloaded_error, reset
+			// connections) only while nothing was emitted.
+			retry, after, retryErr := a.retryDecision(attempts, err, !emitted)
+			if !retry && retryErr != nil {
 				eventChan <- ProviderEvent{Type: EventError, Error: retryErr}
 				close(eventChan)
 				return
@@ -819,88 +827,60 @@ func parseContextOverflowError(err error) (inputTokens, contextLimit int64, ok b
 	return in, lim, true
 }
 
-// retryDelay computes exponential backoff with ±25% jitter, capped at maxDelayMs.
-// If the response contains a Retry-After header it is honoured (up to the cap).
-func retryDelay(attempt int, apierr *anthropic.Error) int64 {
-	// Honour Retry-After header when present.
-	if apierr != nil && apierr.Response != nil {
-		for _, v := range apierr.Response.Header.Values("Retry-After") {
-			var secs int
-			if _, err := fmt.Sscanf(v, "%d", &secs); err == nil && secs > 0 {
-				ms := int64(secs) * 1000
-				if ms > maxDelayMs {
-					ms = maxDelayMs
-				}
-				return ms
-			}
-		}
-	}
-	base := math.Min(float64(baseDelayMs)*math.Pow(2, float64(attempt-1)), float64(maxDelayMs))
-	jitter := base * 0.25 * rand.Float64()
-	return int64(base + jitter)
+// shouldRetry is the retry decision for failures that cannot have emitted
+// anything (HTTP status errors, connection set-up). The beta streaming path
+// uses it as is; the paths that track emission call retryDecision.
+func (a *anthropicClient) shouldRetry(attempts int, err error) (bool, int64, error) {
+	return a.retryDecision(attempts, err, false)
 }
 
-// shouldRetry analyses err after an API call and returns (retry, delayMs, surfacedError).
-//
-// Design principles (aligned with claude-code's withRetry.ts):
-//   - Honour x-should-retry header — the API knows best.
-//   - Per-model weekly quota 429s (seven_day_sonnet/opus/seven_day) never resolve by retrying;
-//     fail immediately with a clear message.
-//   - Retry 408 (request timeout), 409 (lock timeout), 529 (overloaded), and 5xx.
-//   - Use 500ms base delay × 2^attempt, capped at 32 s, with ±25% jitter.
-func (a *anthropicClient) shouldRetry(attempts int, err error) (bool, int64, error) {
+// retryDecision analyses err after an API call and returns (retry, delayMs,
+// surfacedError), on top of the shared policy in retry.go:
+//   - x-should-retry is honoured — the API knows best.
+//   - Per-model weekly quota 429s (seven_day_sonnet/opus/seven_day) never
+//     resolve by retrying; fail immediately with a clear message.
+//   - 408, 409, 429, 5xx and 529 are retried with 500ms × 2^attempt backoff
+//     (capped at 32s, up to +25% jitter), or the server's Retry-After.
+//   - streamSafe (nothing emitted yet) also retries mid-stream failures: an
+//     SSE `error` event (overloaded_error/api_error), which anthropic-sdk-go
+//     surfaces as a plain error rather than *anthropic.Error, and broken
+//     connections.
+func (a *anthropicClient) retryDecision(attempts int, err error, streamSafe bool) (bool, int64, error) {
+	r := retryRequest{
+		attempts:   attempts,
+		limit:      a.providerOptions.retryLimit(),
+		err:        err,
+		streamSafe: streamSafe,
+	}
+	var exhausted func(error) error
 	var apierr *anthropic.Error
-	if !errors.As(err, &apierr) {
-		return false, 0, err
-	}
-
-	// The API signals explicitly whether a retry makes sense.
-	if apierr.Response != nil {
-		if apierr.Response.Header.Get("x-should-retry") == "false" {
-			return false, 0, err
-		}
-	}
-
-	if cfg := config.Get(); cfg != nil && cfg.Debug {
-		logging.Debug("Anthropic retry evaluation", "attempts", attempts, "statusCode", apierr.StatusCode)
-	}
-
-	switch apierr.StatusCode {
-	case 408, 409:
-		// Request timeout / lock timeout — transient, always retry.
-		if attempts <= a.providerOptions.retryLimit() {
-			return true, retryDelay(attempts, apierr), nil
-		}
-		return false, 0, err
-
-	case 429:
-		// Per-model weekly quota errors will not resolve by retrying.
+	if errors.As(err, &apierr) && apierr != nil {
+		r.status = apierr.StatusCode
 		if apierr.Response != nil {
+			r.header = apierr.Response.Header
+		}
+		if apierr.StatusCode == 429 && apierr.Response != nil {
 			claim := apierr.Response.Header.Get("anthropic-ratelimit-unified-representative-claim")
 			if claim == "seven_day_sonnet" || claim == "seven_day_opus" || claim == "seven_day" {
 				return false, 0, a.buildRateLimitError(attempts, apierr)
 			}
 		}
-		// 5-hour session limit or overage — retry with backoff.
-		if attempts <= a.providerOptions.retryLimit() {
-			return true, retryDelay(attempts, apierr), nil
+		if apierr.StatusCode == 429 || apierr.StatusCode == 529 {
+			exhausted = func(error) error { return a.buildRateLimitError(attempts, apierr) }
 		}
-		return false, 0, a.buildRateLimitError(attempts, apierr)
-
-	case 529:
-		// API overloaded — retry.
-		if attempts <= a.providerOptions.retryLimit() {
-			return true, retryDelay(attempts, apierr), nil
-		}
-		return false, 0, a.buildRateLimitError(attempts, apierr)
 	}
 
-	// Retry on 5xx server errors.
-	if apierr.StatusCode >= 500 && attempts <= a.providerOptions.retryLimit() {
-		return true, retryDelay(attempts, apierr), nil
+	if cfg := config.Get(); cfg != nil && cfg.Debug {
+		logging.Debug("Anthropic retry evaluation", "attempts", attempts, "statusCode", r.status, "streamSafe", streamSafe)
 	}
 
-	return false, 0, err
+	retry, wait, rerr := decideRetry(r, exhausted)
+	var tooLong *RetryAfterTooLongError
+	if apierr != nil && (apierr.StatusCode == 429 || apierr.StatusCode == 529) && errors.As(rerr, &tooLong) {
+		// Keep the unified rate-limit description (which limit, reset time).
+		tooLong.Err = a.buildRateLimitError(attempts, apierr)
+	}
+	return retry, wait.Milliseconds(), rerr
 }
 
 func (a *anthropicClient) toolCalls(msg anthropic.Message) []message.ToolCall {

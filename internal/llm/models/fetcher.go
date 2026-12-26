@@ -19,6 +19,7 @@ const defaultCopilotModelsURL = "https://api.githubcopilot.com/models"
 var (
 	geminiModelsURL     = "https://generativelanguage.googleapis.com/v1beta/models"
 	openRouterModelsURL = "https://openrouter.ai/api/v1/models"
+	groqModelsURL       = "https://api.groq.com/openai/v1/models"
 	copilotModelsURL    = defaultCopilotModelsURL
 )
 
@@ -41,6 +42,10 @@ type FetchedModel struct {
 	// ReasoningEfforts lists the effort values the provider reports for the
 	// model, weakest first (Anthropic Models API "capabilities.effort").
 	ReasoningEfforts []string `json:"reasoning_efforts,omitempty"`
+	// SupportsTools reports whether the model accepts tool definitions, when
+	// the listing says so (OpenRouter supported_parameters "tools"). nil means
+	// the listing does not report it.
+	SupportsTools *bool `json:"supports_tools,omitempty"`
 }
 
 // ProviderSupportsModelListing reports whether a provider exposes a model-listing
@@ -261,11 +266,11 @@ func fetchXAIModels(ctx context.Context, apiKey string) ([]FetchedModel, error) 
 		}
 		result := make([]FetchedModel, 0, len(response.Data))
 		for _, m := range response.Data {
-			result = append(result, FetchedModel{
+			result = append(result, withGatewayReasoning(ProviderXAI, FetchedModel{
 				ID:      m.ID,
 				Name:    m.ID,
 				Created: m.Created,
-			})
+			}))
 		}
 		return result, nil
 	})
@@ -589,7 +594,7 @@ func fetchGroqModels(ctx context.Context, apiKey string) ([]FetchedModel, error)
 		return nil, fmt.Errorf("API key required for Groq")
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.groq.com/openai/v1/models", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, groqModelsURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
@@ -598,9 +603,10 @@ func fetchGroqModels(ctx context.Context, apiKey string) ([]FetchedModel, error)
 	return doModelRequest(req, func(body []byte) ([]FetchedModel, error) {
 		var response struct {
 			Data []struct {
-				ID            string `json:"id"`
-				Created       int64  `json:"created"`
-				ContextWindow int64  `json:"context_window"`
+				ID                  string `json:"id"`
+				Created             int64  `json:"created"`
+				ContextWindow       int64  `json:"context_window"`
+				MaxCompletionTokens int64  `json:"max_completion_tokens"`
 			} `json:"data"`
 		}
 		if err := json.Unmarshal(body, &response); err != nil {
@@ -608,12 +614,13 @@ func fetchGroqModels(ctx context.Context, apiKey string) ([]FetchedModel, error)
 		}
 		result := make([]FetchedModel, 0, len(response.Data))
 		for _, m := range response.Data {
-			result = append(result, FetchedModel{
-				ID:            m.ID,
-				Name:          m.ID,
-				Created:       m.Created,
-				ContextWindow: m.ContextWindow,
-			})
+			result = append(result, withGatewayReasoning(ProviderGROQ, FetchedModel{
+				ID:              m.ID,
+				Name:            m.ID,
+				Created:         m.Created,
+				ContextWindow:   m.ContextWindow,
+				MaxOutputTokens: m.MaxCompletionTokens,
+			}))
 		}
 		return result, nil
 	})
@@ -675,6 +682,11 @@ func parseOpenRouterStyleModels(body []byte) ([]FetchedModel, error) {
 			slices.Contains(m.SupportedParameters, "include_reasoning")
 		supportsAttachments := m.Architecture != nil &&
 			slices.Contains(m.Architecture.InputModalities, "image")
+		var supportsTools *bool
+		if len(m.SupportedParameters) > 0 {
+			v := slices.Contains(m.SupportedParameters, "tools")
+			supportsTools = &v
+		}
 		result = append(result, FetchedModel{
 			ID:                      m.ID,
 			Name:                    m.Name,
@@ -685,6 +697,7 @@ func parseOpenRouterStyleModels(body []byte) ([]FetchedModel, error) {
 			CanReason:               canReason,
 			SupportsReasoningEffort: slices.Contains(m.SupportedParameters, "reasoning"),
 			SupportsAttachments:     supportsAttachments,
+			SupportsTools:           supportsTools,
 		})
 	}
 	return result, nil
@@ -770,4 +783,25 @@ func doModelRequest(req *http.Request, parse modelParser) ([]FetchedModel, error
 	}
 
 	return parse(body)
+}
+
+// withGatewayReasoning fills the reasoning capabilities of an xAI or Groq
+// listing entry (their /models APIs report none) from the documented
+// per-model effort tables in reasoning.go.
+func withGatewayReasoning(provider ModelProvider, fm FetchedModel) FetchedModel {
+	id := strings.ToLower(fm.ID)
+	efforts, known := gatewayReasoningEfforts(provider, id)
+	if !known {
+		return fm
+	}
+	if provider == ProviderXAI && strings.Contains(id, "grok-4") {
+		// The whole grok-4 family reasons, with or without an effort knob.
+		fm.CanReason = true
+	}
+	if len(efforts) > 0 {
+		fm.CanReason = true
+		fm.SupportsReasoningEffort = true
+		fm.ReasoningEfforts = cloneEfforts(efforts)
+	}
+	return fm
 }
