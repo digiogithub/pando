@@ -58,6 +58,9 @@ type PromptData struct {
 	// Task context (optional; used for task-type-aware skill injection)
 	UserRequest string
 
+	// Compact selects the compact-profile prompt (small/local models).
+	Compact bool
+
 	// Config reference
 	Config *config.Config
 }

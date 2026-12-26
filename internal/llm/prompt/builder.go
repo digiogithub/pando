@@ -100,6 +100,9 @@ func (b *PromptBuilder) Build(ctx context.Context) (string, error) {
 	if isUtilityAgent(b.agentName) {
 		return b.buildUtility(ctx), nil
 	}
+	if b.data != nil && b.data.Compact {
+		return b.buildCompact(ctx), nil
+	}
 	var sections []PromptSection
 
 	// 1. Base identity
@@ -208,30 +211,8 @@ func (b *PromptBuilder) Build(ctx context.Context) (string, error) {
 	}
 
 	// 8b. Learned optimization rules from the Skill Library (injected by the evaluator).
-	if b.evaluator != nil {
-		// Prefer the evaluator's pattern-based classifier (Phase 1); fall back to
-		// the built-in keyword classifier (Phase 0) when the evaluator is unavailable.
-		taskType := b.evaluator.ClassifyTask(b.data.UserRequest)
-		if taskType == "" {
-			taskType = classifyTaskType(b.data.UserRequest)
-		}
-		sessionID, _ := ctx.Value(SessionIDKey).(string)
-		if learnedSkills, err := b.evaluator.SessionSkills(ctx, sessionID, taskType); err == nil && len(learnedSkills) > 0 {
-			var skillsText strings.Builder
-			skillsText.WriteString("## Learned Optimization Rules\n")
-			for _, sk := range learnedSkills {
-				skillsText.WriteString("- ")
-				skillsText.WriteString(sk.Content)
-				skillsText.WriteString("\n")
-			}
-			sections = append(sections, PromptSection{
-				Name:    "evaluator/learned_skills",
-				Content: skillsText.String(),
-			})
-			logging.Debug("Self-improvement learned skills injected", "count", len(learnedSkills), "task_type", taskType, "agent", b.agentName)
-		} else if err != nil {
-			logging.Debug("Self-improvement learned skills unavailable", "agent", b.agentName, "error", err)
-		}
+	if sec, ok := b.learnedSkillsSection(ctx); ok {
+		sections = append(sections, sec)
 	}
 
 	// 9. MCP instructions (if any)

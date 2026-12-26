@@ -328,6 +328,9 @@ type buildOptions struct {
 	model            string
 	contextFiles     []ContextFile
 	userRequest      string
+	// compact forces the compact profile on/off; nil resolves it from the
+	// configuration and the model (see compact.go).
+	compact *bool
 }
 
 // WithMCPServers sets the list of MCP server names for capability detection.
@@ -431,6 +434,13 @@ func BuildPrompt(ctx context.Context, agentName config.AgentName, provider model
 
 	cfg := config.Get()
 
+	// Compact profile (small/local models): the prompt describes only the
+	// core tools the provider wrapper will send.
+	compact := resolveCompactProfile(agentName, provider, o.model, o.compact)
+	if compact {
+		o.tools = compactToolNames(o.tools)
+	}
+
 	// Detect capabilities
 	detector := NewCapabilityDetector(cfg, o.mcpServers, o.tools)
 	caps := detector.Detect()
@@ -480,6 +490,7 @@ func BuildPrompt(ctx context.Context, agentName config.AgentName, provider model
 		MCPInstructions:   o.mcpInstructions,
 		Config:            cfg,
 		UserRequest:       o.userRequest,
+		Compact:           compact,
 	}
 
 	builder := NewPromptBuilder(string(agentName), string(provider), data, luaMgr)

@@ -39,6 +39,9 @@ type FetchedModel struct {
 	CanReason               bool     `json:"can_reason,omitempty"`
 	SupportsReasoningEffort bool     `json:"supports_reasoning_effort,omitempty"`
 	SupportsAttachments     bool     `json:"supports_attachments,omitempty"`
+	// ToolsUnsupported is true when the provider reports the model cannot do
+	// native tool calling (see Model.ToolsUnsupported).
+	ToolsUnsupported bool `json:"tools_unsupported,omitempty"`
 	// ReasoningEfforts lists the effort values the provider reports for the
 	// model, weakest first (Anthropic Models API "capabilities.effort").
 	ReasoningEfforts []string `json:"reasoning_efforts,omitempty"`
@@ -314,12 +317,17 @@ func fetchOllamaModels(ctx context.Context, apiKey string, baseURL string) ([]Fe
 		return fetched, nil
 	})
 
-	if err == nil && len(result) > 0 {
-		return result, nil
+	if err != nil || len(result) == 0 {
+		// Fallback to native Ollama API (/api/tags)
+		result, err = fetchOllamaModelsNative(ctx, apiKey, baseURL)
+		if err != nil {
+			return nil, err
+		}
 	}
 
-	// Fallback to native Ollama API (/api/tags)
-	return fetchOllamaModelsNative(ctx, apiKey, baseURL)
+	// The listing carries no context or capabilities: read them from
+	// /api/show and /api/ps (see ollama_show.go).
+	return enrichOllamaModels(ctx, apiKey, baseURL, result), nil
 }
 
 func fetchOllamaModelsNative(ctx context.Context, apiKey string, baseURL string) ([]FetchedModel, error) {
@@ -724,6 +732,9 @@ func fetchOpenAICompatibleModels(ctx context.Context, apiKey, baseURL string) ([
 
 // fetchLlamaCppModels queries a running llama-server for its loaded model(s)
 // via the OpenAI-compatible /v1/models endpoint.  No API key is required.
+// The runtime context comes from the entry's context_length (router mode) or
+// /props (default_generation_settings.n_ctx, the per-slot context), capped by
+// meta.n_ctx_train; see llamacpp.go.
 func fetchLlamaCppModels(ctx context.Context, apiKey string, baseURL string) ([]FetchedModel, error) {
 	modelsURL, err := url.JoinPath(ResolveLlamaCppBaseURL(baseURL), "models")
 	if err != nil {
@@ -738,26 +749,18 @@ func fetchLlamaCppModels(ctx context.Context, apiKey string, baseURL string) ([]
 		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(apiKey))
 	}
 
-	return doModelRequest(req, func(body []byte) ([]FetchedModel, error) {
-		var response struct {
-			Data []struct {
-				ID      string `json:"id"`
-				Created int64  `json:"created"`
-			} `json:"data"`
+	result, err := doModelRequest(req, parseLlamaCppModels)
+	if err != nil {
+		return nil, err
+	}
+	// A single-model server answers /props for that model; in router mode
+	// /props needs a model and may load it, so only the listing is used.
+	if len(result) == 1 {
+		if props, ok := fetchLlamaCppProps(ctx, apiKey, baseURL); ok {
+			result[0] = applyLlamaCppProps(result[0], props)
 		}
-		if err := json.Unmarshal(body, &response); err != nil {
-			return nil, fmt.Errorf("parse response: %w", err)
-		}
-		result := make([]FetchedModel, 0, len(response.Data))
-		for _, m := range response.Data {
-			result = append(result, FetchedModel{
-				ID:      m.ID,
-				Name:    m.ID,
-				Created: m.Created,
-			})
-		}
-		return result, nil
-	})
+	}
+	return result, nil
 }
 
 type modelParser func(body []byte) ([]FetchedModel, error)

@@ -9,8 +9,17 @@ import (
 
 func TestFetchModelsFromProviderOllama(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/models" {
-			t.Fatalf("path = %q, want %q", r.URL.Path, "/v1/models")
+		switch r.URL.Path {
+		case "/v1/models":
+		case "/api/show", "/api/ps":
+			// Metadata enrichment (ollama_show.go); a failure leaves the
+			// listing unchanged.
+			http.NotFound(w, r)
+			return
+		default:
+			t.Errorf("path = %q, want %q", r.URL.Path, "/v1/models")
+			http.NotFound(w, r)
+			return
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"data":[{"id":"llama3.2","created":123},{"id":"qwen2.5-coder","created":456}]}`))

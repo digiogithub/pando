@@ -362,8 +362,17 @@ func TestThinkTagParsingEnabledForLocalGateways(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if ip, ok := prov.(*instrumentedProvider); ok {
-			prov = ip.inner
+		for unwrapped := false; !unwrapped; {
+			switch w := prov.(type) {
+			case *instrumentedProvider:
+				prov = w.inner
+			case *compactProfileProvider:
+				prov = w.inner
+			case *ollamaRuntimeProvider:
+				prov = w.inner
+			default:
+				unwrapped = true
+			}
 		}
 		inner := prov.(*baseProvider[OpenAIClient]).client.(*openaiClient)
 		if !inner.options.parseThinkTags {

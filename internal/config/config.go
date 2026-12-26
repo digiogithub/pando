@@ -1695,6 +1695,10 @@ type Config struct {
 	// ContextStrategy is the global default for agents.<name>.contextStrategy:
 	// compact (default), recall or hybrid.
 	ContextStrategy string `json:"contextStrategy,omitempty"`
+	// CompactProfile selects the compact profile for small/local models
+	// (short system prompt, core tools only): "auto" (default: on when the
+	// context window is <= 32K tokens), "on" or "off". See compact_profile.go.
+	CompactProfile string `json:"compactProfile,omitempty"`
 	// ContextBudgetTokens is the global default for
 	// agents.<name>.contextBudgetTokens: absolute working-context cap in tokens
 	// (nil = DefaultContextBudgetTokens, 0 = no cap).

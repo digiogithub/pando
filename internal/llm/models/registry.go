@@ -174,6 +174,7 @@ func RefreshProviderModels(ctx context.Context, provider ModelProvider, apiKey s
 			CanReason:               fm.CanReason,
 			SupportsReasoningEffort: fm.SupportsReasoningEffort,
 			SupportsAttachments:     fm.SupportsAttachments,
+			ToolsUnsupported:        fm.ToolsUnsupported,
 			SupportedEndpoints:      fm.SupportedEndpoints,
 			ReasoningEfforts:        cloneEfforts(fm.ReasoningEfforts),
 			Description:             fm.Description,
@@ -328,6 +329,7 @@ func modelFromFetchedAccountModel(ctx context.Context, params AccountModelRefres
 		CanReason:               fetched.CanReason,
 		SupportsReasoningEffort: fetched.SupportsReasoningEffort,
 		SupportsAttachments:     fetched.SupportsAttachments,
+		ToolsUnsupported:        fetched.ToolsUnsupported,
 		SupportedEndpoints:      fetched.SupportedEndpoints,
 		ReasoningEfforts:        cloneEfforts(fetched.ReasoningEfforts),
 		Description:             fetched.Description,
@@ -513,6 +515,9 @@ func applyFetchedModelDefaults(m *Model) {
 			m.SupportsAttachments = true
 		}
 	}
+	if m.ContextWindow <= 0 && isLocalRuntimeProvider(m.Provider) {
+		m.ContextWindow = localContextWindowFallback
+	}
 	m.ContextWindow = fetchedModelContextWindow(m.ContextWindow)
 	m.DefaultMaxTokens = fetchedModelMaxOutputTokens(m.DefaultMaxTokens, m.ContextWindow)
 }
@@ -562,6 +567,23 @@ func familyDefaultsFor(provider ModelProvider, apiModel string) (familyDefaults,
 
 // genericContextWindowFallback is the window assumed when nothing reports one.
 const genericContextWindowFallback = 128_000
+
+// localContextWindowFallback is the window assumed for a model of a local
+// runtime (Ollama, llama.cpp, LM Studio) whose server reported none. Local
+// servers run far below the trained maximum by default (Ollama: 4K-32K
+// depending on VRAM) and Ollama truncates longer prompts silently, so the
+// generic 128K guess would disable auto-compaction exactly where it matters.
+const localContextWindowFallback = 8192
+
+// isLocalRuntimeProvider reports whether models of the provider run on a
+// local inference server whose runtime context is configured by the user.
+func isLocalRuntimeProvider(p ModelProvider) bool {
+	switch p {
+	case ProviderOllama, ProviderLlamaCpp, ProviderLocal:
+		return true
+	}
+	return false
+}
 
 // genericMaxOutputFallback is the output cap assumed when nothing reports one.
 // 16,000 is the non-streaming default Anthropic recommends and is below the

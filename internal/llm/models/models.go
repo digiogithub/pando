@@ -32,6 +32,11 @@ type Model struct {
 	// "unknown", and the resolver falls back to a per-family table.
 	ReasoningEfforts    []string `json:"reasoning_efforts,omitempty"`
 	SupportsAttachments bool     `json:"supports_attachments"`
+	// ToolsUnsupported is set when the provider reports that the model cannot
+	// do native tool calling (Ollama /api/show "capabilities" without
+	// "tools"). The zero value means "supported", so every provider that does
+	// not report it keeps its behaviour.
+	ToolsUnsupported bool `json:"tools_unsupported,omitempty"`
 	// SupportedEndpoints lists the API routes the provider accepts for this
 	// model, as reported by its model-listing API (e.g. "/responses",
 	// "/chat/completions"). Empty for statically-defined models and for

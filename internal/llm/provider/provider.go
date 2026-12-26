@@ -146,7 +146,9 @@ func wrapInstrumented(p Provider, err error) (Provider, error) {
 	if err != nil || p == nil {
 		return nil, err
 	}
-	return NewInstrumentedProvider(p), nil
+	// The compact profile (small/local models) is decided per request; when
+	// inactive the wrapper is a pass-through. See compact_profile.go.
+	return NewInstrumentedProvider(wrapCompactProfile(p)), nil
 }
 
 func NewProvider(providerName models.ModelProvider, opts ...ProviderClientOption) (Provider, error) {
@@ -184,10 +186,11 @@ func NewProvider(providerName models.ModelProvider, opts ...ProviderClientOption
 			models.ResolveOllamaBaseURL(""),
 		)
 		clientOptions.openaiOptions = append(clientOptions.openaiOptions, WithThinkTagParsing())
-		return wrapInstrumented(&baseProvider[OpenAIClient]{
+		// Tool-support guard and keep-alive: see ollama_runtime.go.
+		return wrapInstrumented(newOllamaRuntimeProvider(&baseProvider[OpenAIClient]{
 			options: clientOptions,
 			client:  newOpenAIClient(clientOptions),
-		}, nil)
+		}, ollamaRawBaseFromOptions(clientOptions.openaiOptions), clientOptions.apiKey), nil)
 	case models.ProviderGemini:
 		return wrapInstrumented(&baseProvider[GeminiClient]{
 			options: clientOptions,
@@ -249,10 +252,12 @@ func NewProvider(providerName models.ModelProvider, opts ...ProviderClientOption
 			client:  newOpenAIClient(clientOptions),
 		}, nil)
 	case models.ProviderLocal:
-		clientOptions.openaiOptions = append(clientOptions.openaiOptions,
-			WithOpenAIBaseURL(os.Getenv("LOCAL_ENDPOINT")),
-			WithThinkTagParsing(),
+		// An account BaseURL (NewProviderFromAccount) wins over LOCAL_ENDPOINT.
+		clientOptions.openaiOptions = ensureOpenAIBaseURL(
+			clientOptions.openaiOptions,
+			os.Getenv("LOCAL_ENDPOINT"),
 		)
+		clientOptions.openaiOptions = append(clientOptions.openaiOptions, WithThinkTagParsing())
 		return wrapInstrumented(&baseProvider[OpenAIClient]{
 			options: clientOptions,
 			client:  newOpenAIClient(clientOptions),
@@ -318,6 +323,10 @@ func NewProviderFromAccount(account config.ProviderAccount, model models.Model, 
 	if account.BaseURL != "" {
 		switch providerType {
 		case models.ProviderOllama:
+			// Accounts usually hold the native root (http://localhost:11434,
+			// as the listing uses); chat needs the /v1 OpenAI-compatible path.
+			opts = append(opts, WithOpenAIOptions(WithOpenAIBaseURL(models.ResolveOllamaBaseURL(account.BaseURL))))
+		case models.ProviderLocal:
 			opts = append(opts, WithOpenAIOptions(WithOpenAIBaseURL(account.BaseURL)))
 		case models.ProviderOpenAI:
 			opts = append(opts, WithOpenAIOptions(WithOpenAIBaseURL(account.BaseURL)))

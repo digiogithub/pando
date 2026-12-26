@@ -8,6 +8,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/digiogithub/pando/internal/logging"
@@ -72,10 +73,13 @@ type localModel struct {
 	State               string `json:"state"`
 	MaxContextLength    int64  `json:"max_context_length"`
 	LoadedContextLength int64  `json:"loaded_context_length"`
+	// Capabilities is reported by recent LM Studio versions ("tool_use", ...).
+	Capabilities []string `json:"capabilities"`
 }
 
 func listLocalModels(modelsEndpoint string) []localModel {
-	res, err := http.Get(modelsEndpoint)
+	client := &http.Client{Timeout: 5 * time.Second}
+	res, err := client.Get(modelsEndpoint)
 	if err != nil {
 		logging.Debug("Failed to list local models",
 			"error", err,
@@ -105,7 +109,8 @@ func listLocalModels(modelsEndpoint string) []localModel {
 	var supportedModels []localModel
 	for _, model := range modelList.Data {
 		if strings.HasSuffix(modelsEndpoint, lmStudioBetaModelsPath) {
-			if model.Object != "model" || model.Type != "llm" {
+			// "vlm" are vision-language models: they chat like "llm" ones.
+			if model.Object != "model" || (model.Type != "llm" && model.Type != "vlm") {
 				logging.Debug("Skipping unsupported LMStudio model",
 					"endpoint", modelsEndpoint,
 					"id", model.ID,
@@ -141,16 +146,51 @@ func loadLocalModels(models []localModel) {
 }
 
 func convertLocalModel(model localModel) Model {
-	return Model{
-		ID:                  ModelID("local." + model.ID),
-		Name:                friendlyModelName(model.ID),
-		Provider:            ProviderLocal,
-		APIModel:            model.ID,
-		ContextWindow:       cmp.Or(model.LoadedContextLength, 4096),
-		DefaultMaxTokens:    cmp.Or(model.LoadedContextLength, 4096),
-		CanReason:           true,
-		SupportsAttachments: true,
+	// The loaded context is what the server runs with; an unloaded model is
+	// loaded on demand with the server default, so assume a small window
+	// rather than its maximum.
+	contextWindow := cmp.Or(model.LoadedContextLength, 4096)
+	if model.MaxContextLength > 0 && contextWindow > model.MaxContextLength {
+		contextWindow = model.MaxContextLength
 	}
+	return Model{
+		ID:            ModelID("local." + model.ID),
+		Name:          friendlyModelName(model.ID),
+		Provider:      ProviderLocal,
+		APIModel:      model.ID,
+		ContextWindow: contextWindow,
+		// Leave room for the prompt: the whole window as output cap made every
+		// request ask for more tokens than could ever fit.
+		DefaultMaxTokens:    localMaxOutputTokens(contextWindow),
+		CanReason:           localModelCanReason(model.ID),
+		SupportsAttachments: model.Type == "vlm",
+	}
+}
+
+// localMaxOutputTokens is min(16384, window/4), never below 1024.
+func localMaxOutputTokens(contextWindow int64) int64 {
+	return max(min(int64(16384), contextWindow/4), min(int64(1024), contextWindow/2))
+}
+
+// localReasoningMarkers are model-id fragments of open-weight reasoning
+// families. Local servers do not report thinking support, so CanReason is
+// only set when the id names one of them.
+var localReasoningMarkers = []string{
+	"deepseek-r1", "-r1-", "qwq", "qwen3", "gpt-oss", "magistral", "phi-4-reasoning",
+	"thinking", "reasoning", "glm-4.5", "glm-4.6", "glm-z1", "exaone-deep", "seed-oss",
+}
+
+func localModelCanReason(modelID string) bool {
+	id := strings.ToLower(modelID)
+	if strings.Contains(id, "instruct-2507") {
+		return false // Qwen3 2507 instruct variants are non-thinking
+	}
+	for _, marker := range localReasoningMarkers {
+		if strings.Contains(id, marker) {
+			return true
+		}
+	}
+	return strings.HasSuffix(id, "-r1")
 }
 
 var modelInfoRegex = regexp.MustCompile(`(?i)^([a-z0-9]+)(?:[-_]?([rv]?\d[\.\d]*))?(?:[-_]?([a-z]+))?.*`)
