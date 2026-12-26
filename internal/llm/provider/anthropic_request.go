@@ -8,6 +8,7 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
@@ -23,6 +24,9 @@ import (
 // config toolResultClearing) supersedes it, works on every provider, clears in
 // prompt-cache-friendly batches and leaves a placeholder that points back to
 // session_history / cache_read. Enabling both is harmless but redundant.
+// Exception: on preserved-thinking models the agent switches to per-request
+// server-side clearing (WithServerToolClearing, anthropic_context_editing.go)
+// because client-side clearing edits the history.
 const (
 	defaultContextManagementTriggerFraction = 0.70
 	defaultContextManagementKeepToolUses    = 5
@@ -156,13 +160,29 @@ func (a *anthropicClient) contextManagementBody(p anthropicPlan) map[string]any 
 
 // thinkingRequestOptions returns the raw JSON overrides for fields the SDK
 // param structs cannot express: adaptive thinking, output_config.effort and
-// context_management. It is shared by the classic and beta request paths.
+// the account-level context_management. The request paths use requestOptions
+// (anthropic_context_editing.go), which also handles per-request context
+// editing and builds a single anthropic-beta header.
 func (a *anthropicClient) thinkingRequestOptions() []option.RequestOption {
 	p := a.plan()
+	opts := a.thinkingJSONOptions(p)
+	if cm := a.contextManagementBody(p); cm != nil {
+		opts = append(opts, option.WithJSONSet("context_management", cm))
+		// The client-level list no longer carries the context-management flag;
+		// requestBetaHeader adds it because context management is enabled here.
+		opts = append(opts, option.WithHeader("anthropic-beta", a.requestBetaHeader()))
+	}
+	return opts
+}
+
+// thinkingJSONOptions returns the thinking and effort overrides of plan p.
+func (a *anthropicClient) thinkingJSONOptions(p anthropicPlan) []option.RequestOption {
 	var opts []option.RequestOption
 	if p.adaptive && p.thinkingActive {
 		// "summarized" keeps reasoning visible: the default on Claude 5 / 4.7+
-		// is "omitted" (empty thinking text).
+		// is "omitted" (empty thinking text). Pando does not send the
+		// redact-thinking beta, which would turn these summaries into
+		// redacted_thinking stubs (see anthropicBaseBetaHeader).
 		opts = append(opts, option.WithJSONSet("thinking", map[string]any{
 			"type":    "adaptive",
 			"display": "summarized",
@@ -174,12 +194,6 @@ func (a *anthropicClient) thinkingRequestOptions() []option.RequestOption {
 	}
 	if p.effort != "" {
 		opts = append(opts, option.WithJSONSet("output_config.effort", p.effort))
-	}
-	if cm := a.contextManagementBody(p); cm != nil {
-		opts = append(opts, option.WithJSONSet("context_management", cm))
-		// The client-level list no longer carries the context-management flag;
-		// requestBetaHeader adds it because context management is enabled here.
-		opts = append(opts, option.WithHeader("anthropic-beta", a.requestBetaHeader()))
 	}
 	return opts
 }
@@ -406,7 +420,7 @@ func assistantPartOrder(rb []replayBlock, hasText bool, nTools int) []assistantP
 // message, or nil when none are stored, the message was cut off by max_tokens
 // (possibly truncated signature) or they were produced by another model.
 func (a *anthropicClient) replayBlocksFor(msg message.Message) []replayBlock {
-	if msg.FinishReason() == message.FinishReasonMaxTokens {
+	if msg.FinishReason() == message.FinishReasonMaxTokens || thinkingDropped(msg.ID) {
 		return nil
 	}
 	for _, tc := range msg.ToolCalls() {
@@ -563,9 +577,47 @@ func (a *anthropicClient) thinkingReplayMode(ctx context.Context, messages []mes
 		return replayAll
 	}
 	if a.plan().thinkingOn() {
+		pinThinkingDrops(messages, replayInFlight)
 		return replayInFlight
 	}
 	return replayNone
+}
+
+// droppedThinking records the assistant messages (by id) whose thinking
+// blocks a request left out because the history was edited or the API
+// rejected them. Once a leading run of thinking blocks has been left out it
+// must stay out: putting the blocks back on the next append-only request
+// (replayInFlight, then replayAll again) re-inserts blocks bound to an older
+// prefix in the middle of the history, which restarts the prompt cache and,
+// on preserved-thinking models, fails the history-editing check (400 or
+// silent drops). Message ids are unique, so the set is process-wide and
+// survives provider client re-creation.
+var droppedThinking sync.Map // message id -> struct{}
+
+func thinkingDropped(id string) bool {
+	if id == "" {
+		return false
+	}
+	_, ok := droppedThinking.Load(id)
+	return ok
+}
+
+// pinThinkingDrops records the assistant turns whose thinking mode leaves
+// out: the turns up to the last user message for replayInFlight, every turn
+// for replayNone. replayAll pins nothing.
+func pinThinkingDrops(messages []message.Message, mode replayMode) {
+	if mode == replayAll {
+		return
+	}
+	start := inFlightStart(messages)
+	for i, m := range messages {
+		if m.Role != message.Assistant || m.ID == "" {
+			continue
+		}
+		if mode == replayNone || i <= start {
+			droppedThinking.Store(m.ID, struct{}{})
+		}
+	}
 }
 
 // inFlightStart returns the index after which assistant messages belong to the

@@ -230,6 +230,17 @@ func (a *agent) toolsForSession(sessionID string) []tools.BaseTool {
 	if !tools.SessionCanDelegate(sessionID) {
 		base = tools.WithoutDelegationSpawnTools(base)
 	}
+	// With provider-native tool search (Anthropic defer_loading) every
+	// deferred tool is listed up front, in a fixed order, and the provider
+	// marks them deferred: discoveries never change the tools array, so the
+	// cached prefix (and preserved thinking) survive. See
+	// native_tool_search.go.
+	if nativeToolSearchOn(sessionID) {
+		if extra := nativeDeferredTools(sessionID, base); len(extra) > 0 {
+			base = append(append(make([]tools.BaseTool, 0, len(base)+len(extra)), base...), extra...)
+		}
+		return mergeSessionTools(base, SessionTools(sessionID))
+	}
 	// Tools this session surfaced through tool_search join at the end (stable
 	// prompt prefix); other sessions' discoveries stay out of this list.
 	if discovered := sessionDiscoveredTools(sessionID); len(discovered) > 0 {

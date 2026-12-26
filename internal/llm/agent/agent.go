@@ -2192,6 +2192,9 @@ func (a *agent) streamAndHandleEvents(ctx context.Context, sessionID string, msg
 	// Only the advertised tool list is filtered; tool execution still looks up from a.currentTools()
 	// so any tool can always be invoked (e.g. if the LLM calls one based on prior context).
 	// The session's own MCP tools (ACP per-session servers) are merged in here.
+	// Native tool search decides how the session lists deferred tools; refresh
+	// it for this request's provider before the list is built.
+	a.syncNativeToolSearch(sessionID, requestProvider)
 	sessionTools := a.toolsForRun(ctx, sessionID)
 	activeTools := sessionTools
 	if filteredNames, ok := ctx.Value(trimmedToolsKey{}).([]string); ok && len(filteredNames) > 0 {
@@ -2211,10 +2214,12 @@ func (a *agent) streamAndHandleEvents(ctx context.Context, sessionID string, msg
 	if sess, sessErr := a.sessions.Get(ctx, sessionID); sessErr == nil {
 		lastPrompt = sess.PromptTokens
 	}
-	requestHistory := a.prepareRequestHistory(sessionID, msgHistory,
+	// Providers that need an append-only history (preserved thinking) clear
+	// server-side instead; native tool search marks the deferred tools.
+	requestCtx, requestHistory := a.prepareProviderRequest(ctx, sessionID, msgHistory, requestProvider, activeTools,
 		effectiveContextWindow(a.agentName, requestProvider.Model()), lastPrompt)
 
-	providerEventChan := requestProvider.StreamResponse(ctx, requestHistory, activeTools)
+	providerEventChan := requestProvider.StreamResponse(requestCtx, requestHistory, activeTools)
 
 	assistantMsg, err := a.messages.Create(ctx, sessionID, message.CreateMessageParams{
 		Role:  message.Assistant,

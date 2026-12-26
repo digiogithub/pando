@@ -20,6 +20,7 @@ import (
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/bedrock"
 	"github.com/anthropics/anthropic-sdk-go/option"
+	"github.com/anthropics/anthropic-sdk-go/packages/param"
 	"github.com/digiogithub/pando/internal/config"
 	"github.com/digiogithub/pando/internal/llm/models"
 	toolsPkg "github.com/digiogithub/pando/internal/llm/tools"
@@ -164,6 +165,13 @@ func claudeCodeHeaders(betaHeader string) []option.RequestOption {
 
 // anthropicBaseBetaHeader returns the client-level anthropic-beta list for a
 // model.
+//
+// redact-thinking-2026-02-12 is deliberately NOT sent: it is undocumented in
+// the public API docs and makes the API return redacted_thinking stubs instead
+// of readable thinking, which defeats thinking {display:"summarized"} (the
+// documented control Pando uses to show reasoning; see thinkingJSONOptions).
+// Visibility is chosen with `display` alone. Replayed redacted_thinking
+// blocks from older turns stay valid either way.
 func anthropicBaseBetaHeader(apiModel string) string {
 	var flags []string
 	if !models.AnthropicCapabilitiesFor(apiModel).AdaptiveThinking {
@@ -172,7 +180,6 @@ func anthropicBaseBetaHeader(apiModel string) string {
 	flags = append(flags,
 		"context-1m-2025-08-07",
 		"prompt-caching-scope-2026-01-05",
-		"redact-thinking-2026-02-12",
 	)
 	return strings.Join(flags, ",")
 }
@@ -194,7 +201,7 @@ func newAnthropicClient(opts providerClientOptions) AnthropicClient {
 	// Added:   context-1m-2025-08-07           (1M-context models)
 	//          context-management-2025-06-27    (only when context management is enabled)
 	//          prompt-caching-scope-2026-01-05  (always sent for firstParty; no-op without scope)
-	//          redact-thinking-2026-02-12       (return redacted_thinking stubs, reduces bandwidth)
+	// Dropped:  redact-thinking-2026-02-12       (conflicts with display:"summarized")
 	// Per-model: interleaved-thinking is implied on adaptive-thinking models
 	// (the docs say to drop it), and context-management is added per request
 	// only when context management is enabled (see requestBetaHeader).
@@ -346,7 +353,26 @@ func (a *anthropicClient) convertMessagesWith(messages []message.Message, mode r
 }
 
 func (a *anthropicClient) convertTools(tools []toolsPkg.BaseTool) []anthropic.ToolUnionParam {
+	return a.convertToolsFor(context.Background(), tools)
+}
+
+// convertToolsFor converts the client tools of a request. Tools named in the
+// request's deferred set (WithDeferredTools, native tool search only) are sent
+// with defer_loading:true and the server tool search tool is added; the cache
+// breakpoint sits on the last non-deferred tool (a deferred tool cannot carry
+// cache_control).
+func (a *anthropicClient) convertToolsFor(ctx context.Context, tools []toolsPkg.BaseTool) []anthropic.ToolUnionParam {
+	deferred := a.requestDeferredTools(ctx)
 	anthropicTools := make([]anthropic.ToolUnionParam, len(tools))
+	lastLoaded := -1
+	anyDeferred := false
+	for i, tool := range tools {
+		if deferred[tool.Info().Name] {
+			anyDeferred = true
+		} else {
+			lastLoaded = i
+		}
+	}
 
 	for i, tool := range tools {
 		info := tool.Info()
@@ -358,14 +384,19 @@ func (a *anthropicClient) convertTools(tools []toolsPkg.BaseTool) []anthropic.To
 				Required:   info.Required,
 			},
 		}
-
-		if i == len(tools)-1 && !a.options.disableCache {
+		if deferred[info.Name] {
+			toolParam.SetExtraFields(map[string]any{"defer_loading": true})
+		} else if i == lastLoaded && !a.options.disableCache {
 			toolParam.CacheControl = anthropic.CacheControlEphemeralParam{
 				Type: "ephemeral",
 			}
 		}
 
 		anthropicTools[i] = anthropic.ToolUnionParam{OfTool: &toolParam}
+	}
+	if anyDeferred {
+		p := param.Override[anthropic.ToolParam](toolSearchToolDef())
+		anthropicTools = append(anthropicTools, anthropic.ToolUnionParam{OfTool: &p})
 	}
 
 	// Provider-native server tools (opt-in, see anthropic_server_tools.go) go
@@ -463,8 +494,8 @@ func (a *anthropicClient) send(ctx context.Context, messages []message.Message, 
 		return a.sendBeta(ctx, messages, tools)
 	}
 	mode := a.thinkingReplayMode(ctx, messages)
-	preparedMessages := a.preparedMessages(a.convertMessagesWith(messages, mode), a.convertTools(tools))
-	requestOptions := append(a.thinkingRequestOptions(), anthropicStructuredOutputOptions(ctx)...)
+	preparedMessages := a.preparedMessages(a.convertMessagesWith(messages, mode), a.convertToolsFor(ctx, tools))
+	requestOptions := a.requestOptions(ctx, false)
 	cfg := config.Get()
 	if cfg.Debug {
 		jsonData, _ := json.Marshal(preparedMessages)
@@ -491,6 +522,7 @@ func (a *anthropicClient) send(ctx context.Context, messages []message.Message, 
 					out := a.convertMessagesWith(messages, m)
 					return out, countThinking(out)
 				})
+				pinThinkingDrops(messages, mode)
 				continue
 			}
 
@@ -536,9 +568,9 @@ func (a *anthropicClient) send(ctx context.Context, messages []message.Message, 
 		usage := a.usage(*anthropicResponse)
 		usage.WebSearchRequests, usage.WebFetchRequests = serverUsage(anthropicResponse.Usage.RawJSON())
 		return &ProviderResponse{
-			Content:      content,
-			ToolCalls:    withServerTurn(a.providerOptions.model.APIModel, a.toolCalls(*anthropicResponse), raw),
-			Usage:        usage,
+			Content:   content,
+			ToolCalls: withServerTurn(a.providerOptions.model.APIModel, a.toolCalls(*anthropicResponse), raw),
+			Usage:     usage,
 		}, nil
 	}
 }
@@ -548,8 +580,8 @@ func (a *anthropicClient) stream(ctx context.Context, messages []message.Message
 		return a.streamBeta(ctx, messages, tools)
 	}
 	mode := a.thinkingReplayMode(ctx, messages)
-	preparedMessages := a.preparedMessages(a.convertMessagesWith(messages, mode), a.convertTools(tools))
-	requestOptions := append(a.thinkingRequestOptions(), anthropicStructuredOutputOptions(ctx)...)
+	preparedMessages := a.preparedMessages(a.convertMessagesWith(messages, mode), a.convertToolsFor(ctx, tools))
+	requestOptions := a.requestOptions(ctx, false)
 	cfg := config.Get()
 
 	var sessionId string
@@ -713,6 +745,7 @@ func (a *anthropicClient) stream(ctx context.Context, messages []message.Message
 					out := a.convertMessagesWith(messages, m)
 					return out, countThinking(out)
 				})
+				pinThinkingDrops(messages, mode)
 				continue
 			}
 			// Context-window overflow: adjust max_tokens and restart stream immediately.

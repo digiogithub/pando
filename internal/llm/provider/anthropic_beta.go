@@ -14,6 +14,7 @@ import (
 
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
+	"github.com/anthropics/anthropic-sdk-go/packages/param"
 	"github.com/digiogithub/pando/internal/config"
 	toolsPkg "github.com/digiogithub/pando/internal/llm/tools"
 	"github.com/digiogithub/pando/internal/logging"
@@ -215,6 +216,21 @@ func (a *anthropicClient) convertMessagesBetaRaw(ctx context.Context, messages [
 }
 
 func (a *anthropicClient) convertToolsBeta(tools []toolsPkg.BaseTool) []anthropic.BetaToolUnionParam {
+	return a.convertToolsBetaFor(context.Background(), tools)
+}
+
+// convertToolsBetaFor mirrors convertToolsFor on the beta param types.
+func (a *anthropicClient) convertToolsBetaFor(ctx context.Context, tools []toolsPkg.BaseTool) []anthropic.BetaToolUnionParam {
+	deferred := a.requestDeferredTools(ctx)
+	lastLoaded := -1
+	anyDeferred := false
+	for i, tool := range tools {
+		if deferred[tool.Info().Name] {
+			anyDeferred = true
+		} else {
+			lastLoaded = i
+		}
+	}
 	betaTools := make([]anthropic.BetaToolUnionParam, len(tools))
 	for i, tool := range tools {
 		info := tool.Info()
@@ -226,10 +242,16 @@ func (a *anthropicClient) convertToolsBeta(tools []toolsPkg.BaseTool) []anthropi
 				Required:   info.Required,
 			},
 		}
-		if i == len(tools)-1 && !a.options.disableCache {
+		if deferred[info.Name] {
+			toolParam.SetExtraFields(map[string]any{"defer_loading": true})
+		} else if i == lastLoaded && !a.options.disableCache {
 			toolParam.CacheControl = a.betaCacheParam()
 		}
 		betaTools[i] = anthropic.BetaToolUnionParam{OfTool: &toolParam}
+	}
+	if anyDeferred {
+		p := param.Override[anthropic.BetaToolParam](toolSearchToolDef())
+		betaTools = append(betaTools, anthropic.BetaToolUnionParam{OfTool: &p})
 	}
 	return append(betaTools, a.serverToolParamsBeta()...)
 }
@@ -336,8 +358,8 @@ func (a *anthropicClient) usageBeta(msg anthropic.BetaMessage) TokenUsage {
 
 func (a *anthropicClient) sendBeta(ctx context.Context, messages []message.Message, tools []toolsPkg.BaseTool) (*ProviderResponse, error) {
 	mode := a.thinkingReplayMode(ctx, messages)
-	prepared := a.preparedMessagesBeta(a.convertMessagesBetaWith(ctx, messages, mode), a.convertToolsBeta(tools))
-	requestOptions := append(a.betaRequestOptions(), anthropicStructuredOutputOptions(ctx)...)
+	prepared := a.preparedMessagesBeta(a.convertMessagesBetaWith(ctx, messages, mode), a.convertToolsBetaFor(ctx, tools))
+	requestOptions := a.requestOptions(ctx, true)
 	cfg := config.Get()
 	if cfg != nil && cfg.Debug {
 		jsonData, _ := json.Marshal(prepared)
@@ -356,6 +378,7 @@ func (a *anthropicClient) sendBeta(ctx context.Context, messages []message.Messa
 					out := a.convertMessagesBetaWith(ctx, messages, m)
 					return out, countThinkingBeta(out)
 				})
+				pinThinkingDrops(messages, mode)
 				continue
 			}
 			if inputTokens, contextLimit, ok := parseContextOverflowError(err); ok {
@@ -403,8 +426,8 @@ func (a *anthropicClient) sendBeta(ctx context.Context, messages []message.Messa
 
 func (a *anthropicClient) streamBeta(ctx context.Context, messages []message.Message, tools []toolsPkg.BaseTool) <-chan ProviderEvent {
 	mode := a.thinkingReplayMode(ctx, messages)
-	prepared := a.preparedMessagesBeta(a.convertMessagesBetaWith(ctx, messages, mode), a.convertToolsBeta(tools))
-	requestOptions := append(a.betaRequestOptions(), anthropicStructuredOutputOptions(ctx)...)
+	prepared := a.preparedMessagesBeta(a.convertMessagesBetaWith(ctx, messages, mode), a.convertToolsBetaFor(ctx, tools))
+	requestOptions := a.requestOptions(ctx, true)
 	cfg := config.Get()
 	if cfg != nil && cfg.Debug {
 		jsonData, _ := json.Marshal(prepared)
@@ -502,6 +525,7 @@ func (a *anthropicClient) streamBeta(ctx context.Context, messages []message.Mes
 					out := a.convertMessagesBetaWith(ctx, messages, m)
 					return out, countThinkingBeta(out)
 				})
+				pinThinkingDrops(messages, mode)
 				acc = anthropic.BetaMessage{}
 				currentToolCallID = ""
 				continue

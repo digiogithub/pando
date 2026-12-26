@@ -21,7 +21,11 @@ import (
 // Below the trigger, old large tool results are replaced in the OUTGOING
 // request (never in the stored messages) by a short placeholder that tells the
 // model how to recover them. Clearing is provider-agnostic and supersedes the
-// Anthropic-only server-side clear_tool_uses edit, which stays off by default.
+// Anthropic-only server-side clear_tool_uses edit, which stays off by default,
+// except on providers that need an append-only history (Claude models with
+// preserved thinking): there the history is sent unchanged and the provider
+// clears server-side with the same thresholds (native_tool_search.go,
+// prepareProviderRequest).
 //
 // Prompt-cache friendliness: a batch fires only when the estimated context
 // passes toolClearTriggerFraction of the trigger and then clears enough to drop

@@ -472,6 +472,7 @@ func (r *rawTurnRecorder) serverUsage() (int64, int64) {
 // serverReplayPlan holds what a request needs to replay server tool turns.
 type serverReplayPlan struct {
 	native    bool            // the request carries native server tools
+	families  map[string]bool // server tool families the request declares
 	serverIDs map[string]bool // ids of server calls (their tool results are skipped)
 	uses      map[string]bool // server_tool_use ids present in replayable turns
 	results   map[string]bool // result tool_use_ids present in replayable turns
@@ -479,8 +480,14 @@ type serverReplayPlan struct {
 }
 
 func (a *anthropicClient) serverReplay(messages []message.Message) serverReplayPlan {
+	n := a.nativeTools()
+	fam := map[string]bool{"web_search": n.WebSearch, "web_fetch": n.WebFetch,
+		// Native tool search turns (server_tool_use + tool_search_tool_result)
+		// replay through the same verbatim path as web search / fetch.
+		"tool_search": a.nativeToolSearchActive()}
 	p := serverReplayPlan{
-		native:    a.nativeTools().Any(),
+		native:    n.Any() || fam["tool_search"],
+		families:  fam,
 		serverIDs: map[string]bool{},
 		uses:      map[string]bool{},
 		results:   map[string]bool{},
@@ -529,6 +536,13 @@ func (a *anthropicClient) rawReplay(plan serverReplayPlan, messages []message.Me
 	if !ok {
 		return nil
 	}
+	// A turn with blocks of a server tool this request does not declare goes
+	// through the regular conversion (text and client calls only).
+	for _, b := range pl.Raw {
+		if f := serverBlockFamily(headOf(b)); f != "" && !plan.familyEnabled(f) {
+			return nil
+		}
+	}
 	keepThinking := false
 	switch mode {
 	case replayAll:
@@ -536,7 +550,7 @@ func (a *anthropicClient) rawReplay(plan serverReplayPlan, messages []message.Me
 	case replayInFlight:
 		keepThinking = i > inFlightStart(messages)
 	}
-	keepThinking = keepThinking && strings.EqualFold(pl.Model, a.providerOptions.model.APIModel)
+	keepThinking = keepThinking && strings.EqualFold(pl.Model, a.providerOptions.model.APIModel) && !thinkingDropped(msg.ID)
 	var out []json.RawMessage
 	for _, b := range pl.Raw {
 		h := headOf(b)
@@ -561,6 +575,33 @@ func (a *anthropicClient) rawReplay(plan serverReplayPlan, messages []message.Me
 		out = append(out, b)
 	}
 	return out
+}
+
+// serverBlockFamily returns the server tool family of a server block
+// ("web_search", "web_fetch", "tool_search", ...), or "" for other blocks.
+func serverBlockFamily(h rawHead) string {
+	var name string
+	switch {
+	case h.Type == "server_tool_use":
+		name = h.Name
+	case isServerResultType(h.Type):
+		name = serverToolNameForResult(h.Type)
+	default:
+		return ""
+	}
+	if strings.HasPrefix(name, "tool_search") {
+		return "tool_search"
+	}
+	return name
+}
+
+// familyEnabled reports whether the request declares the server tool family.
+// Unknown families (blocks of other server tools) follow the web tools.
+func (plan serverReplayPlan) familyEnabled(f string) bool {
+	if v, ok := plan.families[f]; ok {
+		return v
+	}
+	return plan.families["web_search"] || plan.families["web_fetch"]
 }
 
 // rawToParams converts replayed raw blocks to SDK params. Thinking blocks stay
@@ -650,6 +691,14 @@ func summarizeServerResult(h rawHead) (string, bool, bool) {
 		}
 	}
 	switch h.Type {
+	case "tool_search_tool_result":
+		var res struct {
+			ErrorCode string `json:"error_code"`
+		}
+		if json.Unmarshal(h.Content, &res) == nil && res.ErrorCode != "" {
+			return "tool search error: " + res.ErrorCode, true, true
+		}
+		return toolSearchResultSummary(h.Content), false, true
 	case "web_search_tool_result":
 		var hits []struct {
 			Title   string `json:"title"`

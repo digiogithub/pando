@@ -53,6 +53,13 @@ type AnthropicCapabilities struct {
 	// for Claude 4.x / 5.x.
 	WebSearchToolType string
 	WebFetchToolType  string
+	// ToolSearch: the model accepts the server-side tool search tool
+	// (tool_search_tool_regex_20251119 / tool_search_tool_bm25_20251119) and
+	// tools marked defer_loading:true. Platform docs "Tool search tool"
+	// (checked 2026-12-26), supportedModels: Claude Opus 4.5, Haiku 4.5, and
+	// every Claude 4.6+ model (Opus/Sonnet 4.6, Opus 4.7/4.8, all 5.x incl.
+	// Fable/Mythos). Sonnet 4.5 is not listed.
+	ToolSearch bool
 }
 
 // Anthropic server tool type versions (claude-api skill, Server Tools table,
@@ -165,6 +172,7 @@ func AnthropicCapabilitiesFor(apiModel string) AnthropicCapabilities {
 	case v >= 400:
 		caps.ContextManagement = true
 	}
+	caps.ToolSearch = v >= 406 || (v == 405 && (family == "opus" || family == "haiku"))
 	switch {
 	case v >= 406:
 		caps.WebSearchToolType = AnthropicWebSearchDynamic
