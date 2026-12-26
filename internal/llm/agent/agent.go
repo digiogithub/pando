@@ -2553,17 +2553,25 @@ func sessionTokensFromUsage(usage provider.TokenUsage) (prompt, completion int64
 	return usage.InputTokens + usage.CacheCreationTokens + usage.CacheReadTokens, usage.OutputTokens
 }
 
+// usageCost prices one request's token usage (cache writes split by TTL, the
+// Haiku 5.5 long-context tier) without server tool charges.
+func usageCost(model models.Model, usage provider.TokenUsage) float64 {
+	return model.UsageCost(models.UsageTokens{
+		Input:        usage.InputTokens,
+		Output:       usage.OutputTokens,
+		CacheWrite:   usage.CacheCreationTokens,
+		CacheWrite1h: usage.CacheCreation1hTokens,
+		CacheRead:    usage.CacheReadTokens,
+	})
+}
+
 func (a *agent) TrackUsage(ctx context.Context, sessionID string, model models.Model, usage provider.TokenUsage) error {
 	sess, err := a.sessions.Get(ctx, sessionID)
 	if err != nil {
 		return fmt.Errorf("failed to get session: %w", err)
 	}
 
-	cost := model.CostPer1MInCached/1e6*float64(usage.CacheCreationTokens) +
-		model.CostPer1MOutCached/1e6*float64(usage.CacheReadTokens) +
-		model.CostPer1MIn/1e6*float64(usage.InputTokens) +
-		model.CostPer1MOut/1e6*float64(usage.OutputTokens) +
-		provider.ServerToolCost(usage)
+	cost := usageCost(model, usage) + provider.ServerToolCost(usage)
 
 	logging.Debug("TrackUsage", "sessionID", sessionID, "model", model.ID, "cost", cost, "inputTokens", usage.InputTokens, "outputTokens", usage.OutputTokens)
 
@@ -2918,11 +2926,7 @@ func (a *agent) generateAndPersistSummary(ctx context.Context, sessionID string,
 	// next request replaces this estimate with the provider's real input count.
 	sess.PromptTokens = completion
 	sess.CompletionTokens = 0
-	cost := model.CostPer1MInCached/1e6*float64(usage.CacheCreationTokens) +
-		model.CostPer1MOutCached/1e6*float64(usage.CacheReadTokens) +
-		model.CostPer1MIn/1e6*float64(usage.InputTokens) +
-		model.CostPer1MOut/1e6*float64(usage.OutputTokens)
-	sess.Cost += cost
+	sess.Cost += usageCost(model, usage)
 	if _, err = a.sessions.Save(ctx, sess); err != nil {
 		if mode == summaryModeCompaction {
 			return nil, fmt.Errorf("failed to save session after compaction: %w", err)

@@ -326,10 +326,11 @@ func (a *anthropicClient) toolCallsBeta(msg anthropic.BetaMessage) []message.Too
 
 func (a *anthropicClient) usageBeta(msg anthropic.BetaMessage) TokenUsage {
 	return TokenUsage{
-		InputTokens:         msg.Usage.InputTokens,
-		OutputTokens:        msg.Usage.OutputTokens,
-		CacheCreationTokens: msg.Usage.CacheCreationInputTokens,
-		CacheReadTokens:     msg.Usage.CacheReadInputTokens,
+		InputTokens:           msg.Usage.InputTokens,
+		OutputTokens:          msg.Usage.OutputTokens,
+		CacheCreationTokens:   msg.Usage.CacheCreationInputTokens,
+		CacheCreation1hTokens: msg.Usage.CacheCreation.Ephemeral1hInputTokens,
+		CacheReadTokens:       msg.Usage.CacheReadInputTokens,
 	}
 }
 

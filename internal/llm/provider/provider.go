@@ -38,7 +38,11 @@ type TokenUsage struct {
 	InputTokens         int64
 	OutputTokens        int64
 	CacheCreationTokens int64
-	CacheReadTokens     int64
+	// CacheCreation1hTokens is the part of CacheCreationTokens written with the
+	// 1-hour TTL (billed at 2x input instead of 1.25x). Only Anthropic's beta
+	// usage reports the per-TTL breakdown; zero elsewhere.
+	CacheCreation1hTokens int64
+	CacheReadTokens       int64
 	// ReasoningTokens is populated only by providers whose SDK response
 	// exposes a distinct reasoning/thinking token count; zero otherwise.
 	ReasoningTokens int64

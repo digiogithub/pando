@@ -1599,7 +1599,8 @@ type ProviderAccount struct {
 	// (clear_tool_uses) for this account. Off by default; ignored on Bedrock and
 	// on models that do not support it.
 	AnthropicContextManagement *AnthropicContextManagementConfig `json:"anthropicContextManagement,omitempty" toml:"anthropicContextManagement,omitempty"`
-	// AnthropicCacheTTL1h makes prompt-cache breakpoints use the 1 hour TTL.
+	// AnthropicCacheTTL1h makes the tools and system prompt-cache breakpoints use
+	// the 1 hour TTL; the per-turn message-tail breakpoints keep the 5 minute TTL.
 	// Off by default (5 minute TTL).
 	AnthropicCacheTTL1h bool `json:"anthropicCacheTtl1h,omitempty" toml:"anthropicCacheTtl1h,omitempty"`
 }

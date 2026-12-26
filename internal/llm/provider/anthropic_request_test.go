@@ -268,8 +268,11 @@ func TestCacheTTL1hUsesBetaAndTTL(t *testing.T) {
 	params := a.preparedMessagesBeta(a.convertMessagesBeta(context.Background(), toolTurnHistory()), nil)
 	raw, _ := json.Marshal(params)
 	s := string(raw)
-	if got := strings.Count(s, `"ttl":"1h"`); got != 3 {
-		t.Fatalf("ttl 1h count = %d, want 3 (system + 2 tail): %s", got, s)
+	if got := strings.Count(s, `"ttl":"1h"`); got != 1 {
+		t.Fatalf("ttl 1h count = %d, want 1 (system only; the tail stays 5m): %s", got, s)
+	}
+	if got := strings.Count(s, `"cache_control"`); got != 3 {
+		t.Fatalf("cache_control count = %d, want 3 (system + 2 tail): %s", got, s)
 	}
 	if !strings.Contains(a.requestBetaHeader(anthropicFilesBeta), anthropicFilesBeta) {
 		t.Fatal("beta header lost the files flag")
@@ -551,5 +554,44 @@ func TestRequestBodySonnet55ThinkingOffUsesBetweenTools(t *testing.T) {
 	}
 	if _, ok := requestBody(t, o, userMsg("hi"))["thinking"]; ok {
 		t.Fatal("Opus 5.5 with thinking off must not send a thinking field")
+	}
+}
+
+// With the 1h TTL, only the stable prefix (last tool + system) is written to
+// the 1h cache; the moving message tail stays on the 5m TTL.
+func TestCacheTTL1hStablePrefixOnly(t *testing.T) {
+	a := &anthropicClient{
+		providerOptions: providerClientOptions{model: models.Model{APIModel: "claude-sonnet-4-6"}, systemMessage: "sys"},
+		options:         anthropicOptions{cacheTTL1h: true},
+	}
+	params := a.preparedMessagesBeta(
+		a.convertMessagesBeta(context.Background(), toolTurnHistory()),
+		a.convertToolsBeta([]toolsPkg.BaseTool{testToolForCache()}),
+	)
+	raw, _ := json.Marshal(params)
+	var body struct {
+		Tools    []map[string]any  `json:"tools"`
+		System   []map[string]any  `json:"system"`
+		Messages []json.RawMessage `json:"messages"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		t.Fatal(err)
+	}
+	ttl := func(block map[string]any) any {
+		cc, _ := block["cache_control"].(map[string]any)
+		return cc["ttl"]
+	}
+	if got := ttl(body.Tools[len(body.Tools)-1]); got != "1h" {
+		t.Fatalf("last tool ttl = %v, want 1h", got)
+	}
+	if got := ttl(body.System[len(body.System)-1]); got != "1h" {
+		t.Fatalf("system ttl = %v, want 1h", got)
+	}
+	tail, _ := json.Marshal(body.Messages)
+	if strings.Contains(string(tail), `"ttl"`) {
+		t.Fatalf("message tail must use the default 5m TTL: %s", tail)
+	}
+	if n := strings.Count(string(tail), "cache_control"); n != 2 {
+		t.Fatalf("tail breakpoints = %d, want 2", n)
 	}
 }

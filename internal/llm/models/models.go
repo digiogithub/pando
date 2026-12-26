@@ -82,10 +82,6 @@ func (m Model) DisplayLabel(sameTypeAccountCount int) string {
 }
 
 // Model IDs
-const ( // GEMINI
-	// Bedrock
-	BedrockClaude37Sonnet ModelID = "bedrock.claude-3.7-sonnet"
-)
 
 const (
 	ProviderBedrock ModelProvider = "bedrock"
@@ -182,26 +178,13 @@ func deleteSupportedModels(ids ...ModelID) {
 	})
 }
 
-var staticSupportedModels = map[ModelID]Model{
-	// Bedrock (static, no simple model listing endpoint)
-	BedrockClaude37Sonnet: {
-		ID:                 BedrockClaude37Sonnet,
-		Name:               "Bedrock: Claude 3.7 Sonnet",
-		Provider:           ProviderBedrock,
-		APIModel:           "anthropic.claude-3-7-sonnet-20250219-v1:0",
-		CostPer1MIn:        3.0,
-		CostPer1MInCached:  3.75,
-		CostPer1MOutCached: 0.30,
-		CostPer1MOut:       15.0,
-	},
-}
-
 func init() {
 	// Azure and VertexAI are kept static because they don't expose a simple model listing endpoint.
 	// Anthropic models are hardcoded (same approach as Claude Code CLI) since the model list is static.
 	// Gemini includes a curated static baseline, and dynamic discovery augments provider coverage.
 	// All other providers populate models dynamically via RefreshProviderModels.
-	catalogue := maps.Clone(staticSupportedModels)
+	// Bedrock is static too (no simple model listing endpoint); see bedrock.go.
+	catalogue := maps.Clone(BedrockModels)
 	maps.Copy(catalogue, AzureModels)
 	maps.Copy(catalogue, VertexAIGeminiModels)
 	maps.Copy(catalogue, GeminiModels)

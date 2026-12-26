@@ -60,9 +60,14 @@ func WithAnthropicContextManagement(cm AnthropicContextManagement) AnthropicOpti
 	}
 }
 
-// WithAnthropicCacheTTL1h makes every cache breakpoint use the 1 hour TTL
-// (cache_control {type:"ephemeral", ttl:"1h"}). It routes requests through the
-// beta Messages endpoint, whose SDK types carry the ttl field.
+// WithAnthropicCacheTTL1h makes the stable cache breakpoints (last tool and
+// system prompt) use the 1 hour TTL (cache_control {type:"ephemeral",
+// ttl:"1h"}). The two message-tail breakpoints keep the default 5 minute TTL:
+// they move every turn, so a 1h write there would pay 2x input instead of
+// 1.25x for an entry that is superseded on the next request. Longer TTLs must
+// precede shorter ones, which tools -> system -> messages satisfies. It routes
+// requests through the beta Messages endpoint, whose SDK types carry the ttl
+// field.
 func WithAnthropicCacheTTL1h(enabled bool) AnthropicOption {
 	return func(options *anthropicOptions) {
 		options.cacheTTL1h = enabled
@@ -594,12 +599,20 @@ func (a *anthropicClient) cacheParam() anthropic.CacheControlEphemeralParam {
 	return anthropic.CacheControlEphemeralParam{Type: "ephemeral"}
 }
 
+// betaCacheParam is the breakpoint for the stable prefix (last tool, system
+// prompt): 1 hour TTL when cacheTTL1h is set.
 func (a *anthropicClient) betaCacheParam() anthropic.BetaCacheControlEphemeralParam {
 	c := anthropic.BetaCacheControlEphemeralParam{Type: "ephemeral"}
 	if a.options.cacheTTL1h {
 		c.TTL = anthropic.BetaCacheControlEphemeralTTLTTL1h
 	}
 	return c
+}
+
+// betaTailCacheParam is the breakpoint for the moving message tail: always the
+// default 5 minute TTL (see WithAnthropicCacheTTL1h).
+func (a *anthropicClient) betaTailCacheParam() anthropic.BetaCacheControlEphemeralParam {
+	return anthropic.BetaCacheControlEphemeralParam{Type: "ephemeral"}
 }
 
 // tailCacheMessageIndexes returns the indexes of the last two user-role
@@ -658,7 +671,7 @@ func (a *anthropicClient) markTailCacheBeta(msgs []anthropic.BetaMessageParam) {
 		if len(content) == 0 {
 			continue
 		}
-		cc := a.betaCacheParam()
+		cc := a.betaTailCacheParam()
 		switch last := &content[len(content)-1]; {
 		case last.OfText != nil:
 			last.OfText.CacheControl = cc
