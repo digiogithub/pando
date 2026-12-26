@@ -48,14 +48,14 @@ func TestGeminiBuildThinkingConfig(t *testing.T) {
 			wantLevel: genai.ThinkingLevelHigh,
 		},
 		{
-			name:       "gemini 2.5 pro uses thinking budget",
+			name:       "gemini 2.5 pro uses dynamic thinking budget",
 			apiModel:   "gemini-2.5-pro",
-			wantBudget: int32Ptr(2000),
+			wantBudget: int32Ptr(-1),
 		},
 		{
-			name:       "gemini 2.5 flash uses thinking budget",
+			name:       "gemini 2.5 flash uses dynamic thinking budget",
 			apiModel:   "gemini-2.5-flash",
-			wantBudget: int32Ptr(2000),
+			wantBudget: int32Ptr(-1),
 		},
 		{
 			name:     "gemini 2.5 flash-lite has no thinking config",

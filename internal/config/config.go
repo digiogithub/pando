@@ -3439,14 +3439,9 @@ func hasAWSCredentials() bool {
 // hasVertexAICredentials checks if VertexAI credentials are available in the environment.
 func hasVertexAICredentials() bool {
 	// Check for explicit VertexAI parameters
-	if os.Getenv("VERTEXAI_PROJECT") != "" && os.Getenv("VERTEXAI_LOCATION") != "" {
-		return true
-	}
-	// Check for Google Cloud project and location
-	if os.Getenv("GOOGLE_CLOUD_PROJECT") != "" && (os.Getenv("GOOGLE_CLOUD_REGION") != "" || os.Getenv("GOOGLE_CLOUD_LOCATION") != "") {
-		return true
-	}
-	return false
+	// The location defaults to "global" (required by Gemini 3), so a project
+	// alone is enough.
+	return os.Getenv("VERTEXAI_PROJECT") != "" || os.Getenv("GOOGLE_CLOUD_PROJECT") != ""
 }
 
 func hasCopilotCredentials() bool {

@@ -316,6 +316,12 @@ func NewProviderFromAccount(account config.ProviderAccount, model models.Model, 
 		}
 	}
 
+	if providerType == models.ProviderVertexAI {
+		// Vertex AI: account BaseURL is a custom endpoint (proxy / PSC) and
+		// ExtraHeaders go on every request (e.g. x-goog-user-project).
+		opts = append(opts, WithGeminiOptions(WithGeminiBaseURL(account.BaseURL), WithGeminiHeaders(account.ExtraHeaders)))
+	}
+
 	return NewProvider(providerType, opts...)
 }
 

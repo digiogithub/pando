@@ -3,7 +3,15 @@ package models
 const (
 	ProviderGemini ModelProvider = "gemini"
 
-	// Gemini 3 preview models (require preview access)
+	// Gemini 3.x stable models (Gemini API model list, 2026-12).
+	Gemini38Flash     ModelID = "gemini.gemini-3.8-flash"
+	Gemini36Flash     ModelID = "gemini.gemini-3.6-flash"
+	Gemini35FlashLite ModelID = "gemini.gemini-3.5-flash-lite"
+	Gemini31FlashLite ModelID = "gemini.gemini-3.1-flash-lite"
+
+	// Gemini 3 preview models (require preview access). gemini-3-pro-preview
+	// and gemini-3.1-flash-lite-preview are shut down: their ids stay as
+	// aliases of the current models so existing configs keep working.
 	Gemini31ProPreview       ModelID = "gemini.gemini-3.1-pro-preview-customtools"
 	Gemini31ProPreviewBase   ModelID = "gemini.gemini-3.1-pro-preview"
 	Gemini31FlashLitePreview ModelID = "gemini.gemini-3.1-flash-lite-preview"
@@ -32,6 +40,48 @@ const (
 // thinking. Gemini 2.0 models keep their 8,192 cap. A live fetch
 // (outputTokenLimit / inputTokenLimit) overrides these values.
 var GeminiModels = map[ModelID]Model{
+	// --- Gemini 3.x stable models ---
+	Gemini38Flash: {
+		ID:                  Gemini38Flash,
+		Name:                "Gemini 3.8 Flash",
+		Provider:            ProviderGemini,
+		APIModel:            "gemini-3.8-flash",
+		ContextWindow:       1_000_000,
+		DefaultMaxTokens:    65_536,
+		CanReason:           true,
+		SupportsAttachments: true,
+	},
+	Gemini36Flash: {
+		ID:                  Gemini36Flash,
+		Name:                "Gemini 3.6 Flash",
+		Provider:            ProviderGemini,
+		APIModel:            "gemini-3.6-flash",
+		ContextWindow:       1_000_000,
+		DefaultMaxTokens:    65_536,
+		CanReason:           true,
+		SupportsAttachments: true,
+	},
+	Gemini35FlashLite: {
+		ID:                  Gemini35FlashLite,
+		Name:                "Gemini 3.5 Flash Lite",
+		Provider:            ProviderGemini,
+		APIModel:            "gemini-3.5-flash-lite",
+		ContextWindow:       1_000_000,
+		DefaultMaxTokens:    65_536,
+		CanReason:           true,
+		SupportsAttachments: true,
+	},
+	Gemini31FlashLite: {
+		ID:                  Gemini31FlashLite,
+		Name:                "Gemini 3.1 Flash Lite",
+		Provider:            ProviderGemini,
+		APIModel:            "gemini-3.1-flash-lite",
+		ContextWindow:       1_000_000,
+		DefaultMaxTokens:    65_536,
+		CanReason:           true,
+		SupportsAttachments: true,
+	},
+
 	// --- Gemini 3 preview models ---
 	Gemini31ProPreview: {
 		ID:                  Gemini31ProPreview,
@@ -55,9 +105,9 @@ var GeminiModels = map[ModelID]Model{
 	},
 	Gemini31FlashLitePreview: {
 		ID:                  Gemini31FlashLitePreview,
-		Name:                "Gemini 3.1 Flash Lite Preview",
+		Name:                "Gemini 3.1 Flash Lite",
 		Provider:            ProviderGemini,
-		APIModel:            "gemini-3.1-flash-lite-preview",
+		APIModel:            "gemini-3.1-flash-lite", // preview shut down
 		ContextWindow:       1_000_000,
 		DefaultMaxTokens:    65_536,
 		CanReason:           true,
@@ -65,9 +115,9 @@ var GeminiModels = map[ModelID]Model{
 	},
 	Gemini30ProPreview: {
 		ID:                  Gemini30ProPreview,
-		Name:                "Gemini 3 Pro Preview",
+		Name:                "Gemini 3.1 Pro Preview",
 		Provider:            ProviderGemini,
-		APIModel:            "gemini-3-pro-preview",
+		APIModel:            "gemini-3.1-pro-preview", // gemini-3-pro-preview shut down
 		ContextWindow:       1_000_000,
 		DefaultMaxTokens:    65_536,
 		CanReason:           true,
