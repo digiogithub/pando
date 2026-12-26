@@ -165,9 +165,16 @@ func (s *rsStore) lookup(key, callID string) *rsTurnState {
 // server rejects them.
 type rsFeatures struct {
 	summary, verbosity, include, cacheKey bool
+	// cacheRetention sends prompt_cache_retention "24h" (models that take it).
+	cacheRetention bool
+	// replay sends the stored reasoning items (and their item ids) back. It is
+	// turned off for the rest of the request when the server rejects them.
+	replay bool
 }
 
-func newRSFeatures() rsFeatures { return rsFeatures{true, true, true, true} }
+func newRSFeatures() rsFeatures {
+	return rsFeatures{summary: true, verbosity: true, include: true, cacheKey: true, cacheRetention: true, replay: true}
+}
 
 // degrade turns off the optional field a 400 error complains about and
 // reports whether anything changed (so the request is worth repeating).
@@ -179,6 +186,8 @@ func (f *rsFeatures) degrade(err error) bool {
 	body := strings.ToLower(apierr.RawJSON() + " " + apierr.Message)
 	changed := false
 	switch {
+	case f.cacheRetention && strings.Contains(body, "prompt_cache_retention"):
+		f.cacheRetention, changed = false, true
 	case f.verbosity && strings.Contains(body, "verbosity"):
 		f.verbosity, changed = false, true
 	case f.summary && strings.Contains(body, "summary"):
@@ -216,11 +225,14 @@ func isResponsesUnsupported(err error) bool {
 }
 
 // rsItemNotFoundRe matches the error returned when a replayed item id (a
-// stale reasoning/function_call/message id) no longer exists server side.
-var rsItemNotFoundRe = regexp.MustCompile(`(?i)item\s+(with\s+id\s+)?['"]?(rs|fc|msg)_[A-Za-z0-9]+['"]?\s+(was\s+)?not\s+found`)
+// stale reasoning/function_call/message id) no longer exists server side, and
+// the errors returned when a replayed reasoning item cannot be used: its
+// encrypted_content does not decrypt (another organisation, key or model) or
+// it lost its required following item.
+var rsItemNotFoundRe = regexp.MustCompile(`(?i)(item\s+(with\s+id\s+)?['"]?(rs|fc|msg)_[A-Za-z0-9_-]+['"]?\s+(was\s+)?not\s+found|invalid_encrypted_content|encrypted[ _]content[^"]{0,80}(could not|cannot|can't|failed|invalid|not valid|verif|decrypt)|of\s+type\s+'reasoning'\s+was\s+provided\s+without)`)
 
-// isResponsesItemNotFound reports whether err complains about a stale replayed
-// item ("Item 'rs_...' not found").
+// isResponsesItemNotFound reports whether err complains about a replayed item
+// ("Item 'rs_...' not found", undecryptable encrypted_content).
 func isResponsesItemNotFound(err error) bool {
 	var apierr *openai.Error
 	if !errors.As(err, &apierr) {
@@ -279,7 +291,7 @@ func (o *openaiClient) buildResponsesBodyFormat(msgs []message.Message, tls []to
 	sessionID := sessionIDOf(msgs)
 	body := map[string]any{
 		"model":             model.APIModel,
-		"input":             o.convertMessagesToResponses(msgs, rsStoreKey(sessionID, model.APIModel)),
+		"input":             o.convertMessagesToResponsesReplay(msgs, rsStoreKey(sessionID, model.APIModel), f.replay),
 		"stream":            true,
 		"store":             false,
 		"max_output_tokens": o.providerOptions.maxTokens,
@@ -323,6 +335,9 @@ func (o *openaiClient) buildResponsesBodyFormat(msgs []message.Message, tls []to
 	}
 	if f.cacheKey && sessionID != "" {
 		body["prompt_cache_key"] = sessionID
+	}
+	if f.cacheRetention && o.extendedCacheRetention() {
+		body["prompt_cache_retention"] = "24h"
 	}
 	return json.Marshal(body)
 }
@@ -384,84 +399,14 @@ func (o *openaiClient) convertToolsToResponses(tls []tools.BaseTool) []map[strin
 }
 
 func (o *openaiClient) convertMessagesToResponses(msgs []message.Message, storeKey string) []any {
-	input := []any{}
-	replayable := replayableToolCallIDs(msgs)
-	attach := o.providerOptions.model.SupportsAttachments
+	return o.convertMessagesToResponsesReplay(msgs, storeKey, true)
+}
 
-	for _, msg := range msgs {
-		switch msg.Role {
-		case message.User:
-			content := []any{map[string]any{"type": "input_text", "text": msg.Content().String()}}
-			for _, bin := range msg.BinaryContent() {
-				content = append(content, map[string]any{
-					"type": "input_image", "image_url": bin.String(models.ProviderOpenAI), "detail": "auto",
-				})
-			}
-			input = append(input, map[string]any{"type": "message", "role": "user", "content": content})
-
-		case message.Assistant:
-			var calls []message.ToolCall
-			for _, tc := range msg.ToolCalls() {
-				if isReplayableToolCall(tc) {
-					calls = append(calls, tc)
-				}
-			}
-			var state *rsTurnState
-			if len(calls) > 0 {
-				state = openaiReasoningStore.lookup(storeKey, calls[0].ID)
-			}
-			if state != nil {
-				for _, r := range state.reasoning {
-					input = append(input, r)
-				}
-			}
-			if text := msg.Content().String(); text != "" {
-				item := map[string]any{
-					"type": "message", "role": "assistant", "status": "completed",
-					"content": []any{map[string]any{"type": "output_text", "text": text, "annotations": []any{}}},
-				}
-				if state != nil && state.msgID != "" {
-					item["id"] = state.msgID
-				}
-				input = append(input, item)
-			}
-			for _, tc := range calls {
-				item := map[string]any{
-					"type":      "function_call",
-					"call_id":   tc.ID,
-					"name":      tc.Name,
-					"arguments": sanitizeToolCallArguments(tc.Name, tc.Input),
-				}
-				if state != nil {
-					if id := state.fcIDs[tc.ID]; id != "" {
-						item["id"] = id
-					}
-				}
-				input = append(input, item)
-			}
-
-		case message.Tool:
-			for _, result := range msg.ToolResults() {
-				if !replayable[result.ToolCallID] {
-					continue
-				}
-				input = append(input, map[string]any{
-					"type": "function_call_output", "call_id": result.ToolCallID, "output": result.Content,
-				})
-				// function_call_output cannot carry images; send them as a user message.
-				if attach && len(result.Images) > 0 {
-					content := []any{map[string]any{"type": "input_text", "text": "Image(s) returned by the previous tool call:"}}
-					for _, img := range result.Images {
-						content = append(content, map[string]any{
-							"type": "input_image", "image_url": img.String(models.ProviderOpenAI), "detail": "auto",
-						})
-					}
-					input = append(input, map[string]any{"type": "message", "role": "user", "content": content})
-				}
-			}
-		}
-	}
-	return input
+// convertMessagesToResponsesReplay is convertMessagesToResponses with the
+// reasoning replay switch (off after the server rejected a replayed item).
+func (o *openaiClient) convertMessagesToResponsesReplay(msgs []message.Message, storeKey string, replay bool) []any {
+	return responsesInputItems(msgs, o.providerOptions.model.APIModel, o.providerOptions.model.SupportsAttachments,
+		models.ProviderOpenAI, storeKey, replay)
 }
 
 // ---- streaming ----
@@ -655,16 +600,7 @@ func (o *openaiClient) finalizeResponses(run *rsRun, sessionID string) *Provider
 				fcIDs[it.CallID] = it.ID
 			}
 		case "reasoning":
-			if it.EncryptedContent == "" || it.ID == "" {
-				continue
-			}
-			item := map[string]any{"type": "reasoning", "id": it.ID, "encrypted_content": it.EncryptedContent}
-			summary := any([]any{})
-			if len(it.Summary) > 0 && string(it.Summary) != "null" {
-				summary = it.Summary
-			}
-			item["summary"] = summary
-			if b, err := json.Marshal(item); err == nil {
+			if b := replayableReasoningItem(it); b != nil {
 				reasoning = append(reasoning, b)
 			}
 		case "message":
@@ -685,14 +621,8 @@ func (o *openaiClient) finalizeResponses(run *rsRun, sessionID string) *Provider
 		}
 	}
 
-	if len(calls) > 0 && len(reasoning) > 0 {
-		ids := make([]string, len(calls))
-		for i, c := range calls {
-			ids[i] = c.ID
-		}
-		openaiReasoningStore.put(rsStoreKey(sessionID, o.providerOptions.model.APIModel), calls[0].ID,
-			&rsTurnState{reasoning: reasoning, msgID: msgID, fcIDs: fcIDs}, ids)
-	}
+	rememberResponsesReasoning(sessionID, o.providerOptions.model.APIModel, calls,
+		&rsTurnState{reasoning: reasoning, msgID: msgID, fcIDs: fcIDs})
 
 	reason := ""
 	if run.resp.IncompleteDetails != nil {
@@ -758,6 +688,7 @@ func (o *openaiClient) streamResponses(ctx context.Context, msgs []message.Messa
 				// replay. This is checked first because it can arrive as a 404.
 				if !droppedReplay && isResponsesItemNotFound(err) {
 					droppedReplay = true
+					feats.replay = false
 					logging.Warn("OpenAI Responses API rejected a replayed item; retrying without stored reasoning", "model", o.providerOptions.model.APIModel, "error", err)
 					openaiReasoningStore.drop(rsStoreKey(sessionID, o.providerOptions.model.APIModel))
 					continue

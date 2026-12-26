@@ -17,7 +17,6 @@ import (
 	"github.com/digiogithub/pando/internal/logging"
 	"github.com/digiogithub/pando/internal/message"
 	"github.com/digiogithub/pando/internal/notify"
-	"github.com/google/uuid"
 	"github.com/openai/openai-go"
 	"github.com/openai/openai-go/option"
 	"github.com/openai/openai-go/responses"
@@ -34,6 +33,9 @@ type copilotOptions struct {
 	// utilityModel, when set, is tried first for non-streaming requests. It is
 	// Copilot's free utility model, used for session titles.
 	utilityModel string
+	// messagesEndpoint routes Claude models advertising /v1/messages to
+	// Copilot's Messages endpoint (copilot_messages.go); nil = env default.
+	messagesEndpoint *bool
 }
 
 type CopilotOption func(*copilotOptions)
@@ -51,6 +53,8 @@ type copilotClient struct {
 	// autoSessionToken unlocks the model Copilot's Auto router picked for this
 	// request. It is only set on the per-request copy made by forRequest.
 	autoSessionToken string
+	// messagesClients caches the Anthropic clients used for /v1/messages.
+	messagesClients *copilotMessagesClients
 }
 
 type CopilotClient ProviderClient
@@ -464,9 +468,13 @@ func (c *copilotClient) send(ctx context.Context, messages []message.Message, to
 	if utility, ok := c.sendWithUtilityModel(ctx, messages, tools); ok {
 		return utility, nil
 	}
+	c.ensureMessagesClients()
 	c, err = c.forRequest(ctx, messages)
 	if err != nil {
 		return nil, err
+	}
+	if c.useMessagesAPI() {
+		return c.sendWithMessagesAPI(ctx, messages, tools)
 	}
 	if c.isResponsesAPIModel() {
 		return c.sendWithResponsesAPI(ctx, messages, tools)
@@ -563,12 +571,16 @@ func (c *copilotClient) send(ctx context.Context, messages []message.Message, to
 }
 
 func (c *copilotClient) stream(ctx context.Context, messages []message.Message, tools []toolsPkg.BaseTool) <-chan ProviderEvent {
+	c.ensureMessagesClients()
 	c, routeErr := c.forRequest(ctx, messages)
 	if routeErr != nil {
 		errChan := make(chan ProviderEvent, 1)
 		errChan <- ProviderEvent{Type: EventError, Error: routeErr}
 		close(errChan)
 		return errChan
+	}
+	if c.useMessagesAPI() {
+		return c.streamWithMessagesAPI(ctx, messages, tools)
 	}
 	if c.isResponsesAPIModel() {
 		return c.streamWithResponsesAPI(ctx, messages, tools)
@@ -824,7 +836,7 @@ func (c *copilotClient) convertMessagesToResponsesInput(msgs []message.Message) 
 				}
 				item := responses.ResponseInputItemParamOfOutputMessage(
 					[]responses.ResponseOutputMessageContentUnionParam{textContent},
-					"msg_"+uuid.New().String(),
+					copilotOutputMessageID(msg),
 					responses.ResponseOutputMessageStatusCompleted,
 				)
 				input = append(input, item)
@@ -963,15 +975,22 @@ func (c *copilotClient) sendWithResponsesAPI(ctx context.Context, msgs []message
 	cfg := config.Get()
 	attempts := 0
 	reasoningStripped := false
+	stateless := c.copilotResponsesStatelessOpts(msgs, true)
 	for {
 		attempts++
 		client := c.requestClient(ctx, msgs)
-		resp, err := client.Responses.New(ctx, params, responsesReasoningSummaryOpts(params)...)
+		resp, err := client.Responses.New(ctx, params, copilotResponsesRequestOpts(params, stateless)...)
 		if err != nil {
 			if !reasoningStripped && params.Reasoning.IsPresent() && isReasoningSummaryRejection(err) {
 				logging.Warn("Copilot Responses API rejected the reasoning summary request; retrying without it", "model", c.providerOptions.model.APIModel, "error", err)
 				params.Reasoning = shared.ReasoningParam{}
 				reasoningStripped = true
+				continue
+			}
+			if stateless != nil && isCopilotReplayRejection(err) {
+				logging.Warn("Copilot Responses API rejected stateless reasoning replay; retrying without it", "model", c.providerOptions.model.APIModel, "error", err)
+				openaiReasoningStore.drop(rsStoreKey(sessionIDOf(msgs), c.providerOptions.model.APIModel))
+				stateless = nil
 				continue
 			}
 			retry, after, retryErr := c.shouldRetry(attempts, err)
@@ -1015,6 +1034,7 @@ func (c *copilotClient) sendWithResponsesAPI(ctx context.Context, msgs []message
 			}
 		}
 
+		c.rememberCopilotResponsesReasoning(msgs, resp.Output, toolCalls)
 		finishReason := c.responsesFinishReason(string(resp.Status))
 		if len(toolCalls) > 0 {
 			finishReason = message.FinishReasonToolUse
@@ -1061,6 +1081,7 @@ func (c *copilotClient) streamWithResponsesAPI(ctx context.Context, msgs []messa
 	cfg := config.Get()
 	attempts := 0
 	reasoningStripped := false
+	stateless := c.copilotResponsesStatelessOpts(msgs, true)
 	eventChan := make(chan ProviderEvent)
 
 	go func() {
@@ -1070,7 +1091,7 @@ func (c *copilotClient) streamWithResponsesAPI(ctx context.Context, msgs []messa
 				logging.Debug("Copilot Responses API stream started", "model", c.providerOptions.model.APIModel, "attempt", attempts)
 			}
 			client := c.requestClient(ctx, msgs)
-			stream := client.Responses.NewStreaming(ctx, params, responsesReasoningSummaryOpts(params)...)
+			stream := client.Responses.NewStreaming(ctx, params, copilotResponsesRequestOpts(params, stateless)...)
 
 			currentContent := ""
 			var completedResp responses.Response
@@ -1114,6 +1135,12 @@ func (c *copilotClient) streamWithResponsesAPI(ctx context.Context, msgs []messa
 				reasoningStripped = true
 				continue
 			}
+			if err != nil && !errors.Is(err, io.EOF) && stateless != nil && currentContent == "" && isCopilotReplayRejection(err) {
+				logging.Warn("Copilot Responses API rejected stateless reasoning replay; retrying stream without it", "model", c.providerOptions.model.APIModel, "error", err)
+				openaiReasoningStore.drop(rsStoreKey(sessionIDOf(msgs), c.providerOptions.model.APIModel))
+				stateless = nil
+				continue
+			}
 			if err == nil || errors.Is(err, io.EOF) {
 				// Extract tool calls from the complete response output
 				var toolCalls []message.ToolCall
@@ -1129,6 +1156,7 @@ func (c *copilotClient) streamWithResponsesAPI(ctx context.Context, msgs []messa
 					}
 				}
 
+				c.rememberCopilotResponsesReasoning(msgs, completedResp.Output, toolCalls)
 				finishReason := c.responsesFinishReason(string(completedResp.Status))
 				if len(toolCalls) > 0 {
 					finishReason = message.FinishReasonToolUse

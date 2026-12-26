@@ -319,6 +319,21 @@ func NewProviderFromAccount(account config.ProviderAccount, model models.Model, 
 		return NewProvider(models.ProviderOpenAICompatible, opts...)
 	}
 
+	// Azure: the account BaseURL is the resource endpoint (v1 or legacy, see
+	// azure.go) and its extra headers apply to every request.
+	if providerType == models.ProviderAzure {
+		var azureOpts []OpenAIOption
+		if account.BaseURL != "" {
+			azureOpts = append(azureOpts, WithOpenAIBaseURL(account.BaseURL))
+		}
+		if len(account.ExtraHeaders) > 0 {
+			azureOpts = append(azureOpts, WithOpenAIExtraHeaders(account.ExtraHeaders))
+		}
+		if len(azureOpts) > 0 {
+			opts = append(opts, WithOpenAIOptions(azureOpts...))
+		}
+	}
+
 	// For providers that support a custom BaseURL (ollama, llama-cpp, openai, etc.), pass it via their option
 	if account.BaseURL != "" {
 		switch providerType {
@@ -484,7 +499,7 @@ func ReasoningEffortOptions(model models.Model, effort string) []ProviderClientO
 		return nil
 	}
 	switch model.Provider {
-	case models.ProviderOpenRouter, models.ProviderXAI, models.ProviderGROQ, models.ProviderOpenAICompatible:
+	case models.ProviderOpenRouter, models.ProviderXAI, models.ProviderGROQ, models.ProviderOpenAICompatible, models.ProviderAzure:
 		if !model.CanReason {
 			return nil
 		}

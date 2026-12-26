@@ -109,3 +109,13 @@ func IsCopilotResponsesAPIModel(apiModel string) bool {
 	fmt.Sscanf(m[1], "%d", &major)
 	return major >= 5 && !isCopilotGPT5Mini(apiModel)
 }
+
+// CopilotModelUsesMessagesAPI reports whether a Copilot model can be driven
+// through Copilot's Anthropic-compatible Messages endpoint (/v1/messages): a
+// Claude model whose advertised supported_endpoints include it. The provider
+// only uses it when the route is enabled (it is opt-in, see
+// provider.WithCopilotMessagesEndpoint); models without endpoint metadata
+// never qualify.
+func CopilotModelUsesMessagesAPI(m Model) bool {
+	return IsCopilotAnthropicModel(m.APIModel) && slices.Contains(m.SupportedEndpoints, CopilotEndpointMessages)
+}

@@ -14,7 +14,32 @@ const (
 	AzureO3           ModelID = "azure.o3"
 	AzureO3Mini       ModelID = "azure.o3-mini"
 	AzureO4Mini       ModelID = "azure.o4-mini"
+	AzureGPT5         ModelID = "azure.gpt-5"
+	AzureGPT5Mini     ModelID = "azure.gpt-5-mini"
+	AzureGPT5Codex    ModelID = "azure.gpt-5-codex"
+	AzureGPT51        ModelID = "azure.gpt-5.1"
+	AzureGPT51Codex   ModelID = "azure.gpt-5.1-codex"
 )
+
+// azureGPT5 builds a GPT-5 family entry. Azure bills the global standard
+// deployments at OpenAI's list prices; models.dev enrichment refines the rest.
+// APIModel is also the deployment name Pando sends (see provider/azure.go).
+func azureGPT5(id ModelID, name, apiModel string, in, cachedIn, out float64) Model {
+	return Model{
+		ID:                      id,
+		Name:                    name,
+		Provider:                ProviderAzure,
+		APIModel:                apiModel,
+		CostPer1MIn:             in,
+		CostPer1MInCached:       cachedIn,
+		CostPer1MOut:            out,
+		ContextWindow:           400_000,
+		DefaultMaxTokens:        32_000,
+		CanReason:               true,
+		SupportsReasoningEffort: true,
+		SupportsAttachments:     true,
+	}
+}
 
 var AzureModels = map[ModelID]Model{
 	AzureGPT41: {
@@ -163,4 +188,9 @@ var AzureModels = map[ModelID]Model{
 		CanReason:           true,
 		SupportsAttachments: true,
 	},
+	AzureGPT5:       azureGPT5(AzureGPT5, "Azure OpenAI – GPT-5", "gpt-5", 1.25, 0.125, 10.00),
+	AzureGPT5Mini:   azureGPT5(AzureGPT5Mini, "Azure OpenAI – GPT-5 mini", "gpt-5-mini", 0.25, 0.025, 2.00),
+	AzureGPT5Codex:  azureGPT5(AzureGPT5Codex, "Azure OpenAI – GPT-5 Codex", "gpt-5-codex", 1.25, 0.125, 10.00),
+	AzureGPT51:      azureGPT5(AzureGPT51, "Azure OpenAI – GPT-5.1", "gpt-5.1", 1.25, 0.125, 10.00),
+	AzureGPT51Codex: azureGPT5(AzureGPT51Codex, "Azure OpenAI – GPT-5.1 Codex", "gpt-5.1-codex", 1.25, 0.125, 10.00),
 }
