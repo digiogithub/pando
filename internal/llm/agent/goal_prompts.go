@@ -3,9 +3,13 @@ package agent
 import (
 	"fmt"
 	"strings"
+
+	"github.com/digiogithub/pando/internal/llm/prompt"
 )
 
-const initialGoalPrompt = `# Goal Mode Instructions
+// The headers come from the prompt package so the evaluator and the task
+// classifier can tell goal prompts from text the user typed.
+const initialGoalPrompt = prompt.GoalInitialPromptHeader + `
 
 You are in GOAL MODE. You have a persistent objective you must work toward autonomously until completion.
 
@@ -36,7 +40,7 @@ You are in GOAL MODE. You have a persistent objective you must work toward auton
 - Stalling: If you make no progress for 3 consecutive iterations, you will be marked as stalled.
 `
 
-const goalContinuationPrompt = `# Goal Mode — Iteration %d of %d
+const goalContinuationPrompt = prompt.GoalContinuationPromptHeader + `%d of %d
 
 Continuing to work toward the objective with the following context:
 

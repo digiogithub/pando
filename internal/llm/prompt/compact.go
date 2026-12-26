@@ -157,11 +157,16 @@ func (b *PromptBuilder) learnedSkillsSection(ctx context.Context) (PromptSection
 	}
 	// Prefer the evaluator's pattern-based classifier (Phase 1); fall back to
 	// the built-in keyword classifier (Phase 0) when the evaluator is unavailable.
-	taskType := b.evaluator.ClassifyTask(b.data.UserRequest)
-	if taskType == "" {
-		taskType = classifyTaskType(b.data.UserRequest)
-	}
+	// The task type is classified once per session from its first user
+	// request (see sessionTaskType) so the injected rules cannot move.
 	sessionID, _ := ctx.Value(SessionIDKey).(string)
+	taskType := sessionTaskType(sessionID, b.data.UserRequest, func(text string) string {
+		t := b.evaluator.ClassifyTask(text)
+		if t == "" {
+			t = classifyTaskType(text)
+		}
+		return t
+	})
 	learnedSkills, err := b.evaluator.SessionSkills(ctx, sessionID, taskType)
 	if err != nil {
 		logging.Debug("Self-improvement learned skills unavailable", "agent", b.agentName, "error", err)

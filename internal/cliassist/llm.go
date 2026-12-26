@@ -37,13 +37,14 @@ func FetchCommand(ctx context.Context, cfg *config.Config, systemPrompt, userPro
 		return "", fmt.Errorf("model %s not supported", modelID)
 	}
 
-	// Look up provider config
-	providerCfg, ok := cfg.Providers[model.Provider]
-	if !ok {
-		return "", fmt.Errorf("provider %s not configured", model.Provider)
+	// Resolve the provider account like the agents do, so the account's
+	// BaseURL and extra headers apply (openai-compatible, remote Ollama).
+	acc, err := resolveAccount(model)
+	if err != nil {
+		return "", err
 	}
-	if providerCfg.Disabled {
-		return "", fmt.Errorf("provider %s is disabled", model.Provider)
+	if acc.Disabled {
+		return "", fmt.Errorf("provider account %q is disabled", acc.ID)
 	}
 
 	// Apply timeout
@@ -60,13 +61,8 @@ func FetchCommand(ctx context.Context, cfg *config.Config, systemPrompt, userPro
 	}
 
 	// Create provider
-	p, err := provider.NewProvider(
-		model.Provider,
-		provider.WithAPIKey(providerCfg.APIKey),
-		provider.WithModel(model),
-		provider.WithSystemMessage(systemPrompt),
-		provider.WithMaxTokens(config.ResolveAgentMaxTokens(config.AgentCLIAssist, config.Agent{}, model)),
-	)
+	p, err := provider.NewProviderFromAccount(*acc, model,
+		config.ResolveAgentMaxTokens(config.AgentCLIAssist, config.Agent{}, model), systemPrompt)
 	if err != nil {
 		return "", fmt.Errorf("initializing provider: %w", err)
 	}
@@ -85,4 +81,22 @@ func FetchCommand(ctx context.Context, cfg *config.Config, systemPrompt, userPro
 	}
 
 	return CleanCommand(resp.Content), nil
+}
+
+// resolveAccount returns the provider account a model runs on: its own
+// account when the model is account-scoped, else the first enabled account of
+// its provider type (falling back to the legacy providers map).
+func resolveAccount(model models.Model) (*config.ProviderAccount, error) {
+	if model.AccountID != "" {
+		acc, err := config.ResolveProviderAccountByID(model.AccountID)
+		if err != nil {
+			return nil, fmt.Errorf("could not resolve provider account: %w", err)
+		}
+		return acc, nil
+	}
+	acc, err := config.ResolveProviderAccountForType(model.Provider)
+	if err != nil {
+		return nil, fmt.Errorf("provider %s not configured: %w", model.Provider, err)
+	}
+	return acc, nil
 }

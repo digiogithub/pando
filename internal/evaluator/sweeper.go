@@ -42,7 +42,8 @@ func (s *EvaluatorService) idleTimeout() time.Duration {
 }
 
 // Sweep evaluates sessions that have no score, at least two user messages and
-// have been idle for opts.IdleFor, oldest first. It returns how many sessions
+// have been idle for opts.IdleFor, newest first (an old backlog must not
+// spend the daily judge budget before recent sessions). It returns how many sessions
 // were scored. Sessions that fail or are skipped are not retried by later
 // sweeps of this process, so a bad session cannot starve the queue.
 func (s *EvaluatorService) Sweep(ctx context.Context, opts SweepOptions) (int, error) {

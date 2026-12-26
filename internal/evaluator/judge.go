@@ -36,8 +36,19 @@ Analyze the transcript and respond ONLY with a valid JSON object (no markdown, n
   "skill_patch": null,
 {{- end}}
   "task_type": "one of: {{taskTypes .TaskTypes}}",
-  "confidence": 0.0
+  "confidence": <number from 0 to 1, see CONFIDENCE below>
 }
+
+CONFIDENCE is the probability that the rule or patch you propose would improve
+future sessions of this task type if it were added to the assistant's
+instructions. It is about the proposal, not about how well this session went:
+- 0.8-1.0: the session shows the failure (or the success) clearly, the cause is
+  the assistant's behaviour, and the rule would plausibly change that behaviour
+  in many later sessions.
+- 0.5-0.7: plausible but seen once, or partly caused by the task itself.
+- below 0.5: speculative, one-off or environment-specific. Use 0 when
+  "new_skill" is empty and there is no skill patch.
+Only proposals at 0.7 or above are kept for human review.
 
 Focus on the following quality dimensions:
 
@@ -61,6 +72,13 @@ Focus on the following quality dimensions:
 If you identify a pattern that caused quality issues and is likely to recur in future sessions, encode it as a concise rule in "new_skill" (e.g., "Never generate a shell script when the user explicitly requests a direct action; perform the action using available tools instead.").
 Write lessons, not logs: one durable rule plus one clause of why, phrased as guidance for future sessions. Do NOT capture negative claims about tools, environment or network failures, incident narration (dates, issue numbers, what happened today) or one-off details of this task. Leave "new_skill" empty when the only lesson is specific to this task.
 
+GOOD rules (durable, behavioural, one clause of why):
+- "Run the project's test command after editing code and before reporting the task done, because the user had to point out a failing build."
+- "When the user lists numbered steps, perform them in that order and confirm each one, because skipping step 2 forced a redo."
+BAD rules (do not write these):
+- "The bash tool does not work in this repository." (a negative claim about a tool or the environment)
+- "On 2026-03-04 the agent broke issue #123 while editing internal/foo.go." (incident narration and one-off details, not a lesson)
+
 {{if .ActiveSkills -}}
 ACTIVE SKILLS in this session (SKILL.md files the agent used):
 {{range .ActiveSkills}}- {{.Name}} ({{.Path}})
@@ -68,6 +86,8 @@ ACTIVE SKILLS in this session (SKILL.md files the agent used):
 Prefer improving one of these skills over proposing a new rule: set "skill_patch" to
 {"skill": "<name from the list>", "old_string": "<exact excerpt of that SKILL.md>", "new_string": "<replacement>", "rationale": "<one sentence>"}
 instead of "new_skill". "old_string" must be copied verbatim from the skill text below and occur exactly once; leave it empty only to add a genuinely new section at the end of the skill. Use null when no skill needs a change.
+A GOOD patch replaces one vague line of the skill with a precise one, e.g. old_string "Run the tests." -> new_string "Run the tests with the project's test command and paste the failing output before fixing anything."
+A BAD patch rewrites the whole skill, copies this session's transcript into it, or adds a note about today's incident.
 {{range .ActiveSkills}}{{if .Body}}
 --- BEGIN SKILL {{.Name}}{{if .Truncated}} (truncated){{end}} ---
 {{.Body}}
@@ -188,7 +208,7 @@ func judgeOutputSchema(meta JudgeMeta) map[string]any {
 		"key_points": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 		"new_skill":  str("a 1-2 line instruction rule that would improve future sessions, or an empty string"),
 		"task_type":  map[string]any{"type": "string", "enum": enum},
-		"confidence": map[string]any{"type": "number", "description": "0.0 to 1.0"},
+		"confidence": map[string]any{"type": "number", "description": "0.0 to 1.0: probability that the proposed rule or patch improves future sessions of this task type; 0 when there is no proposal"},
 	}
 	required := []any{"reasoning", "key_points", "new_skill", "task_type", "confidence"}
 	if len(meta.ActiveSkills) > 0 {
@@ -271,19 +291,23 @@ func newJudge(cfg config.EvaluatorConfig) (*Judge, error) {
 		providerName = models.ModelProvider(cfg.Provider)
 	}
 
-	providerCfg, ok := globalCfg.Providers[providerName]
-	if !ok {
-		return nil, fmt.Errorf("evaluator judge: provider %q not configured", providerName)
+	// Resolve the provider account the way the agents do (account id of the
+	// model, else the first account of the provider type), so the judge gets
+	// the account's BaseURL, extra headers and other per-account settings:
+	// an openai-compatible endpoint or a remote Ollama works for the judge too.
+	acc, err := resolveJudgeAccount(model, providerName)
+	if err != nil {
+		return nil, fmt.Errorf("evaluator judge: %w", err)
 	}
-	if providerCfg.Disabled {
-		return nil, fmt.Errorf("evaluator judge: provider %q is disabled", providerName)
+	if acc.Disabled {
+		return nil, fmt.Errorf("evaluator judge: provider account %q is disabled", acc.ID)
+	}
+	if model.Provider != acc.Type {
+		// A dynamic model whose provider was overridden: talk to the account's type.
+		model.Provider = acc.Type
 	}
 
-	p, err := provider.NewProvider(providerName,
-		provider.WithAPIKey(providerCfg.APIKey),
-		provider.WithModel(model),
-		provider.WithMaxTokens(judgeMaxOutputTokens),
-		provider.WithSystemMessage(judgeSystemMessage),
+	p, err := provider.NewProviderFromAccount(*acc, model, judgeMaxOutputTokens, judgeSystemMessage,
 		// Keep reasoning short so the budget goes to the JSON answer. Each
 		// provider applies its option only when the model can reason.
 		provider.WithOpenAIOptions(provider.WithReasoningEffort("low")),
@@ -296,6 +320,23 @@ func newJudge(cfg config.EvaluatorConfig) (*Judge, error) {
 	}
 
 	return &Judge{p: p}, nil
+}
+
+// resolveJudgeAccount returns the provider account the judge model runs on:
+// the model's own account when it is account-scoped and of the wanted
+// provider, else the first enabled account of providerName (which falls back
+// to the legacy providers map).
+func resolveJudgeAccount(model models.Model, providerName models.ModelProvider) (*config.ProviderAccount, error) {
+	if model.AccountID != "" && model.Provider == providerName {
+		if acc, err := config.ResolveProviderAccountByID(model.AccountID); err == nil {
+			return acc, nil
+		}
+	}
+	acc, err := config.ResolveProviderAccountForType(providerName)
+	if err != nil {
+		return nil, fmt.Errorf("provider %q not configured: %w", providerName, err)
+	}
+	return acc, nil
 }
 
 // JudgeResult is a parsed judge answer plus the accounting of the call.

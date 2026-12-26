@@ -165,7 +165,7 @@ WHERE s.message_count > 0
   AND (? = 1 OR s.parent_session_id IS NULL)
   AND NOT EXISTS (SELECT 1 FROM session_scores sc WHERE sc.session_id = s.id)
   AND (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id AND m.role = 'user') >= 2
-ORDER BY s.updated_at ASC, s.created_at ASC
+ORDER BY s.updated_at DESC, s.created_at DESC
 LIMIT ?
 `
 

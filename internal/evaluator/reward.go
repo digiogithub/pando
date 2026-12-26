@@ -103,9 +103,9 @@ type Breakdown struct {
 	// PatternHits are the user turns flagged as corrections.
 	PatternHits []PatternHit `json:"patternHits,omitempty"`
 	// Feedback is the explicit user rating ("good"/"bad") when present.
-	Feedback     string `json:"feedback,omitempty"`
+	Feedback string `json:"feedback,omitempty"`
 	// GoalStatus is the terminal status of the session's latest /goal run.
-	GoalStatus string `json:"goalStatus,omitempty"`
+	GoalStatus   string `json:"goalStatus,omitempty"`
 	FeedbackNote string `json:"feedbackNote,omitempty"`
 	// Raw counters behind the components.
 	UserTurns  int `json:"userTurns"`
@@ -183,6 +183,9 @@ func calculateReward(in rewardInput) RewardResult {
 		bd.UserTurns++
 		if !seenFirstUser {
 			seenFirstUser = true
+			continue
+		}
+		if msg.noCorrection {
 			continue
 		}
 		re := firstMatch(in.Patterns, msg.text)
@@ -372,6 +375,9 @@ type messageInfo struct {
 	toolCalls  []toolCallInfo
 	toolErrors int
 	finish     message.FinishReason
+	// noCorrection excludes a user turn from correction detection (it still
+	// counts as a turn): harness-written text such as a goal's opening prompt.
+	noCorrection bool
 }
 
 // componentSummary renders the measured components for human-readable output

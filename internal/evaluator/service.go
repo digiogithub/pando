@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/digiogithub/pando/internal/config"
 	"github.com/digiogithub/pando/internal/db"
+	"github.com/digiogithub/pando/internal/llm/prompt"
 	"github.com/digiogithub/pando/internal/message"
 	"github.com/digiogithub/pando/internal/skills"
 )
@@ -92,6 +94,11 @@ type EvaluatorService struct {
 	// judgeMu serialises judge calls so the daily budget check and the call
 	// that spends it cannot interleave.
 	judgeMu sync.Mutex
+	// trimmerDay/trimmerCalls/trimmerTokens count today's context trimmer
+	// calls (in memory) so they share the judge's daily budget.
+	trimmerDay    string
+	trimmerCalls  int64
+	trimmerTokens int64
 	// budgetWarnedDay is the local date ("2006-01-02") for which the
 	// budget-exhausted warning was already logged.
 	budgetWarnedDay string
@@ -439,6 +446,9 @@ func (s *EvaluatorService) evaluate(ctx context.Context, sessionID string, opts 
 
 	// Convert to messageInfo for reward calculation (text, tool calls/results, finish reasons).
 	msgInfos := messagesToInfo(msgs)
+	// The variants served to the session, captured before the reward
+	// accounting drops the in-memory selections; the judge is told about them.
+	served := s.selectionSnapshot(res.SessionID)
 
 	// Session-level token totals (stored at session level, not per message).
 	var promptTokens, completionTokens int64
@@ -494,7 +504,7 @@ func (s *EvaluatorService) evaluate(ctx context.Context, sessionID string, opts 
 		// A continued session that was never judged may now be decisive. A
 		// judged one is not judged again (the daily budget counts score rows).
 		if grown && !existing.JudgeModel.Valid {
-			s.maybeJudge(ctx, res, msgs, reward, opts)
+			s.maybeJudge(ctx, res, msgs, reward, opts, served)
 		}
 		return res, nil
 	}
@@ -530,7 +540,7 @@ func (s *EvaluatorService) evaluate(ctx context.Context, sessionID string, opts 
 		"corrections", reward.UserCorrections,
 	)
 
-	s.maybeJudge(ctx, res, msgs, reward, opts)
+	s.maybeJudge(ctx, res, msgs, reward, opts, served)
 
 	return res, nil
 }
@@ -563,17 +573,48 @@ func shouldJudge(j config.JudgeConfig, total float64, userTurns int) bool {
 	return total >= j.HighReward || total <= j.LowReward
 }
 
+// judgeSignal returns why a session that is not decisive by reward still
+// deserves the judge, or "" when it does not: the sessions where something
+// went wrong are the ones with a lesson. A single user correction scores
+// about 0.72, inside the non-decisive band, so without these signals the
+// commonest learning opportunity was never judged. The daily budget still
+// applies; the session needs at least minUserTurns real turns.
+func judgeSignal(reward RewardResult, userTurns int) string {
+	if userTurns < minUserTurns {
+		return ""
+	}
+	bd := reward.Breakdown
+	switch {
+	case bd.Feedback == FeedbackBad:
+		return "bad feedback"
+	case reward.UserCorrections >= 1:
+		return "user correction"
+	case bd.GoalStatus == "failed" || bd.GoalStatus == "stalled" || bd.GoalStatus == "timeout":
+		return "goal " + bd.GoalStatus
+	}
+	if v, ok := bd.Components[ComponentEndState]; ok && v == 0 {
+		return "ended on error"
+	}
+	return ""
+}
+
 // maybeJudge runs the LLM judge for a freshly scored session when it is
 // decisive and the daily budget allows, and persists the judge output.
-func (s *EvaluatorService) maybeJudge(ctx context.Context, res *Result, msgs []message.Message, reward RewardResult, opts EvaluateOptions) {
+func (s *EvaluatorService) maybeJudge(ctx context.Context, res *Result, msgs []message.Message, reward RewardResult, opts EvaluateOptions, served map[string]string) {
 	if s.judge == nil || opts.SkipJudge {
 		return
 	}
 	js := s.judgeSettings()
-	if !shouldJudge(js, reward.Total, countUserMessages(msgs)) {
-		slog.Debug("evaluator: judge skipped, session not decisive",
-			"session_id", res.SessionID, "reward", reward.Total, "user_turns", countUserMessages(msgs))
-		return
+	userTurns := countUserMessages(msgs)
+	if !shouldJudge(js, reward.Total, userTurns) {
+		signal := judgeSignal(reward, userTurns)
+		if signal == "" {
+			slog.Debug("evaluator: judge skipped, session not decisive",
+				"session_id", res.SessionID, "reward", reward.Total, "user_turns", userTurns)
+			return
+		}
+		slog.Debug("evaluator: judging non-decisive session on a failure signal",
+			"session_id", res.SessionID, "reward", reward.Total, "signal", signal)
 	}
 
 	s.judgeMu.Lock()
@@ -584,7 +625,7 @@ func (s *EvaluatorService) maybeJudge(ctx context.Context, res *Result, msgs []m
 	}
 
 	meta := JudgeMeta{
-		TemplateName:    "default",
+		TemplateName:    s.servedTemplate(ctx, res.SessionID, served),
 		TemplateVersion: 1,
 		Corrections:     reward.UserCorrections,
 		Tokens:          reward.PromptTokens + reward.CompletionTokens,
@@ -653,6 +694,11 @@ func (s *EvaluatorService) judgeBudgetExhausted(ctx context.Context, js config.J
 		slog.Debug("evaluator: judge budget lookup failed, allowing call", "err", err)
 		return false
 	}
+	// Context trimmer calls share the budget; they are not persisted, so
+	// they are counted in memory for the current day.
+	tCalls, tTokens := s.trimmerUsageToday(now)
+	usage.Calls += tCalls
+	usage.Tokens += tTokens
 	callsOut := js.DailyCalls > 0 && usage.Calls >= int64(js.DailyCalls)
 	tokensOut := js.DailyTokens > 0 && usage.Tokens >= js.DailyTokens
 	if !callsOut && !tokensOut {
@@ -668,6 +714,29 @@ func (s *EvaluatorService) judgeBudgetExhausted(ctx context.Context, js config.J
 			"calls", usage.Calls, "daily_calls", js.DailyCalls, "tokens", usage.Tokens, "daily_tokens", js.DailyTokens)
 	}
 	return true
+}
+
+// trimmerUsageToday returns the context trimmer calls and tokens spent today
+// by this process.
+func (s *EvaluatorService) trimmerUsageToday(now time.Time) (int64, int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.trimmerDay != now.Format("2006-01-02") {
+		return 0, 0
+	}
+	return s.trimmerCalls, s.trimmerTokens
+}
+
+// recordTrimmerUsage adds one context trimmer call to today's judge budget.
+func (s *EvaluatorService) recordTrimmerUsage(tokens int64) {
+	day := time.Now().Format("2006-01-02")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.trimmerDay != day {
+		s.trimmerDay, s.trimmerCalls, s.trimmerTokens = day, 0, 0
+	}
+	s.trimmerCalls++
+	s.trimmerTokens += tokens
 }
 
 // TemplatesEnabled reports whether prompt variant selection is active: the
@@ -744,6 +813,59 @@ func (s *EvaluatorService) cacheSelection(sessionID, section, id string) {
 		s.selections[sessionID] = make(map[string]string)
 	}
 	s.selections[sessionID][section] = id
+}
+
+// selectionSnapshot copies the in-memory variant selections of a session.
+func (s *EvaluatorService) selectionSnapshot(sessionID string) map[string]string {
+	s.selMu.Lock()
+	defer s.selMu.Unlock()
+	if len(s.selections[sessionID]) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(s.selections[sessionID]))
+	for k, v := range s.selections[sessionID] {
+		out[k] = v
+	}
+	return out
+}
+
+// servedTemplateLookback bounds the recent scored sessions searched for the
+// persisted variants of a session whose selections are not in memory (it was
+// served by another process).
+const servedTemplateLookback = 200
+
+// servedTemplate names the prompt template variants a session was actually
+// served, for the judge prompt: "default" when every section used its
+// regular template, else the non-default variant ids ("section#variant"),
+// sorted. served is the in-memory snapshot; without it the persisted
+// selections are read.
+func (s *EvaluatorService) servedTemplate(ctx context.Context, sessionID string, served map[string]string) string {
+	var ids []string
+	if len(served) > 0 {
+		for _, id := range served {
+			ids = append(ids, id)
+		}
+	} else if s.db != nil {
+		if rows, err := s.db.ListRecentSessionVariants(ctx, servedTemplateLookback); err == nil {
+			for _, r := range rows {
+				if r.SessionID == sessionID {
+					ids = append(ids, r.VariantID)
+				}
+			}
+		}
+	}
+	var names []string
+	for _, id := range ids {
+		if strings.HasSuffix(id, "#"+prompt.DefaultVariant) || id == "" {
+			continue
+		}
+		names = append(names, id)
+	}
+	if len(names) == 0 {
+		return prompt.DefaultVariant
+	}
+	sort.Strings(names)
+	return strings.Join(names, ", ")
 }
 
 func (s *EvaluatorService) forgetSelections(sessionID string) {
@@ -925,9 +1047,14 @@ func (s *EvaluatorService) SessionSkills(ctx context.Context, sessionID, taskTyp
 				return nil, fmt.Errorf("evaluator: persist skill injections: %w", err)
 			}
 		}
-		for _, sk := range chosen {
-			if err := s.db.IncrementSkillUsage(ctx, sk.ID); err != nil {
-				slog.Debug("evaluator: increment skill usage failed", "id", sk.ID, "err", err)
+		// usage_count is the denominator of a rule's success rate, so only
+		// sessions that are evaluated count: a subagent (child) session gets
+		// the rules too but is never scored unless includeSubagents is set.
+		if s.countsSkillUsage(ctx, sessionID) {
+			for _, sk := range chosen {
+				if err := s.db.IncrementSkillUsage(ctx, sk.ID); err != nil {
+					slog.Debug("evaluator: increment skill usage failed", "id", sk.ID, "err", err)
+				}
 			}
 		}
 		slog.Debug("evaluator: skills frozen for session", "session_id", sessionID, "count", len(chosen))
@@ -946,6 +1073,20 @@ func (s *EvaluatorService) SessionSkills(ctx context.Context, sessionID, taskTyp
 	}
 	s.skillSel[sessionID] = skills
 	return skills, nil
+}
+
+// countsSkillUsage reports whether injecting rules into sessionID counts as
+// usage: false for a child (subagent) session the evaluator does not score.
+// An unknown session (lookup error) counts, as before.
+func (s *EvaluatorService) countsSkillUsage(ctx context.Context, sessionID string) bool {
+	if s.cfg.IncludeSubagents {
+		return true
+	}
+	sess, err := s.db.GetSessionByID(ctx, sessionID)
+	if err != nil {
+		return true
+	}
+	return !sess.ParentSessionID.Valid
 }
 
 func (s *EvaluatorService) forgetSkills(sessionID string) {
@@ -1022,12 +1163,23 @@ func scoredUserTurns(components string) (int, bool) {
 
 func countUserMessages(msgs []message.Message) int {
 	n := 0
-	for _, m := range msgs {
-		if m.Role == message.User && !m.IsSystemUpdate() {
+	for i := range msgs {
+		if isUserTurn(&msgs[i]) {
 			n++
 		}
 	}
 	return n
+}
+
+// isUserTurn reports whether m is a turn a person typed: a user-role message
+// that is neither a harness notice (<system-update>: session cron fires,
+// agentd mail, mode switches) nor a synthetic goal continuation prompt. Only
+// these count as turns (MinTurns, the turns component) and can be corrections.
+func isUserTurn(m *message.Message) bool {
+	if m.Role != message.User || m.IsSystemUpdate() {
+		return false
+	}
+	return !prompt.IsSyntheticUserText(m.Content().Text)
 }
 
 // messagesToInfo converts message.Message slice to evaluator messageInfo slice.
@@ -1035,11 +1187,15 @@ func countUserMessages(msgs []message.Message) int {
 func messagesToInfo(msgs []message.Message) []messageInfo {
 	infos := make([]messageInfo, 0, len(msgs))
 	for _, m := range msgs {
+		userTurn := isUserTurn(&m)
 		info := messageInfo{
 			role:   m.Role,
-			isUser: m.Role == message.User && !m.IsSystemUpdate(),
+			isUser: userTurn,
 			text:   m.Content().Text,
 			finish: m.FinishReason(),
+			// A goal's opening prompt is a real request, but its instruction
+			// boilerplate ("do NOT ask the user", ...) is not a correction.
+			noCorrection: userTurn && prompt.IsGoalInitialPrompt(m.Content().Text),
 		}
 		for _, tc := range m.ToolCalls() {
 			info.toolCalls = append(info.toolCalls, toolCallInfo{name: tc.Name, input: tc.Input})
@@ -1155,7 +1311,17 @@ func (s *EvaluatorService) NewContextTrimmer() *ContextTrimmer {
 	if s == nil || s.judge == nil || !s.cfg.ContextTrimmer.Enabled {
 		return nil
 	}
-	return NewContextTrimmer(s.cfg, s.judge)
+	ct := NewContextTrimmer(s.cfg, s.judge)
+	// The trimmer spends the judge's daily budget: it is skipped once the
+	// budget is exhausted and every call it makes is counted against it.
+	ct.allow = func(ctx context.Context) bool {
+		if s.db == nil {
+			return true
+		}
+		return !s.judgeBudgetExhausted(ctx, s.judgeSettings())
+	}
+	ct.record = s.recordTrimmerUsage
+	return ct
 }
 
 // saveSkillFromJudge turns a confident judge proposal into a pending skill

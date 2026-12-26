@@ -13,7 +13,7 @@ WHERE s.updated_at <= ?
   AND json_extract(sc.components, '$.userTurns') IS NOT NULL
   AND (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id AND m.role = 'user')
       >= json_extract(sc.components, '$.userTurns') + ?
-ORDER BY s.updated_at ASC, s.created_at ASC
+ORDER BY s.updated_at DESC, s.created_at DESC
 LIMIT ?`
 
 type ListGrownScoredSessionsParams struct {

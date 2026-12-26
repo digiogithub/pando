@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/digiogithub/pando/internal/config"
+	"github.com/digiogithub/pando/internal/llm/prompt"
 	"github.com/digiogithub/pando/internal/message"
 )
 
@@ -77,9 +78,10 @@ func (s *EvaluatorService) normalizeTaskType(judged string, msgs []message.Messa
 			return judged
 		}
 	}
-	for _, m := range msgs {
-		if m.Role == message.User && !m.IsSystemUpdate() {
-			return s.ClassifyTask(m.Content().String())
+	for i := range msgs {
+		if isUserTurn(&msgs[i]) {
+			// Same text the prompt builder classifies for injection.
+			return s.ClassifyTask(prompt.ClassificationText(msgs[i].Content().String()))
 		}
 	}
 	return "general"

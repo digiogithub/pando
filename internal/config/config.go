@@ -4769,10 +4769,15 @@ func isNonChatModel(model models.Model) bool {
 }
 
 func isSmallModel(model models.Model) bool {
-	id := strings.ToLower(string(model.ID) + " " + model.APIModel)
-	for _, marker := range smallModelMarkers {
-		if strings.Contains(id, marker) {
-			return true
+	// Match whole name tokens so "gemini" is not mistaken for a "mini" model.
+	tokens := strings.FieldsFunc(strings.ToLower(string(model.ID)+" "+model.APIModel), func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9')
+	})
+	for _, tok := range tokens {
+		for _, marker := range smallModelMarkers {
+			if tok == marker {
+				return true
+			}
 		}
 	}
 	return false
@@ -6277,11 +6282,11 @@ func ensureEvaluatorDefaultModel(persist bool) {
 func defaultJudgeModel(coder models.Model) models.Model {
 	supported := models.SupportedModels()
 	if title := cfg.Agents[AgentTitle].Model; strings.TrimSpace(string(title)) != "" && title != coder.ID {
-		if m, ok := supported[title]; ok && isSmallModel(m) && !isNonChatModel(m) && providerUsableForDefaults(m.Provider) {
+		if m, ok := supported[title]; ok && isSmallJudgeCandidate(m) && !isNonChatModel(m) && providerUsableForDefaults(m.Provider) {
 			return m
 		}
 	}
-	if isSmallModel(coder) {
+	if isSmallJudgeCandidate(coder) {
 		return coder
 	}
 	if m, ok := smallModelForProvider(coder.Provider); ok {
@@ -6290,23 +6295,57 @@ func defaultJudgeModel(coder models.Model) models.Model {
 	return coder
 }
 
-// smallModelForProvider returns the most capable small chat model of a
-// provider: largest context window, then the more expensive one, then by id,
-// so the same catalog always yields the same pick.
+// smallModelForProvider returns the small chat model of a provider the judge
+// should run on: the largest context window (newer generations of a family
+// have it), then the cheapest output price (the judge is a frequent JSON call,
+// so cost matters more than headroom), then the newer id, so the same catalog
+// always yields the same pick. Small is matched on whole id words, so
+// "gemini-2.5-pro" is not mistaken for a "mini" model.
 func smallModelForProvider(provider models.ModelProvider) (models.Model, bool) {
 	var best models.Model
 	found := false
 	for _, m := range models.SupportedModels() {
-		if m.Provider != provider || !isSmallModel(m) || isNonChatModel(m) {
+		if m.Provider != provider || !isSmallJudgeCandidate(m) || isNonChatModel(m) {
 			continue
 		}
-		if !found || m.ContextWindow > best.ContextWindow ||
-			(m.ContextWindow == best.ContextWindow && (m.CostPer1MOut > best.CostPer1MOut ||
-				(m.CostPer1MOut == best.CostPer1MOut && m.ID < best.ID))) {
+		if !found || judgeModelBetter(m, best) {
 			best, found = m, true
 		}
 	}
 	return best, found
+}
+
+// judgeModelBetter reports whether a ranks before b as a judge model. A zero
+// price means "unknown" and ranks after any known price.
+func judgeModelBetter(a, b models.Model) bool {
+	if a.ContextWindow != b.ContextWindow {
+		return a.ContextWindow > b.ContextWindow
+	}
+	ac, bc := a.CostPer1MOut, b.CostPer1MOut
+	if (ac > 0) != (bc > 0) {
+		return ac > 0
+	}
+	if ac != bc {
+		return ac < bc
+	}
+	return a.ID > b.ID
+}
+
+// isSmallJudgeCandidate is isSmallModel matched on whole id words: the
+// substring match of isSmallModel also flags every "gemini" model as "mini".
+func isSmallJudgeCandidate(model models.Model) bool {
+	id := strings.ToLower(string(model.ID) + " " + model.APIModel)
+	words := strings.FieldsFunc(id, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9')
+	})
+	for _, w := range words {
+		for _, marker := range smallModelMarkers {
+			if w == marker {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func firstModelForProvider(provider models.ModelProvider) (models.Model, bool) {

@@ -1407,6 +1407,10 @@ func (a *agent) processGeneration(ctx context.Context, sessionID, content string
 	if err != nil {
 		return a.err(fmt.Errorf("failed to list messages: %w", err))
 	}
+	// The session's first typed request selects the task type of the learned
+	// rules in the (frozen) system prompt. Read before the summary boundary
+	// drops the opening messages.
+	userRequest := firstUserRequest(msgs, content)
 	if len(msgs) == 0 {
 		go func() {
 			defer logging.RecoverPanic("agent.generateTitle", func() {
@@ -1452,6 +1456,7 @@ func (a *agent) processGeneration(ctx context.Context, sessionID, content string
 	// Seed the session's memory search with what the user actually typed, before
 	// hooks or context enrichment append to it.
 	promptCtx = withMemoryQuery(promptCtx, memoryQuery)
+	promptCtx = withUserRequest(promptCtx, userRequest)
 	// Relevance filter (decision model): only eligible turns are filtered. The
 	// enrichment and the memory block still run on the others, unfiltered.
 	filterColl := &filterCollector{}
@@ -3606,6 +3611,8 @@ func buildSystemMessageUncached(
 			prompt.WithModel(modelAPIID),
 			prompt.WithContextFiles(prompt.LoadContextFilesFromConfig()),
 			prompt.WithSkills(skillsMetadata, activeSkillInstructions),
+			// Task-type-aware learned rules: classified once per session.
+			prompt.WithUserRequest(userRequestFromContext(ctx)),
 		)
 	}
 	if err != nil {

@@ -66,6 +66,10 @@ type ContextTrimmer struct {
 	cfg     config.EvaluatorConfig
 	cache   map[string]*ContextProfile
 	cacheMu sync.Mutex
+	// allow, when set, gates every LLM call (the judge's daily budget).
+	allow func(ctx context.Context) bool
+	// record, when set, is told the tokens of every LLM call made.
+	record func(tokens int64)
 }
 
 // NewContextTrimmer creates a ContextTrimmer that reuses the evaluator's judge
@@ -113,6 +117,11 @@ func (ct *ContextTrimmer) ProfileTask(
 	}
 	ct.cacheMu.Unlock()
 
+	if ct.allow != nil && !ct.allow(ctx) {
+		slog.Debug("context_trimmer: daily judge budget exhausted, using defaults")
+		return nil, nil
+	}
+
 	// Bound the LLM call to 3 seconds so it never blocks session start.
 	callCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
@@ -131,8 +140,14 @@ func (ct *ContextTrimmer) ProfileTask(
 
 	resp, err := ct.judge.p.SendMessages(callCtx, msgs, nil)
 	if err != nil {
+		if ct.record != nil {
+			ct.record(0) // a failed call still counts as a call
+		}
 		slog.Debug("context_trimmer: LLM call failed, using defaults", "err", err)
 		return nil, nil //nolint:nilerr // intentional fallback
+	}
+	if ct.record != nil {
+		ct.record(resp.Usage.InputTokens + resp.Usage.CacheCreationTokens + resp.Usage.CacheReadTokens + resp.Usage.OutputTokens)
 	}
 
 	// Stable key so the trimmer's evaluator-side cost can be grepped/aggregated.

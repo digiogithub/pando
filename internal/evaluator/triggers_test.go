@@ -178,7 +178,9 @@ func TestSweep_SelectsOnlyIdleUnscoredEligibleSessions(t *testing.T) {
 	}
 }
 
-func TestSweep_OldestFirstAndBounded(t *testing.T) {
+// TestSweep_NewestFirstAndBounded: recent sessions are scored (and judged)
+// first, so an old backlog cannot spend the daily judge budget.
+func TestSweep_NewestFirstAndBounded(t *testing.T) {
 	conn, q := setupTestDB(t)
 	addSession(t, conn, "c-newest", "", 2, 2*time.Hour)
 	addSession(t, conn, "a-oldest", "", 2, 5*time.Hour)
@@ -194,11 +196,11 @@ func TestSweep_OldestFirstAndBounded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n != 2 || len(order) != 2 || order[0] != "a-oldest" || order[1] != "b-middle" {
-		t.Fatalf("expected oldest-first, bounded to 2; got n=%d order=%v", n, order)
+	if n != 2 || len(order) != 2 || order[0] != "c-newest" || order[1] != "b-middle" {
+		t.Fatalf("expected newest-first, bounded to 2; got n=%d order=%v", n, order)
 	}
-	if scored(t, q, "c-newest") {
-		t.Error("limit must leave the newest session unscored")
+	if scored(t, q, "a-oldest") {
+		t.Error("limit must leave the oldest session unscored")
 	}
 }
 
