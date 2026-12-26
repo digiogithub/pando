@@ -53,13 +53,13 @@ type FetchedModel struct {
 
 // ProviderSupportsModelListing reports whether a provider exposes a model-listing
 // API that FetchModelsFromProvider can query. Providers that return false (e.g.
-// Azure, Vertex AI, Bedrock) rely on a curated static catalog instead, and must
+// Azure, Vertex AI) rely on a curated static catalog instead, and must
 // register per-account model copies separately to support multiple accounts.
 func ProviderSupportsModelListing(provider ModelProvider) bool {
 	switch provider {
 	case ProviderCopilot, ProviderOpenAI, ProviderOllama, ProviderAnthropic,
 		ProviderGemini, ProviderGROQ, ProviderOpenRouter, ProviderXAI,
-		ProviderLlamaCpp, ProviderOpenAICompatible:
+		ProviderLlamaCpp, ProviderOpenAICompatible, ProviderBedrock:
 		return true
 	default:
 		return false
@@ -69,10 +69,12 @@ func ProviderSupportsModelListing(provider ModelProvider) bool {
 // ProviderListsModelsWithoutAPIKey reports whether an account of this type can
 // list its models without an API key: local servers (Ollama, llama.cpp) and
 // OpenAI-compatible endpoints, which are very often unauthenticated gateways
-// on a private network. A key, when configured, is still sent.
+// on a private network. A key, when configured, is still sent. Bedrock
+// authenticates with the AWS credential chain (an optional Bedrock API key
+// goes in the key field).
 func ProviderListsModelsWithoutAPIKey(provider ModelProvider) bool {
 	switch provider {
-	case ProviderOllama, ProviderLlamaCpp, ProviderOpenAICompatible:
+	case ProviderOllama, ProviderLlamaCpp, ProviderOpenAICompatible, ProviderBedrock:
 		return true
 	default:
 		return false
@@ -102,6 +104,8 @@ func FetchModelsFromProvider(ctx context.Context, provider ModelProvider, apiKey
 		return fetchLlamaCppModels(ctx, apiKey, baseURL)
 	case ProviderOpenAICompatible:
 		return fetchOpenAICompatibleModels(ctx, apiKey, baseURL)
+	case ProviderBedrock:
+		return FetchBedrockModels(ctx, apiKey)
 	default:
 		return nil, fmt.Errorf("provider %s does not support model listing", provider)
 	}

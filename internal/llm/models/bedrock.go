@@ -5,14 +5,19 @@ package models
 // https://platform.claude.com/docs/en/build-with-claude/claude-on-amazon-bedrock-legacy
 // (verified 2026-12-26). The provider adds the cross-region inference profile
 // prefix (global., us., eu., jp., au., ...) at request time.
+//
+// Each ID is "bedrock." + the base model ID, the same "<provider>.<APIModel>"
+// shape RefreshProviderModels gives listed models: the live Bedrock listing
+// (FetchBedrockModels) then recognises these curated entries instead of
+// registering a duplicate of each.
 const (
-	BedrockClaude52Fable  ModelID = "bedrock.claude-fable-5.2"
-	BedrockClaude55Opus   ModelID = "bedrock.claude-opus-5.5"
-	BedrockClaude55Sonnet ModelID = "bedrock.claude-sonnet-5.5"
-	BedrockClaude55Haiku  ModelID = "bedrock.claude-haiku-5.5"
-	BedrockClaude46Opus   ModelID = "bedrock.claude-opus-4.6"
-	BedrockClaude46Sonnet ModelID = "bedrock.claude-sonnet-4.6"
-	BedrockClaude45Haiku  ModelID = "bedrock.claude-haiku-4.5"
+	BedrockClaude52Fable  ModelID = "bedrock.anthropic.claude-fable-5-2"
+	BedrockClaude55Opus   ModelID = "bedrock.anthropic.claude-opus-5-5"
+	BedrockClaude55Sonnet ModelID = "bedrock.anthropic.claude-sonnet-5-5"
+	BedrockClaude55Haiku  ModelID = "bedrock.anthropic.claude-haiku-5-5"
+	BedrockClaude46Opus   ModelID = "bedrock.anthropic.claude-opus-4-6-v1"
+	BedrockClaude46Sonnet ModelID = "bedrock.anthropic.claude-sonnet-4-6"
+	BedrockClaude45Haiku  ModelID = "bedrock.anthropic.claude-haiku-4-5-20251001-v1:0"
 )
 
 // bedrockCatalogue maps each Bedrock entry to the first-party model it mirrors
@@ -31,8 +36,8 @@ var bedrockCatalogue = []struct {
 	{BedrockClaude45Haiku, Claude45Haiku, "anthropic.claude-haiku-4-5-20251001-v1:0"},
 }
 
-// BedrockModels is the static Bedrock catalogue (Bedrock has no simple model
-// listing endpoint). Limits and capabilities mirror the first-party entries.
+// BedrockModels is the curated Bedrock Claude catalogue, registered at
+// startup before (and independently of) the live listing. Limits and capabilities mirror the first-party entries.
 // Prices are Anthropic's list prices, which match Bedrock's global endpoint;
 // regional (geographic) profiles carry a 10% premium on Claude 4.5+ that is
 // not modelled here.

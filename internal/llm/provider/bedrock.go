@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"errors"
+	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -35,15 +36,51 @@ var bedrockKnownPrefixes = map[string]bool{
 }
 
 type bedrockOptions struct {
-	// Bedrock specific options can be added here
+	// reasoningEffort is the resolved effort for Converse models with an
+	// effort control (gpt-oss reasoning_effort, Nova 2 maxReasoningEffort).
+	reasoningEffort string
+	// disableCache drops the Converse cachePoint blocks.
+	disableCache bool
+	// baseURL overrides the bedrock-runtime endpoint (VPC endpoint, proxy,
+	// tests).
+	baseURL string
+	// runtime replaces the bedrock-runtime client (tests).
+	runtime bedrockRuntimeAPI
+	// httpClient replaces the SDK HTTP client (tests).
+	httpClient *http.Client
 }
 
 type BedrockOption func(*bedrockOptions)
+
+// WithBedrockReasoningEffort sets the reasoning effort sent to Converse
+// models that take one (low/medium/high; minimal maps to low, xhigh/max to
+// high, none/off disables reasoning where the model allows it).
+func WithBedrockReasoningEffort(effort string) BedrockOption {
+	return func(o *bedrockOptions) { o.reasoningEffort = effort }
+}
+
+// WithBedrockDisableCache stops the Converse client from adding prompt cache
+// checkpoints.
+func WithBedrockDisableCache() BedrockOption {
+	return func(o *bedrockOptions) { o.disableCache = true }
+}
+
+// WithBedrockBaseURL overrides the bedrock-runtime endpoint URL.
+func WithBedrockBaseURL(baseURL string) BedrockOption {
+	return func(o *bedrockOptions) { o.baseURL = strings.TrimSpace(baseURL) }
+}
+
+// withBedrockRuntime injects a bedrock-runtime client (tests).
+func withBedrockRuntime(api bedrockRuntimeAPI) BedrockOption {
+	return func(o *bedrockOptions) { o.runtime = api }
+}
 
 type bedrockClient struct {
 	providerOptions providerClientOptions
 	options         bedrockOptions
 	childProvider   ProviderClient
+	// initErr explains why childProvider is nil (AWS config load failure).
+	initErr error
 }
 
 type BedrockClient ProviderClient
@@ -215,10 +252,35 @@ func bedrockSupportsPromptCaching(apiModel string) bool {
 	return v >= 307 || (family == "haiku" && v == 305)
 }
 
+// bedrockIsClaude reports whether a Bedrock model ID (base, profile or ARN)
+// names an Anthropic model, which keeps the Anthropic SDK path.
+func bedrockIsClaude(apiModel string) bool {
+	return strings.Contains(apiModel, "anthropic.")
+}
+
 func newBedrockClient(opts providerClientOptions) BedrockClient {
 	bedrockOpts := bedrockOptions{}
+	for _, o := range opts.bedrockOptions {
+		o(&bedrockOpts)
+	}
 
 	region := bedrockRegion()
+
+	if !bedrockIsClaude(opts.model.APIModel) {
+		// Every other model family goes through the Converse API. Its ID is
+		// sent as configured: many of them are on-demand in-region and have
+		// no profile; the client switches to a profile only when Bedrock asks
+		// for one (bedrock_converse.go).
+		if cfg := config.Get(); cfg != nil && cfg.Debug {
+			logging.Debug("Creating Bedrock Converse client", "model", opts.model.APIModel, "region", region)
+		}
+		child, err := newBedrockConverseClient(opts, bedrockOpts, region)
+		if err != nil {
+			return &bedrockClient{providerOptions: opts, options: bedrockOpts, initErr: err}
+		}
+		return &bedrockClient{providerOptions: opts, options: bedrockOpts, childProvider: child}
+	}
+
 	prefix := bedrockInferencePrefix(region, opts.model.APIModel, os.Getenv(bedrockInferenceProfileEnv))
 	opts.model.APIModel = bedrockModelID(opts.model.APIModel, prefix)
 
@@ -226,32 +288,28 @@ func newBedrockClient(opts providerClientOptions) BedrockClient {
 		logging.Debug("Creating Bedrock client", "model", opts.model.APIModel, "region", region, "profile", prefix)
 	}
 
-	// Determine which provider to use based on the model
-	if strings.Contains(opts.model.APIModel, "anthropic") {
-		anthropicOpts := opts
-		anthropicOpts.anthropicOptions = append(anthropicOpts.anthropicOptions, WithAnthropicBedrock(true))
-		if !bedrockSupportsPromptCaching(opts.model.APIModel) {
-			anthropicOpts.anthropicOptions = append(anthropicOpts.anthropicOptions, WithAnthropicDisableCache())
-		}
-		return &bedrockClient{
-			providerOptions: opts,
-			options:         bedrockOpts,
-			childProvider:   newAnthropicClient(anthropicOpts),
-		}
+	anthropicOpts := opts
+	anthropicOpts.anthropicOptions = append(anthropicOpts.anthropicOptions, WithAnthropicBedrock(true))
+	if !bedrockSupportsPromptCaching(opts.model.APIModel) {
+		anthropicOpts.anthropicOptions = append(anthropicOpts.anthropicOptions, WithAnthropicDisableCache())
 	}
-
-	// Return client with nil childProvider if model is not supported
-	// This will cause an error when used
 	return &bedrockClient{
 		providerOptions: opts,
 		options:         bedrockOpts,
-		childProvider:   nil,
+		childProvider:   newAnthropicClient(anthropicOpts),
 	}
+}
+
+func (b *bedrockClient) unavailable() error {
+	if b.initErr != nil {
+		return b.initErr
+	}
+	return errors.New("unsupported model for bedrock provider")
 }
 
 func (b *bedrockClient) send(ctx context.Context, messages []message.Message, tools []tools.BaseTool) (*ProviderResponse, error) {
 	if b.childProvider == nil {
-		return nil, errors.New("unsupported model for bedrock provider")
+		return nil, b.unavailable()
 	}
 	if cfg := config.Get(); cfg != nil && cfg.Debug {
 		logging.Debug("Bedrock send delegating to child provider", "model", b.providerOptions.model.APIModel)
@@ -266,7 +324,7 @@ func (b *bedrockClient) stream(ctx context.Context, messages []message.Message, 
 		go func() {
 			eventChan <- ProviderEvent{
 				Type:  EventError,
-				Error: errors.New("unsupported model for bedrock provider"),
+				Error: b.unavailable(),
 			}
 			close(eventChan)
 		}()

@@ -2240,9 +2240,10 @@ func RefreshDynamicModels(ctx context.Context) {
 			}
 			bearerToken = token
 			apiKey = ""
-		case models.ProviderOllama, models.ProviderLlamaCpp, models.ProviderOpenAICompatible:
+		case models.ProviderOllama, models.ProviderLlamaCpp, models.ProviderOpenAICompatible, models.ProviderBedrock:
 			// Local servers and OpenAI-compatible endpoints list their models
-			// without a key (a configured key is still sent).
+			// without a key (a configured key is still sent); Bedrock uses the
+			// AWS credential chain (or a Bedrock API key in the key field).
 		default:
 			// Providers with a static catalog but no listing API (e.g. Vertex AI,
 			// which authenticates via OAuth and has no API key) still need their

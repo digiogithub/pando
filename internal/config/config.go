@@ -3416,6 +3416,10 @@ func setProviderDefaults() {
 
 // hasAWSCredentials checks if AWS credentials are available in the environment.
 func hasAWSCredentials() bool {
+	// Bedrock API key (bearer token), read by the AWS SDK itself.
+	if os.Getenv("AWS_BEARER_TOKEN_BEDROCK") != "" {
+		return true
+	}
 	// Check for explicit AWS credentials
 	if os.Getenv("AWS_ACCESS_KEY_ID") != "" && os.Getenv("AWS_SECRET_ACCESS_KEY") != "" {
 		return true

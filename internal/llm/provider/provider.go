@@ -506,6 +506,8 @@ func ReasoningEffortOptions(model models.Model, effort string) []ProviderClientO
 		return []ProviderClientOption{WithOpenAIOptions(WithReasoningEffort(effort))}
 	case models.ProviderGemini, models.ProviderVertexAI:
 		return []ProviderClientOption{WithGeminiOptions(WithGeminiReasoningEffort(effort))}
+	case models.ProviderBedrock:
+		return []ProviderClientOption{WithBedrockOptions(WithBedrockReasoningEffort(effort))}
 	}
 	return nil
 }
