@@ -26,6 +26,7 @@ import (
 	"github.com/digiogithub/pando/internal/permission"
 	"github.com/digiogithub/pando/internal/ponytail"
 	"github.com/digiogithub/pando/internal/session"
+	"github.com/digiogithub/pando/internal/skills"
 	"github.com/digiogithub/pando/internal/superpowers"
 	"github.com/digiogithub/pando/internal/toolmeta"
 	"github.com/digiogithub/pando/internal/userinput"
@@ -1050,12 +1051,24 @@ func (s *Server) handleSlashCommandStream(w http.ResponseWriter, flusher http.Fl
 		} else {
 			writeSSEEvent(w, flusher, "content_delta", map[string]string{"text": res.Summary()})
 		}
-	case "feedback":
+	case "proposals":
+		out, err := skills.RunProposalsCommand(proposalManagerFor(), cmdArgs, "webui")
+		if err != nil {
+			writeSSEEvent(w, flusher, "error", map[string]string{"error": err.Error()})
+		} else {
+			writeSSEEvent(w, flusher, "content_delta", map[string]string{"text": out})
+		}
+	case "feedback", "good", "bad":
 		if s.app.Evaluator == nil || !s.app.Evaluator.IsEnabled() {
 			writeSSEEvent(w, flusher, "error", map[string]string{"error": "evaluator is not enabled"})
 			break
 		}
-		rating, note, _ := strings.Cut(strings.TrimSpace(cmdArgs), " ")
+		args := strings.TrimSpace(cmdArgs)
+		if cmdName != "feedback" {
+			// /good [note] and /bad [note] are shorthands of /feedback.
+			args = strings.TrimSpace(cmdName + " " + args)
+		}
+		rating, note, _ := strings.Cut(args, " ")
 		if _, ok := evaluator.ParseFeedbackRating(rating); !ok {
 			writeSSEEvent(w, flusher, "error", map[string]string{"error": "usage: /feedback good|bad [note]"})
 			break

@@ -78,6 +78,7 @@ type Querier interface {
 	ListAllSkills(ctx context.Context) ([]SkillLibrary, error)
 	GetSkill(ctx context.Context, id string) (SkillLibrary, error)
 	InsertSessionSkillInjection(ctx context.Context, arg InsertSessionSkillInjectionParams) error
+	ListSkillLift(ctx context.Context) ([]SkillLift, error)
 	CountSessionSkillInjections(ctx context.Context, sessionID string) (int64, error)
 	ListSessionInjectedSkills(ctx context.Context, sessionID string) ([]SkillLibrary, error)
 	ApplySessionRewardToSkillStats(ctx context.Context, arg ApplySessionRewardToSkillStatsParams) error

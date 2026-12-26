@@ -29,6 +29,7 @@ import (
 	"github.com/digiogithub/pando/internal/project"
 	"github.com/digiogithub/pando/internal/pubsub"
 	"github.com/digiogithub/pando/internal/session"
+	"github.com/digiogithub/pando/internal/skills"
 	"github.com/digiogithub/pando/internal/tui/components/chat"
 	"github.com/digiogithub/pando/internal/tui/components/core"
 	"github.com/digiogithub/pando/internal/tui/components/dialog"
@@ -288,6 +289,7 @@ func (a appModel) Init() tea.Cmd {
 	cmds = append(cmds, cmd)
 	cmds = append(cmds, waitForRestartRequired())
 	cmds = append(cmds, a.gate.pollCmd())
+	cmds = append(cmds, pendingProposalsHintCmd())
 	cmd = a.help.Init()
 	cmds = append(cmds, cmd)
 	cmd = a.sessionDialog.Init()
@@ -971,6 +973,9 @@ func (a appModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case chat.SessionClearedMsg:
 		// New session requested: the one being left is complete.
 		a.completeSession(a.selectedSession.ID, "tui_new_session")
+		// Display-only hint about skill proposals filed since the user last
+		// reviewed them; never part of the model prompt.
+		cmds = append(cmds, pendingProposalsHintCmd())
 
 	case chat.SessionSelectedMsg:
 		if prev := a.selectedSession.ID; prev != "" && prev != msg.ID {
@@ -2850,6 +2855,19 @@ If there are Cursor rules (in .cursor/rules/ or .cursorrules) or Copilot rules (
 			return util.CmdHandler(evaluateSessionMsg{})
 		},
 	})
+	model.RegisterCommand(dialog.Command{
+		ID:          "skill-proposals",
+		Title:       "Skill Proposals",
+		Description: "List pending skill proposals (review with /proposals diff|apply|reject <id>)",
+		Category:    dialog.CommandCategorySessions,
+		Handler: func(cmd dialog.Command) tea.Cmd {
+			out, err := skills.RunProposalsCommand(skills.NewProposalManager(config.WorkingDirectory(), ""), "", "tui")
+			if err != nil {
+				return util.ReportWarn(err.Error())
+			}
+			return util.CmdHandler(chat.NoticeMsg{Text: out})
+		},
+	})
 	for _, rating := range []string{"good", "bad"} {
 		rating := rating
 		model.RegisterCommand(dialog.Command{
@@ -3201,4 +3219,16 @@ If there are Cursor rules (in .cursor/rules/ or .cursorrules) or Copilot rules (
 // the toasts) see the confirmation.
 func modelChangeReport(report func(string) tea.Cmd, text string) tea.Cmd {
 	return tea.Batch(report(text), util.CmdHandler(chat.NoticeMsg{Text: text}))
+}
+
+// pendingProposalsHintCmd shows "N skill proposals pending - /proposals" when
+// proposals were filed since the user last listed them.
+func pendingProposalsHintCmd() tea.Cmd {
+	return func() tea.Msg {
+		hint := skills.NewProposalManager(config.WorkingDirectory(), "").PendingHint()
+		if hint == "" {
+			return nil
+		}
+		return util.InfoMsg{Type: util.InfoTypeInfo, Msg: hint}
+	}
 }

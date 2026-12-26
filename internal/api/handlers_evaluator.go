@@ -67,11 +67,15 @@ type SkillResponse struct {
 	Status string `json:"status"`
 	// SuccessRate is the mean reward of the EvalCount evaluated sessions the
 	// skill was injected in.
-	SuccessRate   float64 `json:"success_rate"`
-	EvalCount     int64   `json:"eval_count"`
-	JudgeModel    string  `json:"judge_model,omitempty"`
-	SourceSession string  `json:"source_session,omitempty"`
-	Created       int64   `json:"created,omitempty"`
+	SuccessRate float64 `json:"success_rate"`
+	EvalCount   int64   `json:"eval_count"`
+	// Lift is the mean reward with the rule minus comparable sessions without
+	// it; nil until both groups reach the minimum sample size.
+	Lift            *float64 `json:"lift,omitempty"`
+	ControlSessions int64    `json:"control_sessions,omitempty"`
+	JudgeModel      string   `json:"judge_model,omitempty"`
+	SourceSession   string   `json:"source_session,omitempty"`
+	Created         int64    `json:"created,omitempty"`
 }
 
 func skillResponseFrom(sk evaluator.Skill) SkillResponse {
@@ -83,6 +87,10 @@ func skillResponseFrom(sk evaluator.Skill) SkillResponse {
 	}
 	if !sk.Created.IsZero() {
 		r.Created = sk.Created.Unix()
+	}
+	if sk.LiftKnown {
+		l := sk.Lift
+		r.Lift, r.ControlSessions = &l, int64(sk.ControlSessions)
 	}
 	return r
 }

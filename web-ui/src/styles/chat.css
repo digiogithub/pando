@@ -109,6 +109,43 @@
 }
 .chat-notice svg { flex-shrink: 0; margin-top: 2px; }
 
+/* Session rating (thumbs up / down), right-aligned above the composer. */
+.chat-feedback {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  margin-bottom: 4px;
+  color: var(--fg-faint);
+  font-size: var(--text-xs, 12px);
+}
+.chat-feedback-label { margin-right: 4px; }
+
+/* New-session hint about pending skill proposals (display-only). */
+.chat-proposals-hint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 auto 10px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 3px 4px 3px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+.chat-proposals-hint-icon { flex-shrink: 0; color: var(--accent); }
+.chat-proposals-hint-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 /* ── Messages ───────────────────────────────────────────────────────────── */
 .chat-msg { display: flex; flex-direction: column; min-width: 0; }
 

@@ -73,7 +73,7 @@ func TestSystemPromptInjectsLearnedRulesOfTheSessionTaskType(t *testing.T) {
 	t.Cleanup(func() { _ = conn.Close() })
 	if _, err := conn.Exec(`
 CREATE TABLE skill_library (id TEXT PRIMARY KEY, title TEXT NOT NULL, content TEXT NOT NULL, source_session_id TEXT, source_template_id TEXT, task_type TEXT NOT NULL DEFAULT 'general', usage_count INTEGER NOT NULL DEFAULT 0, success_rate REAL NOT NULL DEFAULT 0.0, is_active INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'legacy', confidence REAL NOT NULL DEFAULT 0.0, judge_model TEXT NOT NULL DEFAULT '', eval_count INTEGER NOT NULL DEFAULT 0, reward_total REAL NOT NULL DEFAULT 0.0);
-CREATE TABLE session_skill_injections (session_id TEXT NOT NULL, skill_id TEXT NOT NULL, position INTEGER NOT NULL DEFAULT 0, injected_at INTEGER NOT NULL, PRIMARY KEY (session_id, skill_id));`); err != nil {
+CREATE TABLE session_skill_injections (session_id TEXT NOT NULL, skill_id TEXT NOT NULL, position INTEGER NOT NULL DEFAULT 0, injected_at INTEGER NOT NULL, task_type TEXT NOT NULL DEFAULT '', PRIMARY KEY (session_id, skill_id));`); err != nil {
 		t.Fatal(err)
 	}
 	evalCfg := config.EvaluatorWithDefaults(config.EvaluatorConfig{Enabled: true, MaxSkills: 10})

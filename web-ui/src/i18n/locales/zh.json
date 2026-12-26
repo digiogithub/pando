@@ -809,6 +809,19 @@
         "events": "事件",
         "memory": "记忆"
       }
+    },
+    "feedback": {
+      "label": "评价此会话",
+      "good": "好的会话",
+      "bad": "差的会话",
+      "addNote": "添加备注",
+      "noteTitle": "为你的评价添加备注",
+      "noteLabel": "哪些地方好或不好？",
+      "noteSend": "发送",
+      "noteCancel": "取消",
+      "recorded": "已记录评价（奖励 {{reward}}）",
+      "skipped": "评价已保存：{{reason}}",
+      "failed": "评价提交失败"
     }
   },
   "pwa": {
@@ -852,5 +865,54 @@
     "empty": "没有可用的模式",
     "switched": "已切换到 {{mode}} 模式",
     "switchFailed": "切换模式失败"
+  },
+  "proposals": {
+    "title": "技能提案",
+    "filterLabel": "按状态筛选",
+    "hint": "有 {{count}} 个待处理的技能提案",
+    "review": "查看",
+    "dismiss": "关闭",
+    "pendingCount": "{{count}} 个待处理提案",
+    "showDiff": "显示差异",
+    "hideDiff": "隐藏差异",
+    "noDiff": "没有可用的差异。",
+    "apply": "应用",
+    "reject": "拒绝",
+    "confidence": "置信度 {{value}}%",
+    "emptyTitle": "没有提案",
+    "emptyDescription": "对 SKILL.md 技能的修改提案会显示在这里供审核。在你应用之前不会有任何更改。",
+    "confirmApplyTitle": "应用此提案？",
+    "confirmApplyMessage": "更改将写入 {{skill}}。之后可以通过账本回滚。",
+    "confirmRejectTitle": "拒绝此提案？",
+    "confirmRejectMessage": "{{skill}} 的提案将被丢弃。",
+    "applied": "已应用 {{skill}} 的提案",
+    "rejected": "已拒绝 {{skill}} 的提案",
+    "kind": {
+      "patch": "补丁",
+      "new_skill": "新技能",
+      "retire": "停用"
+    },
+    "status": {
+      "pending": "待处理",
+      "applied": "已应用",
+      "rejected": "已拒绝",
+      "stale": "已过期",
+      "rolled_back": "已回滚"
+    },
+    "filter": {
+      "pending": "待处理",
+      "applied": "已应用",
+      "rejected": "已拒绝",
+      "stale": "已过期",
+      "rolled_back": "已回滚",
+      "all": "全部"
+    },
+    "origin": {
+      "judge": "评审",
+      "user": "用户",
+      "agent": "代理",
+      "trigger-eval": "触发评估",
+      "sweeper": "清理器"
+    }
   }
 }

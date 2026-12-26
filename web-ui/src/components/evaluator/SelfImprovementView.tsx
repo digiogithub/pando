@@ -1,5 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import { useTranslation } from 'react-i18next'
 import { useEvaluatorStore } from '@pando/client/stores/evaluatorStore'
+import { useSkillProposalsStore } from '@pando/client/stores/skillProposalsStore'
 import { Spinner, Tabs } from '@/components/ui'
 import MetricsCards from './MetricsCards'
 import UCBRankingTable from './UCBRankingTable'
@@ -7,10 +10,27 @@ import SkillsList from './SkillsList'
 import SessionsList from './SessionsList'
 import DoctorBanner from './DoctorBanner'
 import DailyChart from './DailyChart'
+import ProposalsPanel from './ProposalsList'
+
+type SelfImprovementTab = 'variants' | 'proposals' | 'sessions'
+const TABS: SelfImprovementTab[] = ['variants', 'proposals', 'sessions']
 
 export default function SelfImprovementView() {
   const { metrics, sections, skills, sessions, doctor, loading, fetchAll, reviewSkill } = useEvaluatorStore()
-  const [tab, setTab] = useState<'variants' | 'sessions'>('variants')
+  const { t } = useTranslation()
+  const pendingProposals = useSkillProposalsStore((s) => s.pending)
+  // The tab lives in the URL (?tab=proposals) so the chat hint can link to it.
+  const [params, setParams] = useSearchParams()
+  const requested = params.get('tab') as SelfImprovementTab | null
+  const tab: SelfImprovementTab = requested && TABS.includes(requested) ? requested : 'variants'
+  const setTab = (next: SelfImprovementTab) => {
+    setParams((prev) => {
+      const p = new URLSearchParams(prev)
+      if (next === 'variants') p.delete('tab')
+      else p.set('tab', next)
+      return p
+    }, { replace: true })
+  }
 
   useEffect(() => {
     fetchAll()
@@ -42,6 +62,11 @@ export default function SelfImprovementView() {
               onChange={setTab}
               items={[
                 { value: 'variants', label: 'Variants and skills' },
+                {
+                  value: 'proposals',
+                  label:
+                    t('proposals.title', 'Skill proposals') + (pendingProposals > 0 ? ` (${pendingProposals})` : ''),
+                },
                 { value: 'sessions', label: `Sessions (${sessions.length})` },
               ]}
             />
@@ -55,6 +80,10 @@ export default function SelfImprovementView() {
             <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-6 pt-4 md:flex-row md:overflow-hidden md:px-6">
               <UCBRankingTable sections={sections} />
               <SkillsList skills={skills} onReview={reviewSkill} />
+            </div>
+          ) : tab === 'proposals' ? (
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-4 pb-6 pt-4 md:px-6">
+              <ProposalsPanel />
             </div>
           ) : (
             <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pb-6 pt-4 md:px-6">

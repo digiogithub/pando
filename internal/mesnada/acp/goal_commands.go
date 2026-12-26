@@ -69,6 +69,10 @@ func (a *PandoACPAgent) handleSlashCommand(
 		return a.processDBCompactCommand(ctx, acpSession)
 	case slashCommandPonytail:
 		return a.processPonytailCommand(acpSession, command.Objective)
+	case slashCommandGood, slashCommandBad:
+		return a.processFeedbackCommand(ctx, acpSession, string(command.Kind), command.Objective)
+	case slashCommandProposals:
+		return a.processProposalsCommand(acpSession, command.Objective)
 	case slashCommandCaveman:
 		return a.processCavemanCommand(acpSession, command.Objective)
 	case slashCommandCavemanFinish:

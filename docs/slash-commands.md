@@ -17,6 +17,8 @@ Available in the TUI, the Web UI and over ACP (editors like Zed or VS Code):
 | `/learning [focus]` | Enable learner mode: read the KB more, document discoveries, ask questions, keep docs current (see below) |
 | `/learning-finish` | Consolidate what was learned into the KB/memory and return to normal mode |
 | `/improve-agents-md` | Create or reinforce AGENTS.md with the mandatory AI-agent operating rules |
+| `/good [note]`, `/bad [note]` | Rate the current session for the self-improvement evaluator (same as `/feedback good\|bad [note]`) |
+| `/proposals [diff\|apply\|reject <id>]` | Review pending skill proposals: new SKILL.md files, skill patches and learned-rule retirements (see [skills.md](skills.md)) |
 
 ### Caveman output brevity (opt-in)
 

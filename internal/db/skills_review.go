@@ -104,15 +104,70 @@ type InsertSessionSkillInjectionParams struct {
 	SessionID string `json:"session_id"`
 	SkillID   string `json:"skill_id"`
 	Position  int64  `json:"position"`
+	// TaskType is the session's classified task type (lift comparison group).
+	TaskType string `json:"task_type"`
 }
 
 // InsertSessionSkillInjection records a skill of the session's frozen set.
 // First writer wins.
 func (q *Queries) InsertSessionSkillInjection(ctx context.Context, arg InsertSessionSkillInjectionParams) error {
 	_, err := q.db.ExecContext(ctx,
-		`INSERT OR IGNORE INTO session_skill_injections (session_id, skill_id, position, injected_at)
-VALUES (?, ?, ?, strftime('%s', 'now'))`, arg.SessionID, arg.SkillID, arg.Position)
+		`INSERT OR IGNORE INTO session_skill_injections (session_id, skill_id, position, injected_at, task_type)
+VALUES (?, ?, ?, strftime('%s', 'now'), ?)`, arg.SessionID, arg.SkillID, arg.Position, arg.TaskType)
 	return err
+}
+
+// SkillLift compares the sessions a learned rule was injected in with
+// comparable sessions without it: same task type (any task type for a
+// 'general' rule), scored since the rule was first injected.
+type SkillLift struct {
+	SkillID     string  `json:"skill_id"`
+	WithCount   int64   `json:"with_count"`
+	WithMean    float64 `json:"with_mean"`
+	ControlN    int64   `json:"control_count"`
+	ControlMean float64 `json:"control_mean"`
+}
+
+// ListSkillLift returns the lift inputs of every active learned rule.
+func (q *Queries) ListSkillLift(ctx context.Context) ([]SkillLift, error) {
+	rows, err := q.db.QueryContext(ctx, `
+WITH rules AS (
+    SELECT s.id, s.task_type,
+           (SELECT MIN(i.injected_at) FROM session_skill_injections i WHERE i.skill_id = s.id) AS since
+    FROM skill_library s
+    WHERE s.is_active = 1
+)
+SELECT r.id,
+       (SELECT COUNT(*) FROM session_scores sc
+         WHERE sc.session_id IN (SELECT session_id FROM session_skill_injections WHERE skill_id = r.id)),
+       (SELECT COALESCE(AVG(sc.reward), 0) FROM session_scores sc
+         WHERE sc.session_id IN (SELECT session_id FROM session_skill_injections WHERE skill_id = r.id)),
+       (SELECT COUNT(*) FROM session_scores sc
+         WHERE sc.evaluated_at >= r.since
+           AND sc.session_id IN (SELECT session_id FROM session_skill_injections j
+                                  WHERE r.task_type = 'general' OR j.task_type = r.task_type)
+           AND sc.session_id NOT IN (SELECT session_id FROM session_skill_injections WHERE skill_id = r.id)),
+       (SELECT COALESCE(AVG(sc.reward), 0) FROM session_scores sc
+         WHERE sc.evaluated_at >= r.since
+           AND sc.session_id IN (SELECT session_id FROM session_skill_injections j
+                                  WHERE r.task_type = 'general' OR j.task_type = r.task_type)
+           AND sc.session_id NOT IN (SELECT session_id FROM session_skill_injections WHERE skill_id = r.id))
+FROM rules r
+WHERE r.since IS NOT NULL
+ORDER BY r.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SkillLift{}
+	for rows.Next() {
+		var i SkillLift
+		if err := rows.Scan(&i.SkillID, &i.WithCount, &i.WithMean, &i.ControlN, &i.ControlMean); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	return items, rows.Err()
 }
 
 // CountSessionSkillInjections counts the rows of the session's frozen set,

@@ -1,5 +1,7 @@
 import { create } from 'zustand'
-import type { EvaluatorDoctor, EvaluatorMetrics, EvaluatorSessionScore, TemplateSection, Skill } from '../types'
+import type {
+  EvaluatorDoctor, EvaluatorMetrics, EvaluatorSessionScore, SessionFeedbackRating, SessionFeedbackResult, TemplateSection, Skill,
+} from '../types'
 import api from '../services/api'
 
 interface EvaluatorStore {
@@ -13,6 +15,11 @@ interface EvaluatorStore {
   fetchAll: () => Promise<void>
   /** Approves or rejects a learned skill; approval reaches the next new session. */
   reviewSkill: (id: string, decision: 'approve' | 'reject') => Promise<void>
+  /**
+   * Records an explicit rating for a session and re-scores it. Rejects with
+   * the raw api error (409 when the evaluator is disabled).
+   */
+  sendSessionFeedback: (sessionId: string, rating: SessionFeedbackRating, note?: string) => Promise<SessionFeedbackResult>
 }
 
 export const useEvaluatorStore = create<EvaluatorStore>((set, get) => ({
@@ -44,6 +51,12 @@ export const useEvaluatorStore = create<EvaluatorStore>((set, get) => ({
       set({ loading: false })
     }
   },
+
+  sendSessionFeedback: (sessionId, rating, note) =>
+    api.post<SessionFeedbackResult>(
+      `/api/v1/evaluator/sessions/${encodeURIComponent(sessionId)}/feedback`,
+      note && note.trim() ? { rating, note: note.trim() } : { rating },
+    ),
 
   reviewSkill: async (id, decision) => {
     await api.post(`/api/v1/evaluator/skills/${encodeURIComponent(id)}/${decision}`, {})

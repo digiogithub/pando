@@ -809,6 +809,19 @@
         "events": "イベント",
         "memory": "メモリ"
       }
+    },
+    "feedback": {
+      "label": "このセッションを評価",
+      "good": "良いセッション",
+      "bad": "悪いセッション",
+      "addNote": "メモを追加",
+      "noteTitle": "評価にメモを追加",
+      "noteLabel": "良かった点・悪かった点は？",
+      "noteSend": "送信",
+      "noteCancel": "キャンセル",
+      "recorded": "評価を記録しました（報酬 {{reward}}）",
+      "skipped": "評価を保存しました: {{reason}}",
+      "failed": "評価の送信に失敗しました"
     }
   },
   "pwa": {
@@ -852,5 +865,54 @@
     "empty": "利用可能なモードはありません",
     "switched": "モードを {{mode}} に切り替えました",
     "switchFailed": "モードを切り替えられませんでした"
+  },
+  "proposals": {
+    "title": "スキル提案",
+    "filterLabel": "ステータスで絞り込み",
+    "hint": "保留中のスキル提案が {{count}} 件",
+    "review": "確認する",
+    "dismiss": "閉じる",
+    "pendingCount": "保留中の提案 {{count}} 件",
+    "showDiff": "差分を表示",
+    "hideDiff": "差分を隠す",
+    "noDiff": "差分はありません。",
+    "apply": "適用",
+    "reject": "却下",
+    "confidence": "信頼度 {{value}}%",
+    "emptyTitle": "提案はありません",
+    "emptyDescription": "SKILL.md スキルへの変更提案がここに表示されます。適用するまで何も変更されません。",
+    "confirmApplyTitle": "提案を適用しますか？",
+    "confirmApplyMessage": "変更は {{skill}} に書き込まれます。後で台帳からロールバックできます。",
+    "confirmRejectTitle": "提案を却下しますか？",
+    "confirmRejectMessage": "{{skill}} への提案は破棄されます。",
+    "applied": "{{skill}} への提案を適用しました",
+    "rejected": "{{skill}} への提案を却下しました",
+    "kind": {
+      "patch": "パッチ",
+      "new_skill": "新規スキル",
+      "retire": "廃止"
+    },
+    "status": {
+      "pending": "保留中",
+      "applied": "適用済み",
+      "rejected": "却下",
+      "stale": "古い",
+      "rolled_back": "ロールバック済み"
+    },
+    "filter": {
+      "pending": "保留中",
+      "applied": "適用済み",
+      "rejected": "却下",
+      "stale": "古い",
+      "rolled_back": "ロールバック済み",
+      "all": "すべて"
+    },
+    "origin": {
+      "judge": "ジャッジ",
+      "user": "ユーザー",
+      "agent": "エージェント",
+      "trigger-eval": "トリガー評価",
+      "sweeper": "スイーパー"
+    }
   }
 }

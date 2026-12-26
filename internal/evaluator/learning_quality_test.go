@@ -17,6 +17,7 @@ import (
 	"github.com/digiogithub/pando/internal/llm/provider"
 	"github.com/digiogithub/pando/internal/llm/tools"
 	"github.com/digiogithub/pando/internal/message"
+	"github.com/digiogithub/pando/internal/skills"
 )
 
 // promptJudge records the prompts it receives and answers with out.
@@ -250,12 +251,40 @@ func TestSkills_AutoRejectRecordsReasonAndBaseline(t *testing.T) {
 	if _, err := conn.Exec(`UPDATE skill_library SET success_rate = 0.1, eval_count = 6 WHERE id = 'weak'`); err != nil {
 		t.Fatal(err)
 	}
+	// The judge path no longer prunes; the sweeper only proposes.
 	addSession(t, conn, "s2", "", 6, time.Hour)
 	judgeSession(t, svc, "s2", &skillJudge{skill: ruleVerifyBuild, confidence: 0.9})
+	if rej, _ := svc.ListSkills(ctx, evaluator.SkillStatusRejected, ""); len(rej) != 0 {
+		t.Fatalf("nothing may be rejected without review: %+v", rej)
+	}
+	if n := svc.ProposeRetirements(ctx); n != 1 {
+		t.Fatalf("retire proposals = %d, want 1", n)
+	}
+	pm := skills.NewProposalManager(wd, t.TempDir())
+	props, _ := pm.List(skills.ProposalPending)
+	var retire *skills.Proposal
+	for i := range props {
+		if props[i].Kind == skills.KindRetire {
+			retire = &props[i]
+		}
+	}
+	if retire == nil || retire.Skill != "weak" || !strings.Contains(retire.Rationale, "baseline") {
+		t.Fatalf("retire proposal = %+v", retire)
+	}
+	if appr, _ := svc.ListSkills(ctx, evaluator.SkillStatusApproved, ""); len(appr) != 1 {
+		t.Fatalf("the rule stays approved until the proposal is applied: %+v", appr)
+	}
+	// A second sweep does not duplicate the proposal.
+	svc.ProposeRetirements(ctx)
+	if again, _ := pm.List(skills.ProposalPending); len(again) != len(props) {
+		t.Fatalf("duplicate retire proposals: %d vs %d", len(again), len(props))
+	}
+	if _, err := pm.Apply(retire.ID, "tester"); err != nil {
+		t.Fatal(err)
+	}
 	rej, _ := svc.ListSkills(ctx, evaluator.SkillStatusRejected, "")
-	if len(rej) != 1 || rej[0].ID != "weak" || !strings.Contains(rej[0].StatusReason, "auto-rejected") ||
-		!strings.Contains(rej[0].StatusReason, "baseline") {
-		t.Fatalf("rejected = %+v, want weak with an auto-reject reason", rej)
+	if len(rej) != 1 || rej[0].ID != "weak" || !strings.Contains(rej[0].StatusReason, "retire proposed") {
+		t.Fatalf("rejected = %+v, want weak with the retire reason", rej)
 	}
 }
 

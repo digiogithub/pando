@@ -45,6 +45,11 @@ func TestMigrationReviewableSkills(t *testing.T) {
 		t.Fatalf("active skills = %v (%v)", active, err)
 	}
 
+	// The queries below target the current schema (later migrations add
+	// columns, e.g. session_skill_injections.task_type).
+	if err := goose.Up(conn, "migrations"); err != nil {
+		t.Fatal(err)
+	}
 	if err := q.UpsertSkillMirror(ctx, UpsertSkillMirrorParams{ID: "a", Title: "A", Content: "rule a", TaskType: "general", IsActive: 1, Status: "approved", Confidence: 0.9, CreatedAt: 5}); err != nil {
 		t.Fatal(err)
 	}

@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	chatcmp "github.com/digiogithub/pando/internal/tui/components/chat"
 	"io"
@@ -21,6 +22,7 @@ import (
 	"github.com/digiogithub/pando/internal/caveman"
 	"github.com/digiogithub/pando/internal/config"
 	"github.com/digiogithub/pando/internal/db"
+	"github.com/digiogithub/pando/internal/evaluator"
 	"github.com/digiogithub/pando/internal/format"
 	"github.com/digiogithub/pando/internal/instanceregistry"
 	ipcruntime "github.com/digiogithub/pando/internal/ipc/runtime"
@@ -34,6 +36,7 @@ import (
 	"github.com/digiogithub/pando/internal/ponytail"
 	"github.com/digiogithub/pando/internal/pubsub"
 	"github.com/digiogithub/pando/internal/session"
+	"github.com/digiogithub/pando/internal/skills"
 	"github.com/digiogithub/pando/internal/tui"
 	"github.com/digiogithub/pando/internal/version"
 	"github.com/google/uuid"
@@ -627,6 +630,7 @@ func runACPServerWithOptions(cwd string, debug bool, logFile string, autoPerm bo
 		svc:         pandoApp.CoderAgent,
 		goalRunner:  agent.NewGoalRunner(pandoApp.CoderAgent, pandoApp.DBQuerier),
 		permissions: pandoApp.Permissions,
+		evaluator:   pandoApp.Evaluator,
 	}
 	sessionAdapter := &acpSessionAdapter{svc: pandoApp.Sessions, msgSvc: pandoApp.Messages, q: pandoApp.DBQuerier}
 	permAdapter := &acpPermissionAdapter{svc: pandoApp.Permissions}
@@ -669,6 +673,8 @@ type acpAgentAdapter struct {
 	goalRunner *agent.GoalRunner
 	// permissions gates the tools of client-provided (per-session) MCP servers.
 	permissions permission.Service
+	// evaluator records /good and /bad feedback (nil when disabled).
+	evaluator *evaluator.EvaluatorService
 }
 
 func (a *acpAgentAdapter) Run(ctx context.Context, sessionID string, content string, attachments ...message.Attachment) (<-chan acpPkg.AgentEvent, error) {
@@ -805,6 +811,31 @@ func (a *acpAgentAdapter) SetCavemanMode(sessionID string, mode string) (string,
 	}
 	agent.SetCavemanMode(sessionID, m)
 	return m.String(), true
+}
+
+// RecordSessionFeedback stores /good or /bad feedback for an ACP session and
+// re-scores it (acp.SessionFeedbackRecorder).
+func (a *acpAgentAdapter) RecordSessionFeedback(ctx context.Context, sessionID, rating, note string) (string, error) {
+	if a.evaluator == nil || !a.evaluator.IsEnabled() {
+		return "", errors.New("the self-improvement evaluator is not enabled")
+	}
+	res, err := a.evaluator.RecordFeedback(ctx, sessionID, rating, note)
+	if err != nil {
+		return "", err
+	}
+	return res.Summary(), nil
+}
+
+// PendingProposalsHint returns the display-only pending proposals hint
+// (acp.SkillProposalsHinter).
+func (a *acpAgentAdapter) PendingProposalsHint(workDir string) string {
+	return skills.NewProposalManager(workDir, "").PendingHint()
+}
+
+// RunProposalsCommand runs /proposals for an ACP session's project
+// (acp.SkillProposalsRunner). Applying is the user's explicit action.
+func (a *acpAgentAdapter) RunProposalsCommand(workDir, args string) (string, error) {
+	return skills.RunProposalsCommand(skills.NewProposalManager(workDir, ""), args, "acp")
 }
 
 // SetSuperpowersMode enables or disables the per-session Superpowers workflow policy.

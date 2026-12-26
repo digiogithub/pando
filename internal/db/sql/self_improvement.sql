@@ -199,8 +199,13 @@ SELECT * FROM skill_library WHERE id = ?;
 
 -- First writer wins so concurrent processes agree on the frozen set.
 -- name: InsertSessionSkillInjection :exec
-INSERT OR IGNORE INTO session_skill_injections (session_id, skill_id, position, injected_at)
-VALUES (?, ?, ?, strftime('%s', 'now'));
+INSERT OR IGNORE INTO session_skill_injections (session_id, skill_id, position, injected_at, task_type)
+VALUES (?, ?, ?, strftime('%s', 'now'), ?);
+
+-- Rule lift (hand-written in skills_review.go as ListSkillLift): for every
+-- active rule, count/mean reward of the scored sessions it was injected in and
+-- of the comparable sessions without it (same task type, or any for a
+-- 'general' rule, scored since the rule was first injected).
 
 -- name: CountSessionSkillInjections :one
 SELECT COUNT(*) FROM session_skill_injections WHERE session_id = ?;

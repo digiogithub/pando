@@ -258,6 +258,8 @@ func (s *EvaluatorService) RunBackground(ctx context.Context, isPrimary func() b
 					slog.Info("evaluator: idle sweep evaluated sessions", "evaluated", n)
 				}
 			}
+			// Rule pruning: only pending retire proposals, a human applies them.
+			s.ProposeRetirements(ctx)
 			if !diagnosed {
 				diagnosed = true
 				s.mu.Lock()

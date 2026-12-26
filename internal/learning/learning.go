@@ -137,8 +137,11 @@ and nothing that changes git state:
 3. Reconcile existing documentation: if you touched or relied on a KB doc that is now stale,
    update it; if a doc was superseded, mark it outdated (kb_mark_outdated) rather than deleting
    it, unless it is truly junk.
-4. Summarize, concisely: what you captured (documents written/updated, memories stored, docs
-   marked outdated) and what is still open or unverified.
+4. If the session revealed a repeatable multi-step workflow (or a fix to an existing skill's
+   procedure), file it with the skill_propose tool as a new_skill or a patch. It only creates a
+   pending proposal the user reviews with /proposals; skip it when nothing is reusable.
+5. Summarize, concisely: what you captured (documents written/updated, memories stored, docs
+   marked outdated, skill proposals filed) and what is still open or unverified.
 
 Do NOT commit, merge, push, open a pull request, create or delete branches, discard changes,
 or modify git configuration. Documenting and reporting only.`

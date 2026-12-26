@@ -201,6 +201,8 @@ export {
   Sun,
   Target,
   Terminal,
+  ThumbsDown,
+  ThumbsUp,
   Trash2,
   TriangleAlert,
   Trophy,

@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"sync/atomic"
 
 	"github.com/digiogithub/pando/internal/config"
@@ -56,4 +58,62 @@ func withSkillTool(agentName config.AgentName, agentTools []tools.BaseTool, mana
 	out := make([]tools.BaseTool, 0, len(agentTools)+1)
 	out = append(out, agentTools...)
 	return append(out, tools.NewSkillTool(manager, lateSkillRecorder{}))
+}
+
+// skillProposer files skill_propose proposals in the project skills store.
+type skillProposer struct {
+	manager *skills.SkillManager
+}
+
+func (p skillProposer) ProposeSkill(_ context.Context, req tools.SkillProposeRequest) (string, string, error) {
+	cfg := config.Get()
+	if cfg == nil || cfg.WorkingDir == "" {
+		return "", "", errors.New("no project directory")
+	}
+	pm := skills.NewProposalManager(cfg.WorkingDir, "")
+	switch req.Kind {
+	case "new_skill":
+		prop, err := pm.ProposeNewSkill(skills.NewSkillRequest{
+			Name: req.Name, Description: req.Description, WhenToUse: req.WhenToUse, Body: req.Body,
+			Rationale: req.Rationale, Origin: skills.OriginAgent, SourceSession: req.SessionID,
+		})
+		if err != nil {
+			return "", "", err
+		}
+		return prop.ID, prop.Diff, nil
+	case "patch":
+		path := ""
+		if p.manager != nil {
+			path = p.manager.SourcePath(req.Skill)
+		}
+		if path == "" {
+			return "", "", fmt.Errorf("skill %q not found", req.Skill)
+		}
+		prop, err := pm.Propose(skills.PatchRequest{
+			Skill: req.Skill, SkillPath: path, OldString: req.OldString, NewString: req.NewString,
+			Rationale: req.Rationale, Origin: skills.OriginAgent, SourceSession: req.SessionID,
+		})
+		if err != nil {
+			return "", "", err
+		}
+		return prop.ID, prop.Diff, nil
+	}
+	return "", "", fmt.Errorf("unknown kind %q", req.Kind)
+}
+
+// withSkillProposeTool appends skill_propose once, at agent build time, for
+// the coder agent only (tool list stays byte-stable for prompt caching). The
+// tool only writes pending proposals a human reviews.
+func withSkillProposeTool(agentName config.AgentName, agentTools []tools.BaseTool, manager *skills.SkillManager) []tools.BaseTool {
+	if agentName != config.AgentCoder {
+		return agentTools
+	}
+	for _, t := range agentTools {
+		if t.Info().Name == tools.SkillProposeToolName {
+			return agentTools
+		}
+	}
+	out := make([]tools.BaseTool, 0, len(agentTools)+1)
+	out = append(out, agentTools...)
+	return append(out, tools.NewSkillProposeTool(skillProposer{manager: manager}))
 }

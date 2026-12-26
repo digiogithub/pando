@@ -50,6 +50,20 @@ const (
 	OriginJudge       = "judge"
 	OriginUser        = "user"
 	OriginTriggerEval = "trigger-eval"
+	// OriginAgent is a proposal filed by the model through the skill_propose tool.
+	OriginAgent = "agent"
+	// OriginSweeper is a retirement proposed by the evaluator's background sweeper.
+	OriginSweeper = "sweeper"
+)
+
+// Proposal kinds. An empty kind is a patch (proposals written before kinds existed).
+const (
+	// KindPatch is an exact old_string/new_string edit of an existing SKILL.md.
+	KindPatch = "patch"
+	// KindNewSkill creates a new SKILL.md under the project skills directory.
+	KindNewSkill = "new_skill"
+	// KindRetire retires an approved learned rule (its file becomes rejected).
+	KindRetire = "retire"
 )
 
 // Ledger actions.
@@ -81,7 +95,9 @@ var (
 
 // Proposal is one reviewable patch of a SKILL.md.
 type Proposal struct {
-	ID            string    `yaml:"id" json:"id"`
+	ID string `yaml:"id" json:"id"`
+	// Kind is patch (default), new_skill or retire.
+	Kind          string    `yaml:"kind,omitempty" json:"kind"`
 	Skill         string    `yaml:"skill" json:"skill"`
 	SkillPath     string    `yaml:"skill_path" json:"skill_path"`
 	BaseSHA256    string    `yaml:"base_sha256" json:"base_sha256"`
@@ -96,6 +112,9 @@ type Proposal struct {
 	// NewString at the end of the skill.
 	OldString string `yaml:"old_string" json:"old_string"`
 	NewString string `yaml:"new_string" json:"new_string"`
+	// NewContent is the complete file written by a new_skill or retire
+	// proposal (patches use OldString/NewString).
+	NewContent string `yaml:"new_content,omitempty" json:"new_content,omitempty"`
 	// LedgerID is set once the proposal was applied.
 	LedgerID string `yaml:"ledger_id,omitempty" json:"ledger_id,omitempty"`
 
@@ -120,6 +139,7 @@ type PatchRequest struct {
 // LedgerEntry records one apply or rollback.
 type LedgerEntry struct {
 	ID            string `json:"id"`
+	Kind          string `json:"kind,omitempty"`
 	Timestamp     string `json:"ts"`
 	Actor         string `json:"actor"`
 	Origin        string `json:"origin,omitempty"`
@@ -337,6 +357,9 @@ func (m *ProposalManager) Propose(req PatchRequest) (*Proposal, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := checkNoSecrets(req.NewString); err != nil {
+		return nil, err
+	}
 	raw, err := os.ReadFile(req.SkillPath)
 	if err != nil {
 		return nil, fmt.Errorf("proposal: read skill: %w", err)
@@ -367,7 +390,7 @@ func (m *ProposalManager) Propose(req PatchRequest) (*Proposal, error) {
 		origin = OriginUser
 	}
 	p := &Proposal{
-		ID: id, Skill: req.Skill, SkillPath: req.SkillPath, BaseSHA256: sha256Hex(raw),
+		ID: id, Kind: KindPatch, Skill: req.Skill, SkillPath: req.SkillPath, BaseSHA256: sha256Hex(raw),
 		Status: ProposalPending, Origin: origin, SourceSession: req.SourceSession,
 		Model: req.Model, Confidence: req.Confidence, Created: m.clock(),
 		Rationale: strings.TrimSpace(req.Rationale), OldString: req.OldString, NewString: req.NewString,
@@ -465,11 +488,14 @@ func (m *ProposalManager) load(path string) (*Proposal, error) {
 		return nil, fmt.Errorf("proposal %s: unterminated frontmatter", path)
 	}
 	var p Proposal
-	if err := yaml.Unmarshal([]byte(rest[:end]), &p); err != nil {
+	if err := yaml.Unmarshal([]byte(rest[:end+1]), &p); err != nil {
 		return nil, fmt.Errorf("proposal %s: %w", path, err)
 	}
 	p.Diff = strings.TrimLeft(rest[end+len("\n---\n"):], "\n")
 	p.Path = path
+	if p.Kind == "" {
+		p.Kind = KindPatch
+	}
 	return &p, nil
 }
 
@@ -557,6 +583,9 @@ func (m *ProposalManager) Apply(id, actor string) (*LedgerEntry, error) {
 	if p.Status != ProposalPending {
 		return nil, fmt.Errorf("proposal %s is %s, only pending proposals can be applied", id, p.Status)
 	}
+	if p.Kind == KindNewSkill || p.Kind == KindRetire {
+		return m.applyContentLocked(p, actor)
+	}
 	root, err := m.Classify(p.SkillPath)
 	if err != nil {
 		return nil, err
@@ -642,7 +671,7 @@ func (m *ProposalManager) Rollback(entryID, actor string) (*LedgerEntry, error) 
 			return nil, fmt.Errorf("ledger entry %s was already rolled back by %s", entryID, e.ID)
 		}
 	}
-	root, err := m.Classify(target.SkillPath)
+	root, err := m.rootFor(target.Kind, target.SkillPath)
 	if err != nil {
 		return nil, err
 	}
@@ -658,7 +687,7 @@ func (m *ProposalManager) Rollback(entryID, actor string) (*LedgerEntry, error) 
 		mode = info.Mode().Perm()
 	}
 	entry := LedgerEntry{
-		ID: newLedgerID(m.clock()), Timestamp: m.clock().Format(time.RFC3339), Actor: orDefault(actor, "user"),
+		ID: newLedgerID(m.clock()), Kind: target.Kind, Timestamp: m.clock().Format(time.RFC3339), Actor: orDefault(actor, "user"),
 		Origin: target.Origin, Action: LedgerRollback, Skill: target.Skill, SkillPath: target.SkillPath,
 		ProposalID: target.ProposalID, SourceSession: target.SourceSession,
 		BeforeSHA256: target.AfterSHA256, AfterSHA256: target.BeforeSHA256,
@@ -667,7 +696,13 @@ func (m *ProposalManager) Rollback(entryID, actor string) (*LedgerEntry, error) 
 	if err := appendLedger(root, entry); err != nil {
 		return nil, fmt.Errorf("write ledger: %w", err)
 	}
-	if err := atomicWrite(target.SkillPath, []byte(target.BeforeContent), mode); err != nil {
+	if target.BeforeSHA256 == "" {
+		// The apply created the file (new_skill): rolling back removes it.
+		if err := os.Remove(target.SkillPath); err != nil {
+			return nil, fmt.Errorf("remove skill: %w", err)
+		}
+		_ = os.Remove(filepath.Dir(target.SkillPath)) // only succeeds when empty
+	} else if err := atomicWrite(target.SkillPath, []byte(target.BeforeContent), mode); err != nil {
 		return nil, fmt.Errorf("write skill: %w", err)
 	}
 	if p, err := m.Get(target.ProposalID); err == nil && p.Status == ProposalApplied {

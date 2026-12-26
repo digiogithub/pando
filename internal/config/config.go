@@ -1370,6 +1370,10 @@ type EvaluatorConfig struct {
 	Judge JudgeConfig `toml:"judge" json:"judge"`
 	// Templates configures prompt template variant selection.
 	Templates TemplatesConfig `toml:"templates" json:"templates"`
+	// NewSkillMinSessions is how many distinct judged sessions must yield the
+	// same lesson (same task type, similar rule) before it is proposed as a new
+	// SKILL.md for review. Default 3; negative disables the promotion.
+	NewSkillMinSessions int `toml:"newSkillMinSessions" json:"newSkillMinSessions,omitempty"`
 }
 
 // TemplatesConfig configures the A/B selection of human-authored prompt

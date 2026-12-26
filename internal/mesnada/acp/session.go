@@ -3,6 +3,7 @@ package acp
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/digiogithub/pando/internal/design"
@@ -18,6 +19,10 @@ type ACPServerSession struct {
 
 	// WorkDir is the working directory for this session
 	WorkDir string
+
+	// proposalsHintShown is set once the pending skill proposals hint was
+	// shown for this session (display-only, first prompt).
+	proposalsHintShown atomic.Bool
 
 	// CreatedAt is when the session was created
 	CreatedAt time.Time

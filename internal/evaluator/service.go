@@ -988,7 +988,7 @@ func (s *EvaluatorService) GetActiveSkills(ctx context.Context, taskType string)
 	if err != nil {
 		return nil, fmt.Errorf("evaluator: list active skills: %w", err)
 	}
-	rows = selectRanked(rows, maxInjectedSkills)
+	rows = selectRankedWithLift(rows, maxInjectedSkills, s.ruleLifts(ctx))
 	slog.Debug("evaluator: loaded active skills", "task_type", taskType, "count", len(rows))
 
 	skills := make([]Skill, 0, len(rows))
@@ -1027,6 +1027,9 @@ func (s *EvaluatorService) SessionSkills(ctx context.Context, sessionID, taskTyp
 		return nil, fmt.Errorf("evaluator: read skill injections: %w", err)
 	}
 	if n == 0 {
+		if taskType == "" {
+			taskType = "general"
+		}
 		if err := s.SyncLearnedSkills(ctx); err != nil {
 			slog.Debug("evaluator: skill sync failed", "err", err)
 		}
@@ -1036,13 +1039,13 @@ func (s *EvaluatorService) SessionSkills(ctx context.Context, sessionID, taskTyp
 		}
 		if len(chosen) == 0 {
 			// Empty-set marker: a skill approved later must not appear mid-session.
-			if err := s.db.InsertSessionSkillInjection(ctx, db.InsertSessionSkillInjectionParams{SessionID: sessionID}); err != nil {
+			if err := s.db.InsertSessionSkillInjection(ctx, db.InsertSessionSkillInjectionParams{SessionID: sessionID, TaskType: taskType}); err != nil {
 				return nil, fmt.Errorf("evaluator: persist skill injections: %w", err)
 			}
 		}
 		for i, sk := range chosen {
 			if err := s.db.InsertSessionSkillInjection(ctx, db.InsertSessionSkillInjectionParams{
-				SessionID: sessionID, SkillID: sk.ID, Position: int64(i),
+				SessionID: sessionID, SkillID: sk.ID, Position: int64(i), TaskType: taskType,
 			}); err != nil {
 				return nil, fmt.Errorf("evaluator: persist skill injections: %w", err)
 			}
@@ -1345,16 +1348,19 @@ func (s *EvaluatorService) saveSkillFromJudge(ctx context.Context, out *JudgeOut
 		return errors.New("no project directory for learned skills")
 	}
 
-	s.skillFileMu.Lock()
-	s.pruneUnderperformingLocked(ctx, wd)
-	s.skillFileMu.Unlock()
-
-	added, err := s.proposeSkill(ctx, wd, out, sessionID, model)
+	// Retirement of underperforming rules runs in the background sweeper and
+	// only emits pending retire proposals (see proposeRetirements).
+	added, rule, err := s.proposeSkill(ctx, wd, out, sessionID, model)
 	if err != nil {
 		return fmt.Errorf("evaluator: propose skill: %w", err)
 	}
 	if !added {
 		slog.Debug("evaluator: skill deduplicated (similar rule already exists)", "task_type", out.TaskType)
+	}
+	if rule != nil {
+		// The same lesson coming back across sessions is promoted into a
+		// reviewable new SKILL.md (no extra LLM call).
+		s.recordLessonRecurrence(wd, *rule, out, sessionID, model)
 	}
 	return nil
 }

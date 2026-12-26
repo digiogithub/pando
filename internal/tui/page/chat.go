@@ -892,6 +892,9 @@ func (p *ChatPageModel) sendMessageWithMetadata(text string, attachments []messa
 	if cmd, ok := p.handleLearningCommand(text); ok {
 		return cmd
 	}
+	if cmd, ok := p.handleSelfImprovementCommand(text); ok {
+		return cmd
+	}
 	// A command an extension owns runs in this page's session, not the one the
 	// extension last heard about (built-in names never reach an extension).
 	if name, args, ok := commands.Parse(text); ok && commands.IsExtensionCommand(name) {

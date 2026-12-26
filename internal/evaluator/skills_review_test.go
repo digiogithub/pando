@@ -286,7 +286,7 @@ func TestSkills_LegacyRowsAreExportedPendingNotInjected(t *testing.T) {
 	}
 }
 
-func TestSkills_ApprovingBeyondMaxEvictsLowestRanked(t *testing.T) {
+func TestSkills_ApprovingBeyondMaxProposesRetirement(t *testing.T) {
 	_, q := setupTestDB(t)
 	wd := t.TempDir()
 	ctx := context.Background()
@@ -308,12 +308,16 @@ func TestSkills_ApprovingBeyondMaxEvictsLowestRanked(t *testing.T) {
 	if _, err := svc.ReviewSkill(ctx, "r1", evaluator.SkillStatusApproved); err != nil {
 		t.Fatal(err)
 	}
+	// Nothing is evicted without review: the lowest ranked rule gets a
+	// pending retire proposal.
 	approved, _ := svc.ListSkills(ctx, evaluator.SkillStatusApproved, "")
-	if len(approved) != 1 || approved[0].ID != "r1" {
-		t.Fatalf("expected only the newly approved skill to survive: %+v", approved)
+	if len(approved) != 2 {
+		t.Fatalf("both rules stay approved until a human applies the retirement: %+v", approved)
 	}
-	if rej, _ := svc.ListSkills(ctx, evaluator.SkillStatusRejected, ""); len(rej) != 1 || rej[0].ID != "r0" || !strings.Contains(rej[0].StatusReason, "auto-evicted") {
-		t.Fatalf("evicted skill should be rejected: %+v", rej)
+	props, _ := skills.NewProposalManager(wd, t.TempDir()).List(skills.ProposalPending)
+	if len(props) != 1 || props[0].Kind != skills.KindRetire || props[0].Skill != "r0" ||
+		!strings.Contains(props[0].Rationale, "skill limit 1") {
+		t.Fatalf("expected one retire proposal for r0: %+v", props)
 	}
 }
 

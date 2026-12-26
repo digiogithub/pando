@@ -1335,3 +1335,53 @@ export interface SessionCron {
   last_fired_at?: string
   expires_at?: string
 }
+
+// Skill proposals: pending changes to SKILL.md skills / learned rules that a
+// human applies or rejects (GET /api/v1/skills/proposals).
+export type SkillProposalKind = 'patch' | 'new_skill' | 'retire'
+export type SkillProposalStatus = 'pending' | 'applied' | 'rejected' | 'stale' | 'rolled_back'
+export type SkillProposalOrigin = 'judge' | 'user' | 'agent' | 'trigger-eval' | 'sweeper'
+
+export interface SkillProposal {
+  id: string
+  kind: SkillProposalKind
+  skill: string
+  skill_path: string
+  status: SkillProposalStatus | string
+  origin: SkillProposalOrigin | string
+  source_session?: string
+  model?: string
+  confidence?: number
+  /** RFC3339 creation time. */
+  created: string
+  rationale?: string
+  /** Unified diff of the change. */
+  diff: string
+  /** File path of the proposal itself. */
+  path: string
+}
+
+export interface SkillProposalCount {
+  pending: number
+  /** Pending proposals created since the user last acknowledged them. */
+  new: number
+}
+
+export interface SkillProposalApplyResult {
+  proposal: SkillProposal
+  ledger_id: string
+}
+
+// Response of POST /api/v1/evaluator/sessions/{id}/feedback.
+export type SessionFeedbackRating = 'good' | 'bad'
+
+export interface SessionFeedbackResult {
+  session_id: string
+  skipped?: string
+  reward: number
+  success_score: number
+  efficiency_score: number
+  user_corrections: number
+  message_count: number
+  judged?: boolean
+}

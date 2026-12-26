@@ -809,6 +809,19 @@
         "events": "Eventos",
         "memory": "Memórias"
       }
+    },
+    "feedback": {
+      "label": "Avaliar esta sessão",
+      "good": "Boa sessão",
+      "bad": "Má sessão",
+      "addNote": "Adicionar uma nota",
+      "noteTitle": "Adicione uma nota à sua avaliação",
+      "noteLabel": "O que correu bem ou mal?",
+      "noteSend": "Enviar",
+      "noteCancel": "Cancelar",
+      "recorded": "Avaliação registada (recompensa {{reward}})",
+      "skipped": "Avaliação guardada: {{reason}}",
+      "failed": "Falha ao enviar a avaliação"
     }
   },
   "terminal": {
@@ -855,5 +868,54 @@
     "empty": "Nenhum modo disponível",
     "switched": "Modo alterado para {{mode}}",
     "switchFailed": "Falha ao trocar de modo"
+  },
+  "proposals": {
+    "title": "Propostas de skills",
+    "filterLabel": "Filtrar por estado",
+    "hint": "{{count}} propostas de skills pendentes",
+    "review": "rever",
+    "dismiss": "Dispensar",
+    "pendingCount": "{{count}} propostas pendentes",
+    "showDiff": "Mostrar diff",
+    "hideDiff": "Ocultar diff",
+    "noDiff": "Nenhum diff disponível.",
+    "apply": "Aplicar",
+    "reject": "Rejeitar",
+    "confidence": "conf. {{value}}%",
+    "emptyTitle": "Sem propostas",
+    "emptyDescription": "As alterações propostas às skills SKILL.md aparecem aqui para revisão. Nada muda até aplicar uma.",
+    "confirmApplyTitle": "Aplicar a proposta?",
+    "confirmApplyMessage": "A alteração é escrita em {{skill}}. Pode ser revertida mais tarde a partir do ledger.",
+    "confirmRejectTitle": "Rejeitar a proposta?",
+    "confirmRejectMessage": "A proposta para {{skill}} é descartada.",
+    "applied": "Proposta para {{skill}} aplicada",
+    "rejected": "Proposta para {{skill}} rejeitada",
+    "kind": {
+      "patch": "patch",
+      "new_skill": "nova skill",
+      "retire": "retirar"
+    },
+    "status": {
+      "pending": "pendente",
+      "applied": "aplicada",
+      "rejected": "rejeitada",
+      "stale": "obsoleta",
+      "rolled_back": "revertida"
+    },
+    "filter": {
+      "pending": "pendentes",
+      "applied": "aplicadas",
+      "rejected": "rejeitadas",
+      "stale": "obsoletas",
+      "rolled_back": "revertidas",
+      "all": "todas"
+    },
+    "origin": {
+      "judge": "juiz",
+      "user": "utilizador",
+      "agent": "agente",
+      "trigger-eval": "aval. de gatilho",
+      "sweeper": "varrimento"
+    }
   }
 }

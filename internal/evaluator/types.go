@@ -31,6 +31,12 @@ type Skill struct {
 	BaselineReward float64
 	// StatusReason explains an automatic status change (eviction, retirement).
 	StatusReason string
+	// LiftKnown reports that both the sessions with the rule and comparable
+	// sessions without it reached the minimum sample size; Lift is then the
+	// mean reward with the rule minus the mean reward without it.
+	LiftKnown       bool
+	Lift            float64
+	ControlSessions int
 }
 
 // TemplateStats holds the UCB statistics of one prompt variant (for UI display).

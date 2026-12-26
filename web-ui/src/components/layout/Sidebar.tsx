@@ -1,5 +1,5 @@
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
-import { useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { format } from 'date-fns'
 import { useSessionStore } from '@pando/client/stores/sessionStore'
@@ -9,6 +9,7 @@ import { useServerStore } from '@pando/client/stores/serverStore'
 import { useUIPolicyStore } from '@pando/client/stores/uiPolicyStore'
 import { routeHidden } from '@pando/client/services/uiPolicy'
 import { useToastStore } from '@pando/client/stores/toastStore'
+import { startProposalCountPolling, useSkillProposalsStore } from '@pando/client/stores/skillProposalsStore'
 import { isChildModeRestrictedPath, isProjectChildMode } from '@pando/client/services/api'
 import { localBrowserStorage } from '@pando/client/services/storage'
 import { IconButton, Input, Tooltip } from '@/components/ui'
@@ -18,6 +19,7 @@ import {
   Network, Palette, Pencil, Puzzle, ScrollText, Search, Server, Settings, Sparkles, SquarePen,
   SquareTerminal, X,
 } from '@/components/ui/icons'
+import { interpolate } from '@/utils/interpolate'
 import { isMobileViewport } from './shellHooks'
 
 export type SidebarVariant = 'full' | 'rail' | 'drawer'
@@ -104,6 +106,15 @@ export default function Sidebar({ variant = 'full', simple = false }: { variant?
   // loaded by HiddenRouteGuard, which also keeps them from being opened.
   const hiddenRoutes = useUIPolicyStore((s) => s.policy.hiddenRoutes)
 
+  // Pending skill proposals, shown as a badge on the Self-Improvement entry.
+  // One shared poller (60 s) regardless of how many sidebars are mounted.
+  const evaluatorHidden = routeHidden(hiddenRoutes, '/evaluator')
+  const pendingProposals = useSkillProposalsStore((s) => s.pending)
+  useEffect(() => {
+    if (evaluatorHidden) return
+    return startProposalCountPolling()
+  }, [evaluatorHidden])
+
   const NAV_ITEMS: NavItem[] = [
     { path: '/', label: t('nav.chat'), icon: MessageSquare, end: true },
     { path: '/chat/simple', label: t('nav.simpleChat'), icon: MessageSquarePlus },
@@ -176,6 +187,10 @@ export default function Sidebar({ variant = 'full', simple = false }: { variant?
       ) : (
         <Icon size={rail ? 18 : 16} />
       )
+    const badge = item.path === '/evaluator' && pendingProposals > 0 ? pendingProposals : 0
+    const badgeLabel = badge
+      ? `${item.label} (${interpolate(t('proposals.pendingCount', { defaultValue: '{{count}} pending proposals', count: badge }), { count: badge })})`
+      : item.label
     const link = (
       <NavLink
         key={item.path}
@@ -183,15 +198,20 @@ export default function Sidebar({ variant = 'full', simple = false }: { variant?
         end={item.end}
         onClick={closeSidebarOnMobile}
         className="shell-nav-item"
-        aria-label={rail ? item.label : undefined}
+        aria-label={rail || badge ? badgeLabel : undefined}
       >
         {iconNode}
         {!rail && <span className="shell-nav-label">{item.label}</span>}
+        {badge > 0 && (
+          <span className="shell-nav-badge" data-testid="nav-badge-proposals" aria-hidden="true">
+            {badge > 99 ? '99+' : badge}
+          </span>
+        )}
       </NavLink>
     )
     if (!rail) return link
     return (
-      <Tooltip key={item.path} content={item.label} placement="right">
+      <Tooltip key={item.path} content={badgeLabel} placement="right">
         {link}
       </Tooltip>
     )

@@ -809,6 +809,19 @@
         "events": "Ereignisse",
         "memory": "Erinnerungen"
       }
+    },
+    "feedback": {
+      "label": "Diese Sitzung bewerten",
+      "good": "Gute Sitzung",
+      "bad": "Schlechte Sitzung",
+      "addNote": "Notiz hinzufügen",
+      "noteTitle": "Notiz zur Bewertung hinzufügen",
+      "noteLabel": "Was lief gut oder schlecht?",
+      "noteSend": "Senden",
+      "noteCancel": "Abbrechen",
+      "recorded": "Bewertung gespeichert (Belohnung {{reward}})",
+      "skipped": "Bewertung gespeichert: {{reason}}",
+      "failed": "Bewertung fehlgeschlagen"
     }
   },
   "terminal": {
@@ -855,5 +868,54 @@
     "empty": "Keine Modi verfügbar",
     "switched": "Modus gewechselt zu {{mode}}",
     "switchFailed": "Modus konnte nicht gewechselt werden"
+  },
+  "proposals": {
+    "title": "Skill-Vorschläge",
+    "filterLabel": "Nach Status filtern",
+    "hint": "{{count}} Skill-Vorschläge ausstehend",
+    "review": "prüfen",
+    "dismiss": "Ausblenden",
+    "pendingCount": "{{count}} ausstehende Vorschläge",
+    "showDiff": "Diff anzeigen",
+    "hideDiff": "Diff ausblenden",
+    "noDiff": "Kein Diff verfügbar.",
+    "apply": "Anwenden",
+    "reject": "Ablehnen",
+    "confidence": "Konf. {{value}} %",
+    "emptyTitle": "Keine Vorschläge",
+    "emptyDescription": "Vorgeschlagene Änderungen an SKILL.md-Skills erscheinen hier zur Prüfung. Nichts ändert sich, bis du einen anwendest.",
+    "confirmApplyTitle": "Vorschlag anwenden?",
+    "confirmApplyMessage": "Die Änderung wird in {{skill}} geschrieben. Sie kann später über das Ledger zurückgesetzt werden.",
+    "confirmRejectTitle": "Vorschlag ablehnen?",
+    "confirmRejectMessage": "Der Vorschlag für {{skill}} wird verworfen.",
+    "applied": "Vorschlag für {{skill}} angewendet",
+    "rejected": "Vorschlag für {{skill}} abgelehnt",
+    "kind": {
+      "patch": "Patch",
+      "new_skill": "neuer Skill",
+      "retire": "entfernen"
+    },
+    "status": {
+      "pending": "ausstehend",
+      "applied": "angewendet",
+      "rejected": "abgelehnt",
+      "stale": "veraltet",
+      "rolled_back": "zurückgesetzt"
+    },
+    "filter": {
+      "pending": "ausstehend",
+      "applied": "angewendet",
+      "rejected": "abgelehnt",
+      "stale": "veraltet",
+      "rolled_back": "zurückgesetzt",
+      "all": "alle"
+    },
+    "origin": {
+      "judge": "Richter",
+      "user": "Benutzer",
+      "agent": "Agent",
+      "trigger-eval": "Trigger-Eval",
+      "sweeper": "Sweeper"
+    }
   }
 }

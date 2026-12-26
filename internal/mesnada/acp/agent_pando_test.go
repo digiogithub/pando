@@ -3104,8 +3104,8 @@ func decodeSessionUpdateRecords(t *testing.T, raw string) []acpUpdateRecord {
 
 func TestAvailableCommands_ExposeGoalSlashCommands(t *testing.T) {
 	commands := availableCommands()
-	if len(commands) != 24 {
-		t.Fatalf("expected 24 available commands, got %d", len(commands))
+	if len(commands) != 27 {
+		t.Fatalf("expected 27 available commands, got %d", len(commands))
 	}
 
 	got := map[string]acpsdk.AvailableCommand{}

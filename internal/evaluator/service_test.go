@@ -124,6 +124,7 @@ CREATE TABLE IF NOT EXISTS session_skill_injections (
     skill_id TEXT NOT NULL,
     position INTEGER NOT NULL DEFAULT 0,
     injected_at INTEGER NOT NULL,
+    task_type TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (session_id, skill_id)
 );
 

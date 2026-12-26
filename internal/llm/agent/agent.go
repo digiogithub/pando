@@ -459,6 +459,7 @@ func NewAgent(
 	skillManager *skills.SkillManager,
 ) (Service, error) {
 	agentTools = withSkillTool(agentName, agentTools, skillManager)
+	agentTools = withSkillProposeTool(agentName, agentTools, skillManager)
 	agentProvider, err := createAgentProvider(context.Background(), agentName, agentTools, skillManager, nil)
 	if err != nil {
 		// If the model is not yet available (e.g. dynamic models not fetched yet),

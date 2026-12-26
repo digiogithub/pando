@@ -62,9 +62,9 @@ Examples:
 			return nil
 		}
 		w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(w, "ID\tSTATUS\tSKILL\tORIGIN\tCONF\tCREATED\tRATIONALE")
+		fmt.Fprintln(w, "ID\tKIND\tSTATUS\tSKILL\tORIGIN\tCONF\tCREATED\tRATIONALE")
 		for _, p := range props {
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%.2f\t%s\t%s\n", p.ID, p.Status, p.Skill, p.Origin, p.Confidence,
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%.2f\t%s\t%s\n", p.ID, p.Kind, p.Status, p.Skill, p.Origin, p.Confidence,
 				p.Created.Format("2006-01-02"), truncateOneLine(p.Rationale, 60))
 		}
 		return w.Flush()
@@ -86,7 +86,7 @@ var skillsDiffCmd = &cobra.Command{
 			return err
 		}
 		out := cmd.OutOrStdout()
-		fmt.Fprintf(out, "# %s (%s) for skill %s, origin %s", p.ID, p.Status, p.Skill, p.Origin)
+		fmt.Fprintf(out, "# %s %s (%s) for %s, origin %s", p.ID, p.Kind, p.Status, p.Skill, p.Origin)
 		if p.SourceSession != "" {
 			fmt.Fprintf(out, ", session %s", p.SourceSession)
 		}

@@ -36,6 +36,7 @@ var builtinToolNames = map[string]struct{}{
 	DiagnosticsToolName:     {},
 	"tool_search":           {},
 	SkillToolName:           {},
+	SkillProposeToolName:    {},
 	AskUserQuestionToolName: {},
 	ApplyPatchToolName:      {},
 	ImageCropToolName:       {},

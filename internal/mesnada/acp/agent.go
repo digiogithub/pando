@@ -404,6 +404,10 @@ func (a *PandoACPAgent) Prompt(ctx context.Context, req acpsdk.PromptRequest) (r
 	mode, cleanupPermissions := a.applyRunMode(req.SessionId, acpSession)
 	defer cleanupPermissions()
 
+	if _, isCmd := parseSlashCommand(promptText); !isCmd {
+		a.maybeSendProposalsHint(acpSession)
+	}
+
 	if command, ok := parseSlashCommand(promptText); ok {
 		stopReason, err := a.handleSlashCommand(ctx, req.SessionId, acpSession, command)
 		if err != nil {

@@ -226,6 +226,13 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/evaluator/sessions", s.handleGetEvaluatorSessions)
 	mux.HandleFunc("POST /api/v1/evaluator/sessions/{id}/evaluate", s.handleEvaluateSession)
 	mux.HandleFunc("POST /api/v1/evaluator/sessions/{id}/feedback", s.handleSessionFeedback)
+	// Skill proposals (reviewable SKILL.md patches, new skills, rule retirements)
+	mux.HandleFunc("GET /api/v1/skills/proposals", s.handleListSkillProposals)
+	mux.HandleFunc("GET /api/v1/skills/proposals/count", s.handleSkillProposalCount)
+	mux.HandleFunc("POST /api/v1/skills/proposals/seen", s.handleSkillProposalsSeen)
+	mux.HandleFunc("GET /api/v1/skills/proposals/{id}", s.handleGetSkillProposal)
+	mux.HandleFunc("POST /api/v1/skills/proposals/{id}/apply", s.handleApplySkillProposal)
+	mux.HandleFunc("POST /api/v1/skills/proposals/{id}/reject", s.handleRejectSkillProposal)
 	// Models
 	mux.HandleFunc("GET /api/v1/models", s.handleListModels)
 	mux.HandleFunc("PUT /api/v1/models/active", s.handleSetActiveModel)

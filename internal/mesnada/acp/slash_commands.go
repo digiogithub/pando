@@ -30,6 +30,10 @@ const (
 	slashCommandLearning       slashCommandKind = "learning"
 	slashCommandLearningFinish slashCommandKind = "learning-finish"
 
+	slashCommandGood      slashCommandKind = "good"
+	slashCommandBad       slashCommandKind = "bad"
+	slashCommandProposals slashCommandKind = "proposals"
+
 	slashCommandVulnhunt          slashCommandKind = "vulnhunt"
 	slashCommandVulnhunterFix     slashCommandKind = "vulnhunter-fix"
 	slashCommandVulnhuntFixVerify slashCommandKind = "vulnhunt-fix-verify"
@@ -139,6 +143,27 @@ func slashCommandSpecs() []slashCommandSpec {
 			Kind:        slashCommandLearningFinish,
 			Description: "Consolidate what was learned into KB/memory and return to normal mode",
 			Usage:       "Usage: /learning-finish",
+		},
+		{
+			Token:       goodCommandToken,
+			Kind:        slashCommandGood,
+			Description: "Rate this session good for the self-improvement evaluator",
+			InputHint:   "optional note",
+			Usage:       "Usage: /good [note]",
+		},
+		{
+			Token:       badCommandToken,
+			Kind:        slashCommandBad,
+			Description: "Rate this session bad for the self-improvement evaluator",
+			InputHint:   "optional note",
+			Usage:       "Usage: /bad [note]",
+		},
+		{
+			Token:       proposalsCommandToken,
+			Kind:        slashCommandProposals,
+			Description: "Review pending skill proposals (list, diff, apply, reject)",
+			InputHint:   "optional: diff|apply|reject <id>",
+			Usage:       "Usage: /proposals [diff|apply|reject <id>]",
 		},
 		{
 			Token:       decisionModelCommandToken,

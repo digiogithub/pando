@@ -18,6 +18,7 @@ import (
 
 	"github.com/digiogithub/pando/internal/config"
 	"github.com/digiogithub/pando/internal/db"
+	"github.com/digiogithub/pando/internal/skills"
 	"github.com/digiogithub/pando/pkg/product"
 )
 
@@ -475,21 +476,18 @@ func (s *EvaluatorService) syncLocked(ctx context.Context, wd string) error {
 }
 
 // proposeSkill writes a judge proposal as a pending skill file and mirrors it.
-// It returns false when the rule duplicates an existing skill of any status.
-func (s *EvaluatorService) proposeSkill(ctx context.Context, wd string, out *JudgeOutput, sessionID, model string) (bool, error) {
+// It returns false when the rule duplicates an existing skill of any status;
+// dup is then the existing rule it duplicates (used to track recurrences).
+func (s *EvaluatorService) proposeSkill(ctx context.Context, wd string, out *JudgeOutput, sessionID, model string) (added bool, dup *SkillFile, err error) {
 	s.skillFileMu.Lock()
 	defer s.skillFileMu.Unlock()
 
 	existing, err := ReadLearnedSkills(wd)
 	if err != nil {
-		return false, err
+		return false, nil, err
 	}
-	contents := make([]string, 0, len(existing))
-	for _, f := range existing {
-		contents = append(contents, f.Content)
-	}
-	if isDuplicateSkillText(out.NewSkill, contents) {
-		return false, nil
+	if d, ok := duplicateRule(out.NewSkill, existing); ok {
+		return false, &d, nil
 	}
 	taskType := out.TaskType
 	if taskType == "" {
@@ -502,13 +500,27 @@ func (s *EvaluatorService) proposeSkill(ctx context.Context, wd string, out *Jud
 		JudgeModel: model, Created: time.Now(), Content: out.NewSkill,
 	}
 	if _, err := writeSkillFile(wd, f); err != nil {
-		return false, err
+		return false, nil, err
 	}
 	if err := s.db.UpsertSkillMirror(ctx, mirrorParams(f)); err != nil {
 		slog.Warn("evaluator: mirror new skill failed (next sync will retry)", "id", f.ID, "err", err)
 	}
 	slog.Info("evaluator: skill proposed for review", "id", f.ID, "task_type", taskType, "confidence", out.Confidence)
-	return true, nil
+	return true, &f, nil
+}
+
+// duplicateRule returns the first existing rule the new text duplicates.
+func duplicateRule(newContent string, files []SkillFile) (SkillFile, bool) {
+	newWords := tokenizeSkill(newContent)
+	if len(newWords) == 0 {
+		return SkillFile{}, false
+	}
+	for _, f := range files {
+		if skillWordOverlap(newWords, tokenizeSkill(f.Content)) > 0.70 {
+			return f, true
+		}
+	}
+	return SkillFile{}, false
 }
 
 // ListSkills returns the learned skills (files joined with their statistics),
@@ -537,6 +549,7 @@ func (s *EvaluatorService) ListSkills(ctx context.Context, status, taskType stri
 	for _, r := range rows {
 		stats[r.ID] = r
 	}
+	lifts := s.ruleLifts(ctx)
 	out := make([]Skill, 0, len(files))
 	for _, f := range files {
 		if status != "" && f.Status != status {
@@ -549,6 +562,9 @@ func (s *EvaluatorService) ListSkills(ctx context.Context, status, taskType stri
 		if r, ok := stats[f.ID]; ok {
 			sk.SuccessRate, sk.UsageCount, sk.EvalCount = r.SuccessRate, int(r.UsageCount), int(r.EvalCount)
 		}
+		if l, ok := lifts[f.ID]; ok {
+			sk.LiftKnown, sk.Lift, sk.ControlSessions = true, l.Lift, int(l.Control)
+		}
 		out = append(out, sk)
 	}
 	// Review queue first: pending, approved, rejected (files are newest first).
@@ -558,8 +574,8 @@ func (s *EvaluatorService) ListSkills(ctx context.Context, status, taskType stri
 }
 
 // ReviewSkill approves or rejects a learned skill: it updates the file (source
-// of truth) and the mirror. Approving beyond MaxSkills evicts the lowest
-// ranked approved skill (marked rejected so it is not proposed again).
+// of truth) and the mirror. Approving beyond MaxSkills files a pending retire
+// proposal for the lowest ranked approved skill (see proposeRetirementsLocked).
 func (s *EvaluatorService) ReviewSkill(ctx context.Context, id, status string) (*Skill, error) {
 	if s == nil || s.db == nil {
 		return nil, errors.New("evaluator is not enabled")
@@ -592,7 +608,9 @@ func (s *EvaluatorService) ReviewSkill(ctx context.Context, id, status string) (
 		return nil, err
 	}
 	if status == SkillStatusApproved {
-		s.enforceSkillLimitLocked(ctx, wd, f.ID)
+		// Over MaxSkills the lowest ranked rule gets a pending retire
+		// proposal; nothing is evicted without review.
+		s.proposeRetirementsLocked(ctx, wd, f.ID)
 	}
 	sk := skillFromFile(f)
 	if r, err := s.db.GetSkill(ctx, f.ID); err == nil {
@@ -621,87 +639,132 @@ func (s *EvaluatorService) baselineReward(ctx context.Context) (float64, bool) {
 	return aggr.AvgReward, true
 }
 
-// enforceSkillLimitLocked keeps the approved skills within MaxSkills, evicting
-// the lowest ranked one (see rankScore) other than keep.
-func (s *EvaluatorService) enforceSkillLimitLocked(ctx context.Context, wd, keep string) {
-	if s.cfg.MaxSkills <= 0 {
-		return
-	}
-	rows, err := s.db.ListAllActiveSkills(ctx)
-	if err != nil {
-		return
-	}
-	sortByRank(rows)
-	// keep never competes: it counts against the limit but is not a victim.
-	others := rows[:0:0]
-	kept := 0
-	for _, r := range rows {
-		if r.ID == keep {
-			kept = 1
-			continue
-		}
-		others = append(others, r)
-	}
-	for len(others)+kept > s.cfg.MaxSkills && len(others) > 0 {
-		victim := others[len(others)-1]
-		others = others[:len(others)-1]
-		reason := fmt.Sprintf("auto-evicted %s: skill limit %d reached (mean reward %.2f over %d sessions)",
-			time.Now().UTC().Format("2006-01-02"), s.cfg.MaxSkills, victim.SuccessRate, victim.EvalCount)
-		if _, err := updateSkillFile(wd, victim.ID, SkillStatusRejected, func(f *SkillFile) { f.StatusReason = reason }); err != nil {
-			slog.Warn("evaluator: evict skill failed", "id", victim.ID, "err", err)
-			continue
-		}
-		slog.Warn("evaluator: learned skill auto-rejected (limit reached)", "id", victim.ID, "reason", reason)
-	}
-	_ = s.syncLocked(ctx, wd)
-}
-
 const (
-	// pruneMinEvals is how many evaluated sessions a rule needs before it can
-	// be retired automatically.
+	// pruneMinEvals is how many evaluated sessions a rule needs before its
+	// retirement can be proposed.
 	pruneMinEvals = 5
-	// pruneMaxReward: a rule is retired only when its mean reward is below this...
+	// pruneMaxReward: without a trusted lift, retirement is proposed only when
+	// the rule's mean reward is below this...
 	pruneMaxReward = 0.3
-	// pruneMargin: ...and below its recorded baseline by at least this much, so
-	// a rule that merely co-occurred with a hard period is not retired.
+	// pruneMargin: ...and below its recorded baseline by at least this much,
+	// so a rule that merely co-occurred with a hard period is not retired. With
+	// a trusted lift, retirement is proposed when lift <= -pruneMargin.
 	pruneMargin = 0.1
 )
 
-// pruneUnderperformingLocked rejects approved skills that were evaluated enough
-// times and still average a low reward, below their approval baseline when one
-// was recorded. Every retirement is logged as a warning and the reason is
-// written into the skill file, so it shows up in the review lists.
-func (s *EvaluatorService) pruneUnderperformingLocked(ctx context.Context, wd string) {
+// ProposeRetirements reviews the approved learned rules and files a pending
+// retire proposal (never a direct status change) for each rule that
+// underperforms comparable sessions, and for the lowest ranked rules beyond
+// MaxSkills. It runs in the background sweeper; a human applies or rejects the
+// proposals with `pando skills apply|reject`. It returns how many proposals are
+// pending for rules after the call.
+func (s *EvaluatorService) ProposeRetirements(ctx context.Context) int {
+	if s == nil || s.db == nil {
+		return 0
+	}
+	wd := s.workDir()
+	if wd == "" {
+		return 0
+	}
+	s.skillFileMu.Lock()
+	defer s.skillFileMu.Unlock()
+	return s.proposeRetirementsLocked(ctx, wd, "")
+}
+
+// proposeRetirementsLocked is ProposeRetirements with skillFileMu held. keep
+// (a rule just approved) never competes for the MaxSkills eviction.
+func (s *EvaluatorService) proposeRetirementsLocked(ctx context.Context, wd, keep string) int {
 	rows, err := s.db.ListAllActiveSkills(ctx)
+	if err != nil || len(rows) == 0 {
+		return 0
+	}
+	files, err := ReadLearnedSkills(wd)
 	if err != nil {
-		return
+		return 0
 	}
-	baselines := map[string]float64{}
-	if files, err := ReadLearnedSkills(wd); err == nil {
-		for _, f := range files {
-			baselines[f.ID] = f.BaselineReward
-		}
+	byID := make(map[string]SkillFile, len(files))
+	for _, f := range files {
+		byID[f.ID] = f
 	}
-	changed := false
+	lifts := s.ruleLifts(ctx)
+	today := time.Now().UTC().Format("2006-01-02")
+	reasons := map[string]string{}
+
 	for _, r := range rows {
+		f, ok := byID[r.ID]
+		if !ok || f.Status != SkillStatusApproved {
+			continue
+		}
+		if l, ok := lifts[r.ID]; ok {
+			if r.EvalCount >= pruneMinEvals && l.Lift <= -pruneMargin {
+				reasons[r.ID] = fmt.Sprintf("retire proposed %s: lift %+.2f (mean reward %.2f over %d sessions vs %d comparable sessions without it)",
+					today, l.Lift, r.SuccessRate, l.With, l.Control)
+			}
+			continue
+		}
 		if r.EvalCount < pruneMinEvals || r.SuccessRate >= pruneMaxReward {
 			continue
 		}
-		baseline := baselines[r.ID]
-		if baseline > 0 && r.SuccessRate > baseline-pruneMargin {
+		if f.BaselineReward > 0 && r.SuccessRate > f.BaselineReward-pruneMargin {
 			continue
 		}
-		reason := fmt.Sprintf("auto-rejected %s: mean reward %.2f over %d sessions",
-			time.Now().UTC().Format("2006-01-02"), r.SuccessRate, r.EvalCount)
-		if baseline > 0 {
-			reason += fmt.Sprintf(" (baseline %.2f at approval)", baseline)
+		reason := fmt.Sprintf("retire proposed %s: mean reward %.2f over %d sessions", today, r.SuccessRate, r.EvalCount)
+		if f.BaselineReward > 0 {
+			reason += fmt.Sprintf(" (baseline %.2f at approval)", f.BaselineReward)
 		}
-		if _, err := updateSkillFile(wd, r.ID, SkillStatusRejected, func(f *SkillFile) { f.StatusReason = reason }); err == nil {
-			slog.Warn("evaluator: learned skill auto-rejected (underperforming)", "id", r.ID, "reason", reason)
-			changed = true
+		reasons[r.ID] = reason
+	}
+
+	if s.cfg.MaxSkills > 0 && len(rows) > s.cfg.MaxSkills {
+		sortByRankWithLift(rows, lifts)
+		// keep and rules already being retired do not take a slot.
+		kept := 0
+		for _, r := range rows {
+			if _, retiring := reasons[r.ID]; retiring {
+				continue
+			}
+			if r.ID == keep {
+				continue
+			}
+			kept++
+			if kept+boolInt(keep != "") > s.cfg.MaxSkills {
+				reasons[r.ID] = fmt.Sprintf("retire proposed %s: skill limit %d reached (lowest ranked, mean reward %.2f over %d sessions)",
+					today, s.cfg.MaxSkills, r.SuccessRate, r.EvalCount)
+			}
 		}
 	}
-	if changed {
-		_ = s.syncLocked(ctx, wd)
+
+	pm := skills.NewProposalManager(wd, "")
+	pending := 0
+	ids := make([]string, 0, len(reasons))
+	for id := range reasons {
+		ids = append(ids, id)
 	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		f := byID[id]
+		retired := f
+		retired.Status = SkillStatusRejected
+		retired.StatusReason = reasons[id]
+		p, err := pm.ProposeContent(skills.ContentRequest{
+			Kind: skills.KindRetire, Target: id, Path: f.Path, NewContent: string(retired.Marshal()),
+			Rationale: reasons[id], Origin: skills.OriginSweeper,
+		})
+		if err != nil {
+			if !errors.Is(err, skills.ErrRejectedBefore) {
+				slog.Info("evaluator: retire proposal not written", "id", id, "err", err)
+			}
+			continue
+		}
+		pending++
+		slog.Info("evaluator: learned rule retirement proposed for review", "id", id, "proposal", p.ID, "reason", reasons[id])
+	}
+	return pending
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }

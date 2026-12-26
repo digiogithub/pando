@@ -809,6 +809,19 @@
         "events": "Événements",
         "memory": "Mémoires"
       }
+    },
+    "feedback": {
+      "label": "Évaluer cette session",
+      "good": "Bonne session",
+      "bad": "Mauvaise session",
+      "addNote": "Ajouter une note",
+      "noteTitle": "Ajoutez une note à votre évaluation",
+      "noteLabel": "Qu'est-ce qui a bien ou mal fonctionné ?",
+      "noteSend": "Envoyer",
+      "noteCancel": "Annuler",
+      "recorded": "Évaluation enregistrée (récompense {{reward}})",
+      "skipped": "Évaluation enregistrée : {{reason}}",
+      "failed": "Échec de l'évaluation"
     }
   },
   "pwa": {
@@ -852,5 +865,54 @@
     "empty": "Aucun mode disponible",
     "switched": "Mode changé pour {{mode}}",
     "switchFailed": "Échec du changement de mode"
+  },
+  "proposals": {
+    "title": "Propositions de skills",
+    "filterLabel": "Filtrer par statut",
+    "hint": "{{count}} propositions de skills en attente",
+    "review": "examiner",
+    "dismiss": "Ignorer",
+    "pendingCount": "{{count}} propositions en attente",
+    "showDiff": "Afficher le diff",
+    "hideDiff": "Masquer le diff",
+    "noDiff": "Aucun diff disponible.",
+    "apply": "Appliquer",
+    "reject": "Rejeter",
+    "confidence": "conf. {{value}} %",
+    "emptyTitle": "Aucune proposition",
+    "emptyDescription": "Les modifications proposées aux skills SKILL.md apparaissent ici pour examen. Rien ne change tant que vous n'en appliquez pas une.",
+    "confirmApplyTitle": "Appliquer la proposition ?",
+    "confirmApplyMessage": "La modification est écrite dans {{skill}}. Elle peut être annulée plus tard depuis le registre.",
+    "confirmRejectTitle": "Rejeter la proposition ?",
+    "confirmRejectMessage": "La proposition pour {{skill}} est abandonnée.",
+    "applied": "Proposition pour {{skill}} appliquée",
+    "rejected": "Proposition pour {{skill}} rejetée",
+    "kind": {
+      "patch": "correctif",
+      "new_skill": "nouvelle skill",
+      "retire": "retrait"
+    },
+    "status": {
+      "pending": "en attente",
+      "applied": "appliquée",
+      "rejected": "rejetée",
+      "stale": "obsolète",
+      "rolled_back": "annulée"
+    },
+    "filter": {
+      "pending": "en attente",
+      "applied": "appliquées",
+      "rejected": "rejetées",
+      "stale": "obsolètes",
+      "rolled_back": "annulées",
+      "all": "toutes"
+    },
+    "origin": {
+      "judge": "juge",
+      "user": "utilisateur",
+      "agent": "agent",
+      "trigger-eval": "éval. de déclenchement",
+      "sweeper": "balayage"
+    }
   }
 }

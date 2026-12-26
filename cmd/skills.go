@@ -71,10 +71,14 @@ var skillsListCmd = &cobra.Command{
 			return nil
 		}
 		w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(w, "ID\tSTATUS\tTASK\tCONF\tSUCCESS\tUSES\tTITLE")
+		fmt.Fprintln(w, "ID\tSTATUS\tTASK\tCONF\tSUCCESS\tLIFT\tUSES\tTITLE")
 		for _, sk := range skills {
-			fmt.Fprintf(w, "%s\t%s\t%s\t%.2f\t%.2f (%d)\t%d\t%s\n",
-				sk.ID, sk.Status, sk.TaskType, sk.Confidence, sk.SuccessRate, sk.EvalCount, sk.UsageCount, sk.Title)
+			lift := "-"
+			if sk.LiftKnown {
+				lift = fmt.Sprintf("%+.2f", sk.Lift)
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%.2f\t%.2f (%d)\t%s\t%d\t%s\n",
+				sk.ID, sk.Status, sk.TaskType, sk.Confidence, sk.SuccessRate, sk.EvalCount, lift, sk.UsageCount, sk.Title)
 		}
 		return w.Flush()
 	},

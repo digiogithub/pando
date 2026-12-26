@@ -813,6 +813,19 @@
         "events": "Events",
         "memory": "Memories"
       }
+    },
+    "feedback": {
+      "label": "Rate this session",
+      "good": "Good session",
+      "bad": "Bad session",
+      "addNote": "Add a note",
+      "noteTitle": "Add a note to your rating",
+      "noteLabel": "What went well or wrong?",
+      "noteSend": "Send",
+      "noteCancel": "Cancel",
+      "recorded": "Feedback recorded (reward {{reward}})",
+      "skipped": "Feedback saved: {{reason}}",
+      "failed": "Feedback failed"
     }
   },
   "terminal": {
@@ -1109,5 +1122,54 @@
     "openLink": "Open the page",
     "actionFailed": "That could not be started. Try again.",
     "hint": "This screen updates by itself."
+  },
+  "proposals": {
+    "title": "Skill proposals",
+    "filterLabel": "Filter by status",
+    "hint": "{{count}} skill proposals pending",
+    "review": "review",
+    "dismiss": "Dismiss",
+    "pendingCount": "{{count}} pending proposals",
+    "showDiff": "Show diff",
+    "hideDiff": "Hide diff",
+    "noDiff": "No diff available.",
+    "apply": "Apply",
+    "reject": "Reject",
+    "confidence": "conf. {{value}}%",
+    "emptyTitle": "No proposals",
+    "emptyDescription": "Proposed changes to SKILL.md skills appear here for review. Nothing changes until you apply one.",
+    "confirmApplyTitle": "Apply proposal?",
+    "confirmApplyMessage": "The change is written to {{skill}}. It can be rolled back later from the ledger.",
+    "confirmRejectTitle": "Reject proposal?",
+    "confirmRejectMessage": "The proposal for {{skill}} is discarded.",
+    "applied": "Applied the proposal for {{skill}}",
+    "rejected": "Rejected the proposal for {{skill}}",
+    "kind": {
+      "patch": "patch",
+      "new_skill": "new skill",
+      "retire": "retire"
+    },
+    "status": {
+      "pending": "pending",
+      "applied": "applied",
+      "rejected": "rejected",
+      "stale": "stale",
+      "rolled_back": "rolled back"
+    },
+    "filter": {
+      "pending": "pending",
+      "applied": "applied",
+      "rejected": "rejected",
+      "stale": "stale",
+      "rolled_back": "rolled back",
+      "all": "all"
+    },
+    "origin": {
+      "judge": "judge",
+      "user": "user",
+      "agent": "agent",
+      "trigger-eval": "trigger eval",
+      "sweeper": "sweeper"
+    }
   }
 }

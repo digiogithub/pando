@@ -98,3 +98,24 @@ func writeFile(t *testing.T, dir, name, body string) string {
 	}
 	return p
 }
+
+func TestRankOf_LiftOverridesAbsoluteReward(t *testing.T) {
+	// "easy" has a high absolute reward but does worse than comparable
+	// sessions; "helps" has a lower absolute reward but a positive lift.
+	rows := []db.SkillLibrary{
+		{ID: "easy", SuccessRate: 0.9, EvalCount: 20},
+		{ID: "helps", SuccessRate: 0.6, EvalCount: 20},
+	}
+	sortByRankWithLift(rows, nil)
+	if rows[0].ID != "easy" {
+		t.Fatalf("without lift the absolute reward ranks first, got %s", rows[0].ID)
+	}
+	lifts := map[string]ruleLift{
+		"easy":  {Lift: -0.05, Adjusted: 0.55},
+		"helps": {Lift: 0.15, Adjusted: 0.75},
+	}
+	sortByRankWithLift(rows, lifts)
+	if rows[0].ID != "helps" {
+		t.Fatalf("with lift the rule that improves comparable sessions ranks first, got %s", rows[0].ID)
+	}
+}

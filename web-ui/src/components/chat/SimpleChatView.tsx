@@ -9,6 +9,8 @@ import { useFileChangesStore } from '@pando/client/stores/fileChangesStore'
 import MessageList, { ChatEmptyHead, ChatSuggestions } from './MessageList'
 import ChatInput from './ChatInput'
 import FileChangesBar from './FileChangesBar'
+import ProposalsHint from './ProposalsHint'
+import SessionFeedbackButtons from './SessionFeedbackButtons'
 import ChatInfoSidebar from './ChatInfoSidebar'
 import { Button } from '@/components/ui'
 import { CircleAlert, Plus, SquareTerminal } from '@/components/ui/icons'
@@ -87,6 +89,7 @@ export default function SimpleChatView() {
             </div>
           )}
 
+          {isEmpty && !activeSessionId && <ProposalsHint />}
           {isEmpty ? <ChatEmptyHead /> : (
             <MessageList messages={messages} streaming={streaming} streamingState={streamingState} pendingFeedback={pendingFeedback} />
           )}
@@ -97,6 +100,7 @@ export default function SimpleChatView() {
                 <span>{error}</span>
               </div>
             )}
+            {!isEmpty && !streaming && <SessionFeedbackButtons sessionId={activeSessionId} />}
             {!isEmpty && <FileChangesBar />}
           </div>
           {composer}
