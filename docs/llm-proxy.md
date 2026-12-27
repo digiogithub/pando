@@ -62,13 +62,36 @@ resolved provider serves the Messages API natively:
 | Anthropic (API key) | account `baseUrl` or `https://api.anthropic.com` | forwarded verbatim |
 | GitHub Copilot, Claude models advertising `/v1/messages` | Copilot API host, Copilot token and editor headers | pinned to `interleaved-thinking-2025-05-14` |
 | Ollama | account `baseUrl` root | dropped |
+| Amazon Bedrock, Claude models | `bedrock-runtime.<region>` InvokeModel (or account `baseUrl`), Bedrock API key or SigV4 from the AWS credential chain | moved into the body as `anthropic_beta` |
 
 This keeps prompt caching (`cache_control`), thinking blocks and signatures,
 `context_management`, server tools, exact usage and `count_tokens` working.
-Every other provider (and Bedrock/Vertex Claude, which use another wire format)
-goes through Pando's provider layer, which translates text, tool use and images
-but not thinking or cache breakpoints. `--no-passthrough` (also on
-`pando llm-proxy`) forces translation.
+For Bedrock the proxy moves the model into the URL (`/model/<id>/invoke` or
+`invoke-with-response-stream`, inference profile prefix as in Pando's Bedrock
+provider), sets `anthropic_version: bedrock-2023-05-31`, unwraps the AWS
+event-stream into SSE and turns Bedrock errors into Anthropic error objects
+(`ThrottlingException` becomes 429 `rate_limit_error`, unavailable or timed-out
+models 529 `overloaded_error`). Vertex AI serves only Gemini in Pando, so it is
+translated.
+
+Every other provider goes through Pando's provider layer. The translation
+keeps, as far as each provider allows:
+
+- text, thinking (`thinking_delta` blocks, only when the request enables
+  thinking; their signatures are empty) and tool calls, streamed as separate
+  content blocks in arrival order (`input_json_delta` as the provider streams
+  arguments, or in one piece at the end for providers that only report them
+  then);
+- usage: `message_start` carries an input estimate, `message_delta` the real
+  input, output and cache read/creation tokens;
+- `stop_sequences`, applied by the proxy (stop_reason `stop_sequence`);
+- `tool_choice` `none` (tools removed) and `{"type":"tool"}` (only that tool
+  offered); `any` cannot be forced and acts as `auto`;
+- `role: "system"` entries inside `messages`, appended to the system prompt;
+- images in user turns and inside `tool_result` blocks, and text documents.
+
+Cache breakpoints, server tools and thinking signatures are lost on this path.
+`--no-passthrough` (also on `pando llm-proxy`) forces translation.
 
 `POST /v1/messages/count_tokens` is forwarded to the Anthropic API; for other
 providers the proxy returns an estimate (about 4 bytes per token, images at a

@@ -107,25 +107,18 @@ func (s *LLMProxyServer) forwardAnthropic(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, up.BaseURL()+path, bytes.NewReader(out))
-	if err != nil {
-		writeAnthropicError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if accept := r.Header.Get("Accept"); accept != "" {
-		req.Header.Set("Accept", accept)
-	}
 	version := r.Header.Get("Anthropic-Version")
 	if version == "" {
 		version = defaultAnthropicVersion
 	}
-	req.Header.Set("Anthropic-Version", version)
-	if betas := up.FilterBetas(splitBetas(r.Header.Values("Anthropic-Beta"))); len(betas) > 0 {
-		req.Header.Set("Anthropic-Beta", strings.Join(betas, ","))
+	betas := up.FilterBetas(splitBetas(r.Header.Values("Anthropic-Beta")))
+	req, err := up.NewRequest(r.Context(), path, out, version, betas, requestHints(r, body))
+	if err != nil {
+		writeAnthropicErrorType(w, http.StatusBadGateway, "api_error", fmt.Sprintf("upstream %s: %s", up.Kind, err))
+		return
 	}
-	for k, v := range up.Headers(r.Context(), requestHints(r, body)) {
-		req.Header.Set(k, v)
+	if accept := r.Header.Get("Accept"); accept != "" && up.Kind != provider.AnthropicUpstreamBedrock {
+		req.Header.Set("Accept", accept)
 	}
 
 	resp, err := passthroughHTTPClient.Do(req)
@@ -140,6 +133,11 @@ func (s *LLMProxyServer) forwardAnthropic(w http.ResponseWriter, r *http.Request
 
 	if s.config.Debug {
 		logging.Debug("llm-proxy passthrough", "upstream", string(up.Kind), "model", up.APIModel, "path", path, "status", resp.StatusCode)
+	}
+
+	if up.Kind == provider.AnthropicUpstreamBedrock {
+		relayBedrock(w, r, resp)
+		return
 	}
 
 	for name, values := range resp.Header {

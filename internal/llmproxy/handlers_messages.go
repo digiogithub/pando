@@ -1,7 +1,6 @@
 package llmproxy
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,7 +10,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/digiogithub/pando/internal/llm/provider"
-	"github.com/digiogithub/pando/internal/llm/tools"
 	"github.com/digiogithub/pando/internal/message"
 )
 
@@ -25,6 +23,10 @@ type anthropicMessagesRequest struct {
 	Temperature *float64                `json:"temperature,omitempty"`
 	Stream      bool                    `json:"stream,omitempty"`
 	Tools       []anthropicToolDef      `json:"tools,omitempty"`
+	// Fields honoured on the translated path (passthrough forwards them as is).
+	StopSequences []string        `json:"stop_sequences,omitempty"`
+	ToolChoice    json.RawMessage `json:"tool_choice,omitempty"`
+	Thinking      json.RawMessage `json:"thinking,omitempty"`
 }
 
 type anthropicInputMessage struct {
@@ -52,20 +54,35 @@ type anthropicContentBlock struct {
 	ToolUseID string          `json:"tool_use_id,omitempty"`
 	Content   json.RawMessage `json:"content,omitempty"`
 	IsError   bool            `json:"is_error,omitempty"`
-	// image
+	// image / document
 	Source *anthropicImageSource `json:"source,omitempty"`
+	// thinking
+	Thinking  string `json:"thinking,omitempty"`
+	Signature string `json:"signature,omitempty"`
 }
 
 type anthropicImageSource struct {
-	Type      string `json:"type"`       // "base64" | "url"
+	Type      string `json:"type"`       // "base64" | "url" | "text" (documents)
 	MediaType string `json:"media_type"` // e.g. "image/png"
 	Data      string `json:"data,omitempty"`
 	URL       string `json:"url,omitempty"`
 }
 
 type anthropicUsage struct {
-	InputTokens  int64 `json:"input_tokens"`
-	OutputTokens int64 `json:"output_tokens"`
+	InputTokens              int64 `json:"input_tokens"`
+	OutputTokens             int64 `json:"output_tokens"`
+	CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
+	CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
+}
+
+// usageFromProvider converts provider token usage into the Anthropic shape.
+func usageFromProvider(u provider.TokenUsage) anthropicUsage {
+	return anthropicUsage{
+		InputTokens:              u.InputTokens,
+		OutputTokens:             u.OutputTokens,
+		CacheCreationInputTokens: u.CacheCreationTokens,
+		CacheReadInputTokens:     u.CacheReadTokens,
+	}
 }
 
 type anthropicMessagesResponse struct {
@@ -191,9 +208,10 @@ func (s *LLMProxyServer) handleAnthropicMessages(w http.ResponseWriter, r *http.
 		maxTokens = *req.MaxTokens
 	}
 
-	systemMsg := anthropicSystemString(req.System)
-	reqTools := anthropicToolsToBaseTools(req.Tools)
+	systemMsg := joinSystem(anthropicSystemString(req.System), anthropicInlineSystem(req.Messages))
+	reqTools := anthropicToolsToBaseTools(applyToolChoice(req.Tools, req.ToolChoice))
 	internalMsgs := anthropicMessagesToInternal(req.Messages)
+	stops := cleanStopSequences(req.StopSequences)
 
 	prov, err := provider.NewProviderFromAccount(account, model, maxTokens, systemMsg)
 	if err != nil {
@@ -205,7 +223,13 @@ func (s *LLMProxyServer) handleAnthropicMessages(w http.ResponseWriter, r *http.
 	ctx := r.Context()
 
 	if req.Stream {
-		s.streamAnthropicMessages(ctx, w, prov, internalMsgs, reqTools, msgID, string(model.ID))
+		s.streamAnthropicMessages(ctx, w, prov, internalMsgs, reqTools, streamOptions{
+			msgID:         msgID,
+			modelID:       string(model.ID),
+			inputEstimate: estimateTokens(body),
+			thinking:      thinkingRequested(req.Thinking),
+			stops:         stops,
+		})
 		return
 	}
 
@@ -216,11 +240,19 @@ func (s *LLMProxyServer) handleAnthropicMessages(w http.ResponseWriter, r *http.
 		return
 	}
 
-	content := make([]anthropicContentBlock, 0, 1+len(resp.ToolCalls))
-	if resp.Content != "" {
-		content = append(content, anthropicContentBlock{Type: "text", Text: resp.Content})
+	text, toolCalls := resp.Content, resp.ToolCalls
+	stopReason := anthropicStopReason(resp.FinishReason, len(toolCalls) > 0)
+	var stopSequence *string
+	if i, seq := firstStop(text, stops); i >= 0 {
+		text, toolCalls = text[:i], nil
+		stopReason, stopSequence = "stop_sequence", &seq
 	}
-	for _, tc := range resp.ToolCalls {
+
+	content := make([]anthropicContentBlock, 0, 1+len(toolCalls))
+	if text != "" {
+		content = append(content, anthropicContentBlock{Type: "text", Text: text})
+	}
+	for _, tc := range toolCalls {
 		content = append(content, anthropicContentBlock{
 			Type:  "tool_use",
 			ID:    tc.ID,
@@ -235,162 +267,8 @@ func (s *LLMProxyServer) handleAnthropicMessages(w http.ResponseWriter, r *http.
 		Role:         "assistant",
 		Model:        string(model.ID),
 		Content:      content,
-		StopReason:   anthropicStopReason(resp.FinishReason, len(resp.ToolCalls) > 0),
-		StopSequence: nil,
-		Usage: anthropicUsage{
-			InputTokens:  resp.Usage.InputTokens,
-			OutputTokens: resp.Usage.OutputTokens,
-		},
+		StopReason:   stopReason,
+		StopSequence: stopSequence,
+		Usage:        usageFromProvider(resp.Usage),
 	})
-}
-
-// streamAnthropicMessages emits a server-sent-event stream following the
-// Anthropic Messages streaming protocol.
-func (s *LLMProxyServer) streamAnthropicMessages(
-	ctx context.Context,
-	w http.ResponseWriter,
-	prov provider.Provider,
-	msgs []message.Message,
-	reqTools []tools.BaseTool,
-	msgID, modelID string,
-) {
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("X-Accel-Buffering", "no")
-	w.WriteHeader(http.StatusOK)
-
-	flusher, canFlush := w.(http.Flusher)
-	writeEvent := func(event string, payload any) bool {
-		data, err := json.Marshal(payload)
-		if err != nil {
-			return false
-		}
-		if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, string(data)); err != nil {
-			return false
-		}
-		if canFlush {
-			flusher.Flush()
-		}
-		return true
-	}
-
-	// message_start
-	if !writeEvent("message_start", map[string]any{
-		"type": "message_start",
-		"message": map[string]any{
-			"id":            msgID,
-			"type":          "message",
-			"role":          "assistant",
-			"model":         modelID,
-			"content":       []any{},
-			"stop_reason":   nil,
-			"stop_sequence": nil,
-			"usage":         map[string]any{"input_tokens": 0, "output_tokens": 0},
-		},
-	}) {
-		return
-	}
-
-	textBlockOpen := false
-	openTextBlock := func() bool {
-		if textBlockOpen {
-			return true
-		}
-		textBlockOpen = true
-		return writeEvent("content_block_start", map[string]any{
-			"type":          "content_block_start",
-			"index":         0,
-			"content_block": map[string]any{"type": "text", "text": ""},
-		})
-	}
-	closeTextBlock := func() bool {
-		if !textBlockOpen {
-			return true
-		}
-		textBlockOpen = false
-		return writeEvent("content_block_stop", map[string]any{
-			"type":  "content_block_stop",
-			"index": 0,
-		})
-	}
-
-	events := prov.StreamResponse(ctx, msgs, reqTools)
-
-	stopReason := "end_turn"
-	var outputTokens int64
-	blockIndex := 0
-
-	for event := range events {
-		switch event.Type {
-		case provider.EventContentDelta:
-			if event.Content == "" {
-				continue
-			}
-			if !openTextBlock() {
-				return
-			}
-			if !writeEvent("content_block_delta", map[string]any{
-				"type":  "content_block_delta",
-				"index": 0,
-				"delta": map[string]any{"type": "text_delta", "text": event.Content},
-			}) {
-				return
-			}
-		case provider.EventComplete:
-			if !closeTextBlock() {
-				return
-			}
-			if event.Response != nil {
-				stopReason = anthropicStopReason(event.Response.FinishReason, len(event.Response.ToolCalls) > 0)
-				outputTokens = event.Response.Usage.OutputTokens
-				// Emit each tool call as its own content block.
-				for _, tc := range event.Response.ToolCalls {
-					blockIndex++
-					idx := blockIndex
-					if !writeEvent("content_block_start", map[string]any{
-						"type":          "content_block_start",
-						"index":         idx,
-						"content_block": map[string]any{"type": "tool_use", "id": tc.ID, "name": tc.Name, "input": map[string]any{}},
-					}) {
-						return
-					}
-					if !writeEvent("content_block_delta", map[string]any{
-						"type":  "content_block_delta",
-						"index": idx,
-						"delta": map[string]any{"type": "input_json_delta", "partial_json": tc.Input},
-					}) {
-						return
-					}
-					if !writeEvent("content_block_stop", map[string]any{
-						"type":  "content_block_stop",
-						"index": idx,
-					}) {
-						return
-					}
-				}
-			}
-			writeEvent("message_delta", map[string]any{
-				"type":  "message_delta",
-				"delta": map[string]any{"stop_reason": stopReason, "stop_sequence": nil},
-				"usage": map[string]any{"output_tokens": outputTokens},
-			})
-			writeEvent("message_stop", map[string]any{"type": "message_stop"})
-			return
-		case provider.EventError:
-			_ = closeTextBlock()
-			errMsg := "stream error"
-			if event.Error != nil {
-				errMsg = event.Error.Error()
-			}
-			errType := "api_error"
-			if event.Error != nil {
-				_, errType = anthropicProviderError(event.Error)
-			}
-			writeEvent("error", map[string]any{
-				"type":  "error",
-				"error": map[string]string{"type": errType, "message": errMsg},
-			})
-			return
-		}
-	}
 }

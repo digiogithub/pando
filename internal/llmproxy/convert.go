@@ -223,7 +223,7 @@ func extractParts(content interface{}) []message.ContentPart {
 			switch typ {
 			case "text":
 				text, _ := m["text"].(string)
-				parts = append(parts, message.TextContent{Text: text})
+				parts = appendText(parts, text)
 			case "image_url":
 				if urlObj, ok := m["image_url"].(map[string]interface{}); ok {
 					url, _ := urlObj["url"].(string)
@@ -239,4 +239,22 @@ func extractParts(content interface{}) []message.ContentPart {
 
 	// Fallback: try to treat as string
 	return []message.ContentPart{message.TextContent{Text: fmt.Sprintf("%v", content)}}
+}
+
+// appendText adds text to parts, merging it into the existing text part.
+// Providers read a message's text through Message.Content(), which returns
+// only the first text part, so clients that split a turn into several text
+// blocks (Claude Code puts system reminders before the prompt) would lose all
+// but the first.
+func appendText(parts []message.ContentPart, text string) []message.ContentPart {
+	if text == "" {
+		return parts
+	}
+	for i, p := range parts {
+		if tc, ok := p.(message.TextContent); ok {
+			parts[i] = message.TextContent{Text: tc.Text + "\n\n" + text}
+			return parts
+		}
+	}
+	return append(parts, message.TextContent{Text: text})
 }

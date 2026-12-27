@@ -188,7 +188,10 @@ func (t proxyTool) Run(_ context.Context, _ tools.ToolCall) (tools.ToolResponse,
 // proxyTool, splitting out "properties" and "required" the way the providers
 // expect them.
 func schemaToProxyTool(name, description string, schema interface{}) proxyTool {
-	t := proxyTool{name: name, description: description}
+	// Providers reject a function schema whose properties are null (OpenAI
+	// Responses: "null is not of type object"); MCP tools without arguments
+	// often omit them, so start from an empty object.
+	t := proxyTool{name: name, description: description, properties: map[string]interface{}{}}
 	obj, ok := schema.(map[string]interface{})
 	if !ok {
 		return t

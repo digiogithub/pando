@@ -8,7 +8,9 @@ package provider
 // signatures, server tools, context_management and count_tokens.
 
 import (
+	"bytes"
 	"context"
+	"net/http"
 	"os"
 	"strings"
 	"sync"
@@ -51,6 +53,7 @@ type AnthropicUpstream struct {
 	apiKey  string
 	extra   map[string]string
 	copilot *copilotClient
+	bedrock *bedrockUpstream
 }
 
 // BaseURL returns the upstream root; requests go to BaseURL()+"/v1/messages".
@@ -67,18 +70,41 @@ func (u *AnthropicUpstream) SupportsCountTokens() bool {
 	return u.Kind == AnthropicUpstreamAnthropic
 }
 
-// FilterBetas returns the anthropic-beta values to forward. Anthropic gets the
-// client's list unchanged; Copilot's shim accepts only interleaved thinking;
+// FilterBetas returns the anthropic-beta values to forward. Anthropic and
+// Bedrock (in the body, as anthropic_beta) get the client's list unchanged; Copilot's shim accepts only interleaved thinking;
 // Ollama ignores betas, so none are sent.
 func (u *AnthropicUpstream) FilterBetas(betas []string) []string {
 	switch u.Kind {
-	case AnthropicUpstreamAnthropic:
+	case AnthropicUpstreamAnthropic, AnthropicUpstreamBedrock:
 		return betas
 	case AnthropicUpstreamCopilot:
 		return []string{copilotMessagesBeta}
 	default:
 		return nil
 	}
+}
+
+// NewRequest builds the upstream request for a Messages body (whose model is
+// already rewritten) sent to path ("/v1/messages" or
+// "/v1/messages/count_tokens"). version is the anthropic-version header and
+// betas the filtered anthropic-beta list.
+func (u *AnthropicUpstream) NewRequest(ctx context.Context, path string, body []byte, version string, betas []string, hints AnthropicRequestHints) (*http.Request, error) {
+	if u.Kind == AnthropicUpstreamBedrock {
+		return u.newBedrockRequest(ctx, body, betas)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.BaseURL()+path, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Anthropic-Version", version)
+	if len(betas) > 0 {
+		req.Header.Set("Anthropic-Beta", strings.Join(betas, ","))
+	}
+	for k, v := range u.Headers(ctx, hints) {
+		req.Header.Set(k, v)
+	}
+	return req, nil
 }
 
 // Headers returns the credential and identification headers for one request.
@@ -132,8 +158,9 @@ var (
 // NativeAnthropicUpstream returns the native Messages endpoint serving model
 // through account, or false when the request must be translated. Anthropic
 // accounts with an API key, Copilot Claude models that advertise /v1/messages
-// and Ollama (which serves /v1/messages itself) qualify. Bedrock and Vertex
-// use a different wire format and stay on the translating path.
+// Ollama (which serves /v1/messages itself) and Claude on Bedrock (InvokeModel,
+// see anthropic_upstream_bedrock.go) qualify. Vertex AI only serves Gemini in
+// Pando and stays on the translating path.
 func NativeAnthropicUpstream(account config.ProviderAccount, model models.Model) (*AnthropicUpstream, bool) {
 	acc := account.Resolved()
 	apiModel := model.APIModel
@@ -163,6 +190,8 @@ func NativeAnthropicUpstream(account config.ProviderAccount, model models.Model)
 			return nil, false
 		}
 		return &AnthropicUpstream{Kind: AnthropicUpstreamCopilot, APIModel: apiModel, copilot: c}, true
+	case models.ProviderBedrock:
+		return nativeBedrockUpstream(acc.APIKey, acc.BaseURL, model)
 	case models.ProviderOllama:
 		return &AnthropicUpstream{Kind: AnthropicUpstreamOllama, APIModel: apiModel, baseURL: models.ResolveOllamaRawBaseURL(acc.BaseURL), extra: acc.ExtraHeaders}, true
 	}
