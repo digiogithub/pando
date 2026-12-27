@@ -57,6 +57,7 @@ require (
 	github.com/madeindigio/acp-go-sdk v0.15.1
 	github.com/madeindigio/go-tree-sitter v0.2.1
 	github.com/mark3labs/mcp-go v0.57.0
+	github.com/mattn/go-isatty v0.0.24
 	github.com/mistakenelf/teacup v0.4.1
 	github.com/moby/moby/api v1.57.1
 	github.com/moby/moby/client v0.6.4
@@ -192,7 +193,6 @@ require (
 	github.com/leodido/go-urn v1.4.0 // indirect
 	github.com/lib/pq v1.10.9 // indirect
 	github.com/mattn/go-colorable v0.1.14 // indirect
-	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/mattn/go-localereader v0.0.1 // indirect
 	github.com/mattn/go-runewidth v0.0.20 // indirect
 	github.com/mattn/go-sqlite3 v1.14.3 // indirect

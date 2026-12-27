@@ -18,15 +18,20 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// defaultLLMProxyPort is the proxy's default port. It was 11434 until
+// 2026-12, which collides with Ollama.
+const defaultLLMProxyPort = 11435
+
 var llmProxyCmd = &cobra.Command{
 	Use:   "llm-proxy",
 	Short: "Start Pando OpenAI-compatible LLM proxy server",
 	Long: `Start an OpenAI-compatible HTTP proxy server that exposes all configured
 Pando LLM providers through a single unified API endpoint.
 
-Compatible with any OpenAI client (LiteLLM, Continue.dev, etc.).`,
+Compatible with any OpenAI client (LiteLLM, Continue.dev, etc.) and with
+Anthropic Messages clients such as Claude Code (see "pando launch claude").`,
 	Example: `
-  # Start with defaults (port 11434)
+  # Start with defaults (port 11435; 11434 is Ollama's)
   pando llm-proxy
 
   # Start on specific port
@@ -42,6 +47,7 @@ Compatible with any OpenAI client (LiteLLM, Continue.dev, etc.).`,
 		port, _ := cmd.Flags().GetInt("port")
 		debug, _ := cmd.Flags().GetBool("debug")
 		apiKey, _ := cmd.Flags().GetString("api-key")
+		noPassthrough, _ := cmd.Flags().GetBool("no-passthrough")
 
 		cwd, err := os.Getwd()
 		if err != nil {
@@ -68,6 +74,9 @@ Compatible with any OpenAI client (LiteLLM, Continue.dev, etc.).`,
 			Port:   port,
 			Debug:  debug,
 			APIKey: apiKey,
+			// Anthropic, Copilot (Claude via /v1/messages) and Ollama get
+			// /v1/messages requests unchanged unless disabled.
+			NoPassthrough: noPassthrough,
 		}
 
 		server := llmproxy.NewServer(cfg)
@@ -116,7 +125,8 @@ Compatible with any OpenAI client (LiteLLM, Continue.dev, etc.).`,
 func init() {
 	rootCmd.AddCommand(llmProxyCmd)
 	llmProxyCmd.Flags().String("host", "localhost", "Host to bind to")
-	llmProxyCmd.Flags().Int("port", 11434, "Port to listen on")
+	llmProxyCmd.Flags().Int("port", defaultLLMProxyPort, "Port to listen on")
 	llmProxyCmd.Flags().Bool("debug", false, "Enable debug logging")
 	llmProxyCmd.Flags().String("api-key", "", "Optional API key for proxy authentication")
+	llmProxyCmd.Flags().Bool("no-passthrough", false, "Translate every /v1/messages request instead of forwarding to native Messages APIs")
 }

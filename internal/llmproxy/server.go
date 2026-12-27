@@ -31,9 +31,12 @@ func NewServer(cfg ProxyConfig) *LLMProxyServer {
 	handler = corsMiddleware(handler)
 
 	s.httpServer = &http.Server{
-		Addr:        fmt.Sprintf("%s:%d", cfg.Host, cfg.Port),
-		Handler:     handler,
-		ReadTimeout: 30 * time.Second,
+		Addr:    fmt.Sprintf("%s:%d", cfg.Host, cfg.Port),
+		Handler: handler,
+		// Headers must arrive promptly; bodies (long Claude Code conversations
+		// with images) may take longer on slow links.
+		ReadHeaderTimeout: 30 * time.Second,
+		ReadTimeout:       5 * time.Minute,
 		// WriteTimeout is 0 to allow streaming responses
 		WriteTimeout: 0,
 	}
@@ -43,14 +46,25 @@ func NewServer(cfg ProxyConfig) *LLMProxyServer {
 
 // Start begins listening and serving HTTP requests.
 func (s *LLMProxyServer) Start() error {
+	ln, err := s.Listen()
+	if err != nil {
+		return err
+	}
+	return s.Serve(ln)
+}
+
+// Listen opens the listening socket (port 0 picks a free port; read it from
+// the returned listener's Addr).
+func (s *LLMProxyServer) Listen() (net.Listener, error) {
 	addr := s.httpServer.Addr
 	if addr == "" {
 		addr = ":http"
 	}
-	ln, err := net.Listen("tcp", addr)
-	if err != nil {
-		return err
-	}
+	return net.Listen("tcp", addr)
+}
+
+// Serve serves HTTP requests on ln until Shutdown.
+func (s *LLMProxyServer) Serve(ln net.Listener) error {
 	// Sandboxed commands must not reach the proxy (it spends the user's
 	// provider credentials).
 	return s.httpServer.Serve(portguard.Guard(ln, "llm-proxy"))

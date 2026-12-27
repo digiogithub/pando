@@ -90,7 +90,7 @@ func (s *LLMProxyServer) handleChatCompletions(w http.ResponseWriter, r *http.Re
 	// Resolve the requested model to a concrete model + provider account. This
 	// accepts registry IDs, raw upstream model IDs and shorthand aliases, so any
 	// model returned by GET /v1/models can actually be used here.
-	resolved, ok := resolveModel(req.Model)
+	resolved, ok := s.resolve(req.Model)
 	if !ok {
 		writeOpenAIError(w, http.StatusNotFound, openAIErrorDetail{
 			Message: fmt.Sprintf("model '%s' not found or no provider configured for it", req.Model),

@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -78,15 +80,50 @@ type anthropicMessagesResponse struct {
 }
 
 func writeAnthropicError(w http.ResponseWriter, status int, msg string) {
+	writeAnthropicErrorType(w, status, "invalid_request_error", msg)
+}
+
+func writeAnthropicErrorType(w http.ResponseWriter, status int, errType, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"type": "error",
 		"error": map[string]string{
-			"type":    "invalid_request_error",
+			"type":    errType,
 			"message": msg,
 		},
 	})
+}
+
+// anthropicProviderError maps a provider error to the HTTP status and
+// Anthropic error type clients such as Claude Code retry on: 429
+// rate_limit_error, 529 overloaded_error, 400 for an over-long prompt, 401/403
+// for credentials, 500 api_error otherwise.
+func anthropicProviderError(err error) (int, string) {
+	msg := strings.ToLower(err.Error())
+	has := func(subs ...string) bool {
+		for _, sub := range subs {
+			if strings.Contains(msg, sub) {
+				return true
+			}
+		}
+		return false
+	}
+	switch {
+	case has("429", "rate limit", "rate_limit", "too many requests", "quota"):
+		return http.StatusTooManyRequests, "rate_limit_error"
+	case has("529", "overloaded"):
+		return 529, "overloaded_error"
+	case has("context length", "context window", "context_length", "prompt is too long", "maximum context", "too many tokens", "input is too long"):
+		return http.StatusBadRequest, "invalid_request_error"
+	case has("401", "unauthorized", "invalid api key", "invalid x-api-key"):
+		return http.StatusUnauthorized, "authentication_error"
+	case has("403", "forbidden", "permission"):
+		return http.StatusForbidden, "permission_error"
+	case has("503", "502", "504", "unavailable", "timeout", "timed out"):
+		return 529, "overloaded_error"
+	}
+	return http.StatusInternalServerError, "api_error"
 }
 
 // anthropicStopReason maps an internal finish reason to an Anthropic stop_reason.
@@ -115,8 +152,13 @@ func (s *LLMProxyServer) handleAnthropicMessages(w http.ResponseWriter, r *http.
 		return
 	}
 
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxMessagesBody))
+	if err != nil {
+		writeAnthropicError(w, http.StatusBadRequest, fmt.Sprintf("invalid request body: %s", err.Error()))
+		return
+	}
 	var req anthropicMessagesRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.Unmarshal(body, &req); err != nil {
 		writeAnthropicError(w, http.StatusBadRequest, fmt.Sprintf("invalid request body: %s", err.Error()))
 		return
 	}
@@ -125,13 +167,21 @@ func (s *LLMProxyServer) handleAnthropicMessages(w http.ResponseWriter, r *http.
 		return
 	}
 
-	resolved, ok := resolveModel(req.Model)
+	resolved, ok := s.resolve(req.Model)
 	if !ok {
 		writeAnthropicError(w, http.StatusNotFound, fmt.Sprintf("model '%s' not found or no provider configured for it", req.Model))
 		return
 	}
 	model := resolved.model
 	account := resolved.account
+
+	// Providers that speak the Messages API natively get the request as is.
+	if !s.config.NoPassthrough {
+		if up, ok := provider.NativeAnthropicUpstream(account, model); ok {
+			s.forwardAnthropic(w, r, up, body, "/v1/messages")
+			return
+		}
+	}
 
 	maxTokens := model.DefaultMaxTokens
 	if maxTokens <= 0 {
@@ -161,7 +211,8 @@ func (s *LLMProxyServer) handleAnthropicMessages(w http.ResponseWriter, r *http.
 
 	resp, err := prov.SendMessages(ctx, internalMsgs, reqTools)
 	if err != nil {
-		writeAnthropicError(w, http.StatusInternalServerError, fmt.Sprintf("provider error: %s", err.Error()))
+		status, errType := anthropicProviderError(err)
+		writeAnthropicErrorType(w, status, errType, fmt.Sprintf("provider error: %s", err.Error()))
 		return
 	}
 
@@ -331,9 +382,13 @@ func (s *LLMProxyServer) streamAnthropicMessages(
 			if event.Error != nil {
 				errMsg = event.Error.Error()
 			}
+			errType := "api_error"
+			if event.Error != nil {
+				_, errType = anthropicProviderError(event.Error)
+			}
 			writeEvent("error", map[string]any{
 				"type":  "error",
-				"error": map[string]string{"type": "api_error", "message": errMsg},
+				"error": map[string]string{"type": errType, "message": errMsg},
 			})
 			return
 		}

@@ -2,6 +2,7 @@ package llmproxy
 
 import (
 	"context"
+	"sort"
 	"sync"
 	"time"
 
@@ -127,4 +128,47 @@ func refreshAccounts(ctx context.Context, all, targets []config.ProviderAccount)
 		}()
 	}
 	wg.Wait()
+}
+
+// WarmModels fetches the model lists of configured accounts that have none in
+// the registry yet, so the first request (or a model picker) sees them.
+func WarmModels(ctx context.Context) {
+	refreshMissingAccountModels(ctx, activeAccounts())
+}
+
+// ResolveModel exposes the proxy's model resolution to launchers.
+func ResolveModel(requested string) (models.Model, config.ProviderAccount, bool) {
+	r, ok := resolveModel(requested)
+	return r.model, r.account, ok
+}
+
+// AvailableModels lists the registry models the proxy can serve, sorted by id.
+func AvailableModels() []models.Model {
+	accounts := activeAccounts()
+	providers := map[models.ModelProvider]bool{}
+	accountIDs := map[string]bool{}
+	for _, acc := range accounts {
+		providers[acc.Type] = true
+		if acc.ID != "" {
+			accountIDs[acc.ID] = true
+		}
+	}
+	if cfg := config.Get(); cfg != nil {
+		for p, pc := range cfg.Providers {
+			if !pc.Disabled {
+				providers[p] = true
+			}
+		}
+	}
+	seen := map[models.ModelID]bool{}
+	var out []models.Model
+	for _, m := range models.GetAllModels() {
+		if !providers[m.Provider] || (m.AccountID != "" && !accountIDs[m.AccountID]) || seen[m.ID] {
+			continue
+		}
+		seen[m.ID] = true
+		out = append(out, m)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
 }

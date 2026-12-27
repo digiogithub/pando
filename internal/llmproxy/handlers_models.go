@@ -2,8 +2,10 @@ package llmproxy
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/digiogithub/pando/internal/config"
@@ -16,6 +18,12 @@ type openAIModel struct {
 	Object  string `json:"object"`
 	Created int64  `json:"created"`
 	OwnedBy string `json:"owned_by"`
+	// Anthropic Models API fields, read by Claude Code's gateway model
+	// discovery (CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1). OpenAI clients
+	// ignore them, so one list serves both protocols.
+	Type        string `json:"type,omitempty"`
+	DisplayName string `json:"display_name,omitempty"`
+	Description string `json:"description,omitempty"`
 }
 
 // openAIModelList represents an OpenAI-compatible list of models.
@@ -76,12 +84,7 @@ func (s *LLMProxyServer) handleListModels(w http.ResponseWriter, r *http.Request
 			if !configuredProviders[m.Provider] {
 				continue
 			}
-			allModels = append(allModels, openAIModel{
-				ID:      string(m.ID),
-				Object:  "model",
-				Created: 1715000000,
-				OwnedBy: string(m.Provider),
-			})
+			allModels = append(allModels, modelEntry(m))
 		}
 	}
 
@@ -112,12 +115,7 @@ func collectRegistryModels(providers map[models.ModelProvider]bool, accountIDs m
 			continue
 		}
 		seen[id] = true
-		out = append(out, openAIModel{
-			ID:      id,
-			Object:  "model",
-			Created: 1715000000,
-			OwnedBy: string(m.Provider),
-		})
+		out = append(out, modelEntry(m))
 	}
 	return out
 }
@@ -129,12 +127,7 @@ func (s *LLMProxyServer) handleGetModel(w http.ResponseWriter, r *http.Request) 
 	id := r.PathValue("id")
 
 	if resolved, ok := resolveModel(id); ok {
-		writeJSON(w, http.StatusOK, openAIModel{
-			ID:      string(resolved.model.ID),
-			Object:  "model",
-			Created: 1715000000,
-			OwnedBy: string(resolved.model.Provider),
-		})
+		writeJSON(w, http.StatusOK, modelEntry(resolved.model))
 		return
 	}
 
@@ -145,4 +138,29 @@ func (s *LLMProxyServer) handleGetModel(w http.ResponseWriter, r *http.Request) 
 			"code":    "model_not_found",
 		},
 	})
+}
+
+// modelEntry describes a registry model in the shared OpenAI/Anthropic list
+// format.
+func modelEntry(m models.Model) openAIModel {
+	name := strings.TrimSpace(m.Name)
+	if name == "" || name == string(m.ID) {
+		name = ""
+	}
+	desc := "Pando: " + string(m.Provider)
+	if m.AccountID != "" && m.AccountID != string(m.Provider) {
+		desc += " (" + m.AccountID + ")"
+	}
+	if m.ContextWindow > 0 {
+		desc += fmt.Sprintf(", %dk context", m.ContextWindow/1000)
+	}
+	return openAIModel{
+		ID:          string(m.ID),
+		Object:      "model",
+		Created:     1715000000,
+		OwnedBy:     string(m.Provider),
+		Type:        "model",
+		DisplayName: name,
+		Description: desc,
+	}
 }

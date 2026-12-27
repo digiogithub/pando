@@ -93,6 +93,15 @@ func synthModel(acc config.ProviderAccount, apiModel string) models.Model {
 // This is what makes models listed by GET /v1/models actually usable: the list
 // and chat handlers no longer have to agree on a single ID spelling.
 func resolveModel(requested string) (resolvedModel, bool) {
+	if r, ok := resolveKnownModel(requested); ok {
+		return r, true
+	}
+	return resolveSingleAccount(requested)
+}
+
+// resolveKnownModel resolves ids the registry or an account prefix
+// identifies (layers 1-3 of resolveModel).
+func resolveKnownModel(requested string) (resolvedModel, bool) {
 	requested = strings.TrimSpace(requested)
 	if requested == "" {
 		return resolvedModel{}, false
@@ -137,13 +146,18 @@ func resolveModel(requested string) (resolvedModel, bool) {
 		}
 	}
 
-	// 4. Single-account fallback: if exactly one account is configured, treat the
-	//    requested ID as an upstream APIModel for it.
-	if len(accounts) == 1 {
-		return resolvedModel{model: synthModel(accounts[0], requested), account: accounts[0]}, true
-	}
-
 	return resolvedModel{}, false
+}
+
+// resolveSingleAccount is layer 4 of resolveModel: if exactly one account is
+// configured, the requested ID is taken as an upstream APIModel for it.
+func resolveSingleAccount(requested string) (resolvedModel, bool) {
+	requested = strings.TrimSpace(requested)
+	accounts := activeAccounts()
+	if requested == "" || len(accounts) != 1 {
+		return resolvedModel{}, false
+	}
+	return resolvedModel{model: synthModel(accounts[0], requested), account: accounts[0]}, true
 }
 
 // proxyTool adapts an inbound tool/function definition to the tools.BaseTool
@@ -190,4 +204,30 @@ func schemaToProxyTool(name, description string, schema interface{}) proxyTool {
 		}
 	}
 	return t
+}
+
+// resolve resolves a requested model id like resolveModel, but applies the
+// configured Claude tier mapping before the single-account fallback, so a
+// built-in Claude Code id (e.g. "claude-haiku-4-5") reaches the model chosen
+// for its tier instead of being sent upstream verbatim.
+func (s *LLMProxyServer) resolve(requested string) (resolvedModel, bool) {
+	if r, ok := resolveKnownModel(requested); ok {
+		return r, true
+	}
+	if r, ok := s.resolveTier(requested); ok {
+		return r, true
+	}
+	return resolveSingleAccount(requested)
+}
+
+func (s *LLMProxyServer) resolveTier(requested string) (resolvedModel, bool) {
+	lower := strings.ToLower(requested)
+	for _, tier := range []string{"opus", "sonnet", "haiku"} {
+		target := strings.TrimSpace(s.config.TierModels[tier])
+		if target == "" || !strings.Contains(lower, tier) {
+			continue
+		}
+		return resolveModel(target)
+	}
+	return resolvedModel{}, false
 }
