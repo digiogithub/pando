@@ -21,11 +21,12 @@ Code exits (its exit code is preserved). Arguments after `--` go to Claude Code.
 |------|---------|
 | `--model` | Main model: session default and Sonnet tier. Default: picker preselecting Pando's coder model (`--yes` takes the coder model without asking). |
 | `--opus-model` | Opus tier (default `--model`). |
-| `--small-model` | Haiku tier, used by Claude Code for background work (default: Pando's title/summarizer model, else `--model`). |
+| `--small-model` | Haiku tier, used by Claude Code for background work. Default: a small model of the main model's family on the same provider (Sonnet to Haiku, Gemini Pro to Flash, GPT to mini), else Pando's title/summarizer model when it is on that provider, else another small model there, else the title/summarizer model, else `--model`. |
 | `--subagent-model` | `CLAUDE_CODE_SUBAGENT_MODEL` (unset by default). |
 | `--port` | Proxy port (0 = free port). |
 | `--no-passthrough` | Translate every request (see below). |
 | `--print-env` | Print `export` lines for a separately running `pando llm-proxy` (`--port`, `--api-key`) and exit. |
+| `--reuse` | Use a `pando llm-proxy` already running on `--port` (default 11435) with `--api-key` instead of starting one. Automatic when `--port` names a running Pando proxy (detected through `GET /health`). That proxy's own `--no-passthrough` applies, and it does not know the launch's tier aliases. |
 
 Environment given to Claude Code:
 
@@ -88,7 +89,14 @@ keeps, as far as each provider allows:
 - `tool_choice` `none` (tools removed) and `{"type":"tool"}` (only that tool
   offered); `any` cannot be forced and acts as `auto`;
 - `role: "system"` entries inside `messages`, appended to the system prompt;
-- images in user turns and inside `tool_result` blocks, and text documents.
+- images in user turns and inside `tool_result` blocks, and text documents;
+- reasoning effort: `output_config.effort` (adaptive thinking) or, with
+  `thinking.type: enabled`, the budget (under 4k tokens `low`, under 16k
+  `medium`, larger `high`) becomes the provider's reasoning effort, clamped to
+  the nearest lower level the model accepts; disabled or absent thinking keeps
+  the provider default;
+- `ping` events every 10 seconds while the stream is open, so Claude Code's
+  idle watchdog does not cut a model that reasons for a long time silently.
 
 Cache breakpoints, server tools and thinking signatures are lost on this path.
 `--no-passthrough` (also on `pando llm-proxy`) forces translation.
@@ -100,6 +108,29 @@ flat rate).
 Translated errors map to the status codes Claude Code retries on: 429
 `rate_limit_error`, 529 `overloaded_error` (also for 502/503/504 and timeouts),
 400 for over-long prompts, 401/403 for credentials.
+
+## Auto mode server-side review
+
+Claude Code's auto mode can ask the API to review risky tool calls server
+side (see https://code.claude.com/docs/en/auto-mode-classifier-billing): the
+request carries the `dangerous-tool-use-2026-09-03` beta together with a
+`safeguards` body field, and the response returns `safeguard_results`.
+
+- Anthropic API passthrough forwards both untouched and relays
+  `safeguard_results`, the `system` array, `metadata` and error bodies as is.
+- Bedrock passthrough moves the beta into `anthropic_beta` and keeps
+  `safeguards` in the body (InvokeModel; Converse is not supported by the
+  review).
+- Upstreams that do not take the beta (Copilot, Ollama) get neither: the proxy
+  drops `safeguards` with the beta, because one without the other can be
+  refused with a 400. Translated providers ignore both.
+
+Without the review Claude Code falls back to its own classifier requests
+(billed as normal usage) and shows a notice that the session is not eligible.
+That fallback ends on 2027-02-16; after it, auto mode in such sessions asks
+before risky actions (or denies them in `-p`, SDK and background runs). Use an
+Anthropic API key or Bedrock account for the main model to keep auto mode
+reviewed server side through the proxy.
 
 ## Model ids
 
@@ -117,6 +148,8 @@ Code's gateway discovery (`id`, `display_name`, `description`, `type`).
 pando llm-proxy --port 11435 --api-key secret
 eval "$(pando launch claude --model copilot.claude-sonnet-4.5 --print-env --port 11435 --api-key secret)"
 claude
+# or let launch set the environment and start Claude Code itself
+pando launch claude --reuse --api-key secret --model copilot.claude-sonnet-4.5
 ```
 
 The default port is 11435 (it was 11434 until v1.28, which is Ollama's port).

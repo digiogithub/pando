@@ -1,8 +1,11 @@
 package cmd
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -63,5 +66,51 @@ func TestClaudeSettingsConflicts(t *testing.T) {
 	w := claudeSettingsConflicts(cwd)
 	if len(w) != 2 || !strings.Contains(w[0], "ANTHROPIC_BASE_URL") || strings.Contains(w[0], "OTHER") || !strings.Contains(w[1], "apiKeyHelper") {
 		t.Errorf("warnings = %v", w)
+	}
+}
+
+func TestPickSmallModelPrefersSameProviderFamily(t *testing.T) {
+	all := []models.Model{
+		{ID: "copilot.claude-sonnet-4.5", Name: "Claude Sonnet 4.5", Provider: models.ProviderCopilot},
+		{ID: "copilot.claude-haiku-4.5", Name: "Claude Haiku 4.5", Provider: models.ProviderCopilot},
+		{ID: "copilot.gpt-5-mini", Name: "GPT-5 mini", Provider: models.ProviderCopilot},
+		{ID: "copilot.gemini-3-pro", Name: "Gemini 3 Pro", Provider: models.ProviderCopilot},
+		{ID: "anthropic.claude-haiku-4.5", Name: "Claude Haiku 4.5", Provider: models.ProviderAnthropic},
+		{ID: "copilot.text-embedding-3-small", Name: "Embedding small", Provider: models.ProviderCopilot},
+	}
+	if got := pickSmallModel(all[0], all); got == nil || got.ID != "copilot.claude-haiku-4.5" {
+		t.Fatalf("claude main: got %v", got)
+	}
+	gpt := models.Model{ID: "copilot.gpt-5.2", Name: "GPT-5.2", Provider: models.ProviderCopilot}
+	if got := pickSmallModel(gpt, all); got == nil || got.ID != "copilot.gpt-5-mini" {
+		t.Fatalf("gpt main: got %v", got)
+	}
+	gem := models.Model{ID: "copilot.gemini-3-pro", Name: "Gemini 3 Pro", Provider: models.ProviderCopilot}
+	if got := pickSmallModel(gem, all); got != nil && strings.Contains(string(got.ID), "gemini") {
+		t.Fatalf("gemini pro must not count as small: got %v", got.ID)
+	}
+	if got := pickSmallModel(models.Model{ID: "x", Provider: models.ProviderOllama}, all); got != nil {
+		t.Fatalf("other provider: got %v", got.ID)
+	}
+}
+
+func TestRunningPandoProxyDetectsHealth(t *testing.T) {
+	pandoSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"status":"ok","version":"x","providers":2,"models":10}`))
+	}))
+	defer pandoSrv.Close()
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"status":"ok"}`))
+	}))
+	defer other.Close()
+	port := func(u string) int {
+		p, _ := strconv.Atoi(u[strings.LastIndex(u, ":")+1:])
+		return p
+	}
+	if !runningPandoProxy(port(pandoSrv.URL)) {
+		t.Fatal("pando proxy not detected")
+	}
+	if runningPandoProxy(port(other.URL)) {
+		t.Fatal("foreign server detected as pando proxy")
 	}
 }

@@ -89,3 +89,13 @@ for await (const event of client.run({ prompt: "Summarise the repo" })) {
 | `advertises no AG-UI agents` | `[AGUI] Agents` is empty in `.pando.toml` |
 | The run stops mid-answer | the agent called a frontend tool and is waiting: check the tool's handler returned |
 | `agui-serve` starts but never listens | another Pando instance holds the project's `ipc.lock`; serve a different `--cwd` or stop it |
+
+## Dependency note: zod
+
+`package.json` forces zod 4 for the whole tree, except `@a2ui/web_core` and
+`@copilotkit/a2ui-renderer`, which are kept on zod 3 through nested overrides:
+`@copilotkit/a2ui-renderer` (1.93.x) pins `@a2ui/web_core` 0.15.0 and both
+break on zod 4 (the page fails with `Cannot read properties of undefined
+(reading 'call')` during module evaluation). zod 3 has no fix for
+GHSA-mrhx-c7xc-m3w5, so `npm audit` reports it until CopilotKit moves the
+renderer to zod 4; drop the two nested overrides then.

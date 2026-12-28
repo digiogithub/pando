@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/digiogithub/pando/internal/llm/models"
 	"github.com/digiogithub/pando/internal/llm/provider"
@@ -15,7 +16,10 @@ import (
 	"github.com/digiogithub/pando/internal/message"
 )
 
-type fakeStreamProvider struct{ events []provider.ProviderEvent }
+type fakeStreamProvider struct {
+	events []provider.ProviderEvent
+	delay  time.Duration
+}
 
 func (f *fakeStreamProvider) SendMessages(context.Context, []message.Message, []tools.BaseTool) (*provider.ProviderResponse, error) {
 	return nil, nil
@@ -26,6 +30,9 @@ func (f *fakeStreamProvider) StreamResponse(ctx context.Context, _ []message.Mes
 	go func() {
 		defer close(ch)
 		for _, e := range f.events {
+			if f.delay > 0 {
+				time.Sleep(f.delay)
+			}
 			select {
 			case ch <- e:
 			case <-ctx.Done():
@@ -227,5 +234,66 @@ func TestUserTextBlocksMergeIntoOnePart(t *testing.T) {
 	}
 	if got := msgs[0].Content().Text; got != "<system-reminder>ctx</system-reminder>\n\nthe prompt" {
 		t.Fatalf("Content() = %q", got)
+	}
+}
+
+func TestStreamSendsPingWhileUpstreamIsSilent(t *testing.T) {
+	old := streamPingInterval
+	streamPingInterval = 10 * time.Millisecond
+	defer func() { streamPingInterval = old }()
+
+	rec := httptest.NewRecorder()
+	s := &LLMProxyServer{}
+	prov := &fakeStreamProvider{delay: 60 * time.Millisecond, events: []provider.ProviderEvent{
+		{Type: provider.EventContentDelta, Content: "hi"},
+		{Type: provider.EventComplete, Response: &provider.ProviderResponse{FinishReason: "end_turn"}},
+	}}
+	s.streamAnthropicMessages(context.Background(), rec, prov, nil, nil, streamOptions{msgID: "msg_1", modelID: "m"})
+	body := rec.Body.String()
+	if !strings.Contains(body, "event: ping") {
+		t.Fatalf("no ping event in stream:\n%s", body)
+	}
+	if !strings.Contains(body, "event: message_stop") {
+		t.Fatalf("stream did not finish:\n%s", body)
+	}
+}
+
+func TestRewriteModelDropsSafeguardsOnlyWithoutItsBeta(t *testing.T) {
+	body := []byte(`{"model":"claude-x","safeguards":{"a":1},"messages":[]}`)
+	kept, err := rewriteModel(body, "up-model", !containsBeta([]string{"x", safeguardsBeta}, safeguardsBeta))
+	if err != nil || !strings.Contains(string(kept), `"safeguards"`) || !strings.Contains(string(kept), `"up-model"`) {
+		t.Fatalf("safeguards should travel with its beta: %s %v", kept, err)
+	}
+	dropped, err := rewriteModel(body, "up-model", !containsBeta([]string{copilotBetaForTest}, safeguardsBeta))
+	if err != nil || strings.Contains(string(dropped), `"safeguards"`) {
+		t.Fatalf("safeguards should be dropped with its beta: %s %v", dropped, err)
+	}
+}
+
+const copilotBetaForTest = "some-other-beta"
+
+func TestRequestedEffortMapsThinkingToModelLevels(t *testing.T) {
+	m := models.Model{ID: "gpt-5", APIModel: "gpt-5", Provider: models.ProviderOpenAI, CanReason: true}
+	cases := []struct {
+		thinking, oc, want string
+	}{
+		{`{"type":"enabled","budget_tokens":1024}`, ``, "low"},
+		{`{"type":"enabled","budget_tokens":8000}`, ``, "medium"},
+		{`{"type":"enabled","budget_tokens":32000}`, ``, "high"},
+		{`{"type":"adaptive"}`, `{"effort":"medium"}`, "medium"},
+		{`{"type":"disabled"}`, ``, ""},
+		{``, ``, ""},
+	}
+	for _, c := range cases {
+		got := requestedEffort(m, json.RawMessage(c.thinking), json.RawMessage(c.oc))
+		if got != c.want {
+			t.Errorf("thinking=%s oc=%s: got %q want %q", c.thinking, c.oc, got, c.want)
+		}
+	}
+	if got := requestedEffort(models.Model{Provider: models.ProviderOpenAI}, json.RawMessage(`{"type":"enabled","budget_tokens":32000}`), nil); got != "" {
+		t.Errorf("non-reasoning model got %q", got)
+	}
+	if got := closestEffort(m, "max"); got == "" {
+		t.Errorf("max should fall back to a supported level")
 	}
 }

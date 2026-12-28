@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -57,6 +59,9 @@ agent. Arguments after "--" go to Claude Code unchanged.`,
   # Pass arguments to Claude Code
   pando launch claude --model anthropic.claude-sonnet-4-6 -- -p "explain this repo"
 
+  # Use a "pando llm-proxy" already running on port 11435
+  pando launch claude --reuse --model copilot.gpt-5.2
+
   # Print the environment for a separately started "pando llm-proxy"
   pando launch claude --model ollama.qwen3-coder --print-env`,
 	RunE: runLaunchClaude,
@@ -74,7 +79,8 @@ func init() {
 	f.Int("port", 0, "Proxy port (0 picks a free port)")
 	f.Bool("no-passthrough", false, "Translate every request instead of forwarding to native Messages APIs")
 	f.Bool("print-env", false, "Print the environment as shell exports for a running `pando llm-proxy` and exit")
-	f.String("api-key", "", "With --print-env: the --api-key of the running proxy")
+	f.String("api-key", "", "With --print-env or --reuse: the --api-key of the running proxy")
+	f.Bool("reuse", false, "Use a `pando llm-proxy` already running on --port (default 11435) instead of starting one; also automatic when --port names a running Pando proxy")
 	f.Bool("debug", false, "Enable debug logging")
 }
 
@@ -142,29 +148,37 @@ func runLaunchClaude(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	token, err := randomToken()
-	if err != nil {
+	reuse, _ := flags.GetBool("reuse")
+	if !reuse && flags.Changed("port") && port > 0 && runningPandoProxy(port) {
+		reuse = true
+	}
+	var (
+		token, baseURL string
+		server         *llmproxy.LLMProxyServer
+	)
+	if reuse {
+		if port == 0 {
+			port = defaultLLMProxyPort
+		}
+		if !runningPandoProxy(port) {
+			return fmt.Errorf("--reuse: no Pando LLM proxy answers on port %d (start one with `pando llm-proxy --port %d`)", port, port)
+		}
+		token, _ = flags.GetString("api-key")
+		if token == "" {
+			token = "pando"
+		}
+		baseURL = fmt.Sprintf("http://127.0.0.1:%d", port)
+		fmt.Fprintf(os.Stderr, "pando: reusing the LLM proxy on %s (its tier aliases and passthrough settings apply)\n", baseURL)
+	} else if server, baseURL, token, err = startEmbeddedProxy(port, debug, noPassthrough, tiers); err != nil {
 		return err
 	}
-	server := llmproxy.NewServer(llmproxy.ProxyConfig{
-		Host:          "127.0.0.1",
-		Port:          port,
-		APIKey:        token,
-		Debug:         debug,
-		NoPassthrough: noPassthrough,
-		TierModels:    tiers,
-	})
-	ln, err := server.Listen()
-	if err != nil {
-		return fmt.Errorf("start proxy: %w", err)
+	if server != nil {
+		defer func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			_ = server.Shutdown(ctx)
+		}()
 	}
-	go func() { _ = server.Serve(ln) }()
-	defer func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		_ = server.Shutdown(ctx)
-	}()
-	baseURL := "http://" + ln.Addr().(*net.TCPAddr).AddrPort().String()
 
 	for _, w := range claudeSettingsConflicts(cwd) {
 		fmt.Fprintln(os.Stderr, "pando: warning:", w)
@@ -196,12 +210,55 @@ func runLaunchClaude(cmd *cobra.Command, args []string) error {
 
 	var exitErr *exec.ExitError
 	if errors.As(waitErr, &exitErr) {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		_ = server.Shutdown(ctx)
-		cancel()
+		if server != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			_ = server.Shutdown(ctx)
+			cancel()
+		}
 		os.Exit(exitErr.ExitCode())
 	}
 	return waitErr
+}
+
+// startEmbeddedProxy starts a one-off proxy on 127.0.0.1:port (0 = free
+// port) guarded by a random token.
+func startEmbeddedProxy(port int, debug, noPassthrough bool, tiers map[string]string) (*llmproxy.LLMProxyServer, string, string, error) {
+	token, err := randomToken()
+	if err != nil {
+		return nil, "", "", err
+	}
+	server := llmproxy.NewServer(llmproxy.ProxyConfig{
+		Host:          "127.0.0.1",
+		Port:          port,
+		APIKey:        token,
+		Debug:         debug,
+		NoPassthrough: noPassthrough,
+		TierModels:    tiers,
+	})
+	ln, err := server.Listen()
+	if err != nil {
+		return nil, "", "", fmt.Errorf("start proxy: %w", err)
+	}
+	go func() { _ = server.Serve(ln) }()
+	return server, "http://" + ln.Addr().(*net.TCPAddr).AddrPort().String(), token, nil
+}
+
+// runningPandoProxy reports whether a Pando LLM proxy answers GET /health on
+// 127.0.0.1:port.
+func runningPandoProxy(port int) bool {
+	client := &http.Client{Timeout: 2 * time.Second}
+	resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/health", port))
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	var body struct {
+		Status    string `json:"status"`
+		Providers *int   `json:"providers"`
+	}
+	return resp.StatusCode == http.StatusOK &&
+		json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&body) == nil &&
+		body.Status == "ok" && body.Providers != nil
 }
 
 // pickClaudeModels resolves the tier models from flags, Pando's agent
@@ -261,12 +318,29 @@ func pickClaudeModels(cmd *cobra.Command, cfg *config.Config, yes bool) (claudeL
 		return out, err
 	}
 	if smallID == "" {
-		smallID = agentModel(config.AgentTitle, config.AgentSummarizer)
-		if _, _, ok := llmproxy.ResolveModel(smallID); !ok {
-			smallID = ""
+		// Background work (titles, summaries, classifiers) goes to a small
+		// model, preferably on the main model's provider so one account and
+		// one rate limit serve the session: Pando's title/summarizer model
+		// when it is on that provider, else the cheapest small model there,
+		// else the title/summarizer model anyway, else the main model.
+		agentSmall := agentModel(config.AgentTitle, config.AgentSummarizer)
+		agentSmallModel, _, agentOK := llmproxy.ResolveModel(agentSmall)
+		picked := pickSmallModel(out.main, llmproxy.AvailableModels())
+		switch {
+		case picked != nil && modelFamily(*picked) != "" && modelFamily(*picked) == modelFamily(out.main):
+			// Same family (Sonnet -> Haiku) keeps Claude Code's
+			// background requests on a model it knows.
+			out.small = *picked
+		case agentOK && agentSmallModel.Provider == out.main.Provider:
+			out.small = agentSmallModel
+		case picked != nil:
+			out.small = *picked
+		case agentOK:
+			out.small = agentSmallModel
+		default:
+			out.small = out.main
 		}
-	}
-	if out.small, err = resolveOr(smallID, out.main); err != nil {
+	} else if out.small, err = resolveOr(smallID, out.main); err != nil {
 		return out, err
 	}
 	if subID != "" {
@@ -275,6 +349,87 @@ func pickClaudeModels(cmd *cobra.Command, cfg *config.Config, yes bool) (claudeL
 		}
 	}
 	return out, nil
+}
+
+// smallModelMarkers name the small tier of each model family, in the order
+// tried for a main model of that family.
+var smallModelMarkers = map[string][]string{
+	"claude": {"haiku"},
+	"gemini": {"flash-lite", "flash"},
+	"gpt":    {"mini", "nano"},
+	"":       {"haiku", "mini", "flash", "nano", "lite", "small"},
+}
+
+// modelFamily returns the smallModelMarkers family of m, or "".
+func modelFamily(m models.Model) string {
+	name := strings.ToLower(string(m.ID) + " " + m.Name)
+	for _, f := range []string{"claude", "gemini", "gpt"} {
+		if strings.Contains(name, f) {
+			return f
+		}
+	}
+	return ""
+}
+
+// pickSmallModel returns a small model on main's provider for Claude Code's
+// Haiku tier, or nil. Models of main's family win, then cheaper ones, then
+// the newest-looking ID.
+func pickSmallModel(main models.Model, all []models.Model) *models.Model {
+	lower := func(m models.Model) string { return strings.ToLower(string(m.ID) + " " + m.Name) }
+	family := modelFamily(main)
+	excluded := []string{"embed", "image", "tts", "audio", "realtime", "transcribe", "search", "vision-preview"}
+	var best *models.Model
+	bestRank := 0
+	for i := range all {
+		m := all[i]
+		if m.Provider != main.Provider || m.ID == main.ID {
+			continue
+		}
+		name := lower(m)
+		skip := false
+		for _, x := range excluded {
+			if strings.Contains(name, x) {
+				skip = true
+			}
+		}
+		if skip {
+			continue
+		}
+		// "gemini" contains "mini": hide it before matching size markers.
+		sized := strings.ReplaceAll(name, "gemini", "gmn")
+		rank := 0
+		if family != "" && strings.Contains(name, family) {
+			for j, marker := range smallModelMarkers[family] {
+				if strings.Contains(sized, marker) {
+					rank = 100 - j
+					break
+				}
+			}
+		}
+		if rank == 0 {
+			for j, marker := range smallModelMarkers[""] {
+				if strings.Contains(sized, marker) {
+					rank = 50 - j
+					break
+				}
+			}
+		}
+		if rank == 0 {
+			continue
+		}
+		if best == nil || rank > bestRank ||
+			(rank == bestRank && cheaper(m, *best)) ||
+			(rank == bestRank && !cheaper(*best, m) && m.ID > best.ID) {
+			best, bestRank = &all[i], rank
+		}
+	}
+	return best
+}
+
+// cheaper reports whether a has a known input price below b's (an unknown,
+// zero price never wins).
+func cheaper(a, b models.Model) bool {
+	return a.CostPer1MIn > 0 && (b.CostPer1MIn == 0 || a.CostPer1MIn < b.CostPer1MIn)
 }
 
 // promptModel shows a numbered model list on stderr and reads a choice.

@@ -27,6 +27,7 @@ type anthropicMessagesRequest struct {
 	StopSequences []string        `json:"stop_sequences,omitempty"`
 	ToolChoice    json.RawMessage `json:"tool_choice,omitempty"`
 	Thinking      json.RawMessage `json:"thinking,omitempty"`
+	OutputConfig  json.RawMessage `json:"output_config,omitempty"`
 }
 
 type anthropicInputMessage struct {
@@ -213,7 +214,8 @@ func (s *LLMProxyServer) handleAnthropicMessages(w http.ResponseWriter, r *http.
 	internalMsgs := anthropicMessagesToInternal(req.Messages)
 	stops := cleanStopSequences(req.StopSequences)
 
-	prov, err := provider.NewProviderFromAccount(account, model, maxTokens, systemMsg)
+	prov, err := provider.NewProviderFromAccount(account, model, maxTokens, systemMsg,
+		reasoningEffortOptions(model, requestedEffort(model, req.Thinking, req.OutputConfig))...)
 	if err != nil {
 		writeAnthropicError(w, http.StatusInternalServerError, fmt.Sprintf("failed to create provider: %s", err.Error()))
 		return

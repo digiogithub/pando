@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"time"
 	"unicode/utf8"
 
 	"github.com/digiogithub/pando/internal/llm/provider"
@@ -13,6 +14,10 @@ import (
 )
 
 // streamOptions carries the per-request settings of a translated stream.
+// streamPingInterval spaces the SSE ping events sent while a translated
+// stream is open, like Anthropic's own keepalive.
+var streamPingInterval = 10 * time.Second
+
 type streamOptions struct {
 	msgID   string
 	modelID string
@@ -246,7 +251,25 @@ func (s *LLMProxyServer) streamAnthropicMessages(
 	}
 
 	var outputChars int64
-	for event := range prov.StreamResponse(ctx, msgs, reqTools) {
+	events := prov.StreamResponse(ctx, msgs, reqTools)
+	ping := time.NewTicker(streamPingInterval)
+	defer ping.Stop()
+	for {
+		var event provider.ProviderEvent
+		var ok bool
+		select {
+		case event, ok = <-events:
+		case <-ping.C:
+			// Keep idle-timeout watchdogs (Claude Code, reverse proxies)
+			// quiet while the upstream model reasons without emitting.
+			if !out.event("ping", map[string]any{"type": "ping"}) {
+				return
+			}
+			continue
+		}
+		if !ok {
+			break
+		}
 		switch event.Type {
 		case provider.EventThinkingDelta:
 			if opts.thinking && !out.thinking(event.Thinking) {

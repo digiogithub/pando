@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/digiogithub/pando/internal/llm/models"
+	"github.com/digiogithub/pando/internal/llm/provider"
 	"github.com/digiogithub/pando/internal/llm/tools"
 	"github.com/digiogithub/pando/internal/message"
 )
@@ -307,4 +309,78 @@ func toolInputJSON(input string) json.RawMessage {
 		return json.RawMessage(trimmed)
 	}
 	return json.RawMessage("{}")
+}
+
+// requestedEffort maps the reasoning a Messages request asks for to a
+// reasoning effort valid for model: output_config.effort when set (adaptive
+// thinking), else the thinking budget (enabled: under 4k tokens low, under
+// 16k medium, larger high). It returns "" when the request disables or omits
+// thinking or the model has no effort levels, so the provider keeps its
+// default.
+func requestedEffort(model models.Model, thinking, outputConfig json.RawMessage) string {
+	if !model.CanReason && !model.SupportsReasoningEffort {
+		return ""
+	}
+	var oc struct {
+		Effort string `json:"effort"`
+	}
+	if len(outputConfig) > 0 && json.Unmarshal(outputConfig, &oc) == nil && oc.Effort != "" {
+		if e := closestEffort(model, strings.ToLower(oc.Effort)); e != "" {
+			return e
+		}
+	}
+	var t struct {
+		Type         string `json:"type"`
+		BudgetTokens int64  `json:"budget_tokens"`
+	}
+	if len(thinking) == 0 || json.Unmarshal(thinking, &t) != nil || t.Type != "enabled" || t.BudgetTokens <= 0 {
+		return ""
+	}
+	switch {
+	case t.BudgetTokens < 4096:
+		return closestEffort(model, "low")
+	case t.BudgetTokens < 16384:
+		return closestEffort(model, "medium")
+	default:
+		return closestEffort(model, "high")
+	}
+}
+
+// closestEffort returns want when the model accepts it, else the nearest
+// lower level it accepts ("max" falls back to "xhigh", then "high"...).
+func closestEffort(model models.Model, want string) string {
+	ladder := []string{"minimal", "low", "medium", "high", "xhigh", "max"}
+	idx := -1
+	for i, e := range ladder {
+		if e == want {
+			idx = i
+		}
+	}
+	if idx < 0 {
+		return models.NormalizeReasoningEffort(model, want)
+	}
+	for i := idx; i >= 0; i-- {
+		if e := models.NormalizeReasoningEffort(model, ladder[i]); e != "" {
+			return e
+		}
+	}
+	return ""
+}
+
+// reasoningEffortOptions carries effort to the translated provider, mirroring
+// the agent layer: OpenAI/local and Copilot get their own option, the rest
+// go through provider.ReasoningEffortOptions.
+func reasoningEffortOptions(model models.Model, effort string) []provider.ProviderClientOption {
+	if effort == "" {
+		return nil
+	}
+	switch model.Provider {
+	case models.ProviderOpenAI, models.ProviderLocal:
+		return []provider.ProviderClientOption{provider.WithOpenAIOptions(provider.WithReasoningEffort(effort))}
+	case models.ProviderCopilot:
+		return []provider.ProviderClientOption{provider.WithCopilotOptions(provider.WithCopilotReasoningEffort(effort))}
+	case models.ProviderAnthropic:
+		return []provider.ProviderClientOption{provider.WithAnthropicOptions(provider.WithAnthropicReasoningEffort(effort))}
+	}
+	return provider.ReasoningEffortOptions(model, effort)
 }

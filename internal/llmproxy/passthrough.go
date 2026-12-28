@@ -42,15 +42,37 @@ func forwardResponseHeader(name string) bool {
 	return strings.HasPrefix(n, "anthropic-ratelimit-")
 }
 
-// rewriteModel returns body with its "model" field set to apiModel.
-func rewriteModel(body []byte, apiModel string) ([]byte, error) {
+// safeguardsBeta is the anthropic-beta value that travels with the
+// "safeguards" body field of Claude Code's server-side auto-mode review. The
+// two must reach the upstream together or not at all: either one alone can
+// be refused with a 400.
+const safeguardsBeta = "dangerous-tool-use-2026-09-03"
+
+// rewriteModel returns body with its "model" field set to apiModel. When
+// dropSafeguards is set (the upstream does not receive safeguardsBeta) the
+// "safeguards" field is removed too, so Claude Code falls back to its own
+// classifier requests instead of failing.
+func rewriteModel(body []byte, apiModel string, dropSafeguards bool) ([]byte, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(body, &fields); err != nil {
 		return nil, err
 	}
 	m, _ := json.Marshal(apiModel)
 	fields["model"] = m
+	if dropSafeguards {
+		delete(fields, "safeguards")
+	}
 	return json.Marshal(fields)
+}
+
+// containsBeta reports whether betas holds name.
+func containsBeta(betas []string, name string) bool {
+	for _, b := range betas {
+		if b == name {
+			return true
+		}
+	}
+	return false
 }
 
 // splitBetas splits comma-separated anthropic-beta header values.
@@ -101,7 +123,8 @@ func requestHints(r *http.Request, body []byte) provider.AnthropicRequestHints {
 
 // forwardAnthropic sends body to upstream+path and relays the response.
 func (s *LLMProxyServer) forwardAnthropic(w http.ResponseWriter, r *http.Request, up *provider.AnthropicUpstream, body []byte, path string) {
-	out, err := rewriteModel(body, up.APIModel)
+	betas := up.FilterBetas(splitBetas(r.Header.Values("Anthropic-Beta")))
+	out, err := rewriteModel(body, up.APIModel, !containsBeta(betas, safeguardsBeta))
 	if err != nil {
 		writeAnthropicError(w, http.StatusBadRequest, fmt.Sprintf("invalid request body: %s", err))
 		return
@@ -111,7 +134,6 @@ func (s *LLMProxyServer) forwardAnthropic(w http.ResponseWriter, r *http.Request
 	if version == "" {
 		version = defaultAnthropicVersion
 	}
-	betas := up.FilterBetas(splitBetas(r.Header.Values("Anthropic-Beta")))
 	req, err := up.NewRequest(r.Context(), path, out, version, betas, requestHints(r, body))
 	if err != nil {
 		writeAnthropicErrorType(w, http.StatusBadGateway, "api_error", fmt.Sprintf("upstream %s: %s", up.Kind, err))
