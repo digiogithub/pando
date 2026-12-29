@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useDesignStore, type DesignArtifact } from '@pando/client/stores/designStore'
+import { rebasePreviewURL } from '@pando/client/services/api'
 import ChatView from '@/components/chat/ChatView'
 import { Button, IconButton, SegmentedControl, Tabs } from '@/components/ui'
 import { ArrowLeft, Crosshair, ExternalLink, History, LayoutGrid, MessageSquare, RotateCw } from '@/components/ui/icons'
@@ -45,7 +46,7 @@ export default function DesignStudio({ artifact, onBack }: DesignStudioProps) {
   // The canvas is a window of its own, not a pane: it holds every artifact at
   // once, so framing it inside the Studio would nest one canvas in another.
   const openCanvas = async () => {
-    const url = await canvasURL()
+    const url = rebasePreviewURL((await canvasURL()) ?? undefined)
     if (url) void openExternal(url)
   }
 
@@ -66,7 +67,9 @@ export default function DesignStudio({ artifact, onBack }: DesignStudioProps) {
   const showCanvas = !isMobile || pane === 'canvas'
   const showSide = !isMobile || pane === 'side'
 
-  const previewURL = artifact.bridge_url
+  // Inside a project tab the child reports previews on its own loopback port;
+  // load them through the frame proxy instead.
+  const previewURL = rebasePreviewURL(artifact.bridge_url)
   const emptyMessage = previewEmptyMessage(t, status, artifact)
 
   return (
@@ -87,7 +90,7 @@ export default function DesignStudio({ artifact, onBack }: DesignStudioProps) {
             {t('design.canvasWindow')}
           </Button>
           {artifact.url && (
-            <IconButton aria-label={t('design.openExternal')} tooltip icon={<ExternalLink size={13} />} onClick={() => void openExternal(artifact.url!)} />
+            <IconButton aria-label={t('design.openExternal')} tooltip icon={<ExternalLink size={13} />} onClick={() => void openExternal(rebasePreviewURL(artifact.url!)!)} />
           )}
           <ExportMenu artifactId={artifact.id} slide={slide} />
         </div>

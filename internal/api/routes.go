@@ -282,6 +282,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/projects/web", s.handleListProjectWebInstances)
 	mux.HandleFunc("POST /api/v1/projects/{id}/web/open", s.handleOpenProjectWeb)
 	mux.HandleFunc("POST /api/v1/projects/{id}/web/close", s.handleCloseProjectWeb)
+	mux.HandleFunc("POST /api/v1/projects/{id}/web/ticket", s.handleProjectWebTicket)
 	mux.HandleFunc("/api/v1/projects/{id}/web", s.handleProjectWebRedirect)
 	mux.HandleFunc("/api/v1/projects/{id}/web/", s.handleProjectWebProxy)
 	mux.HandleFunc("GET /api/v1/projects/{id}", s.handleGetProject)

@@ -46,6 +46,7 @@ type Orchestrator struct {
 	delegation           DelegationConfig
 	projectResolver      conclusion.ProjectResolver
 	memoryRefValidator   conclusion.MemoryRefValidator
+	memoryLookup         conclusion.MemoryLookup
 	warmResolver         WarmTargetResolver
 	projectRefResolver   ProjectRefResolver
 	// externalRecoverer recovers interrupted external delegations after a parent
@@ -191,6 +192,10 @@ type Config struct {
 	// anti-hallucination gate. When nil (the default) the gate verifies only
 	// filesystem artifacts and never downgrades on a memory ref.
 	MemoryRefValidator conclusion.MemoryRefValidator
+	// MemoryLookup looks a conclusion's memory_refs up in the knowledge base so
+	// the parent-facing rendering can show whether each exists plus a short
+	// title (D2 follow-up). When nil memory_refs render as a plain list.
+	MemoryLookup conclusion.MemoryLookup
 	// WarmTargetResolver routes delegated tasks to warm per-project ACP instances
 	// (Phase 7.3). When nil (or Delegation.ReuseWarmInstances is false) every task
 	// takes the cold subprocess path, preserving today's behavior.
@@ -289,6 +294,7 @@ func New(cfg Config) (*Orchestrator, error) {
 		delegation:           cfg.Delegation,
 		projectResolver:      cfg.ProjectResolver,
 		memoryRefValidator:   cfg.MemoryRefValidator,
+		memoryLookup:         cfg.MemoryLookup,
 		warmResolver:         cfg.WarmTargetResolver,
 		projectRefResolver:   cfg.ProjectRefResolver,
 		externalRecoverer:    cfg.ExternalDelegationRecoverer,
@@ -547,6 +553,12 @@ func (o *Orchestrator) completeRecoveredDelegation(task *models.Task, res *WarmR
 	task.Status = models.TaskStatusCompleted
 	task.Output = res.Output
 	task.ACPSessionID = res.ChildSessionID
+	task.EffectiveModel = strings.TrimSpace(res.Model)
+	if p := strings.TrimSpace(res.Persona); p != "" {
+		task.EffectivePersona = p
+	} else {
+		task.EffectivePersona = strings.TrimSpace(task.Persona)
+	}
 	task.CompletedAt = &now
 	exit := 0
 	task.ExitCode = &exit
@@ -926,7 +938,14 @@ func (o *Orchestrator) startTask(task *models.Task) {
 		return
 	}
 
+	// Record what the cold run is launched with (item E2). Set before Spawn so a
+	// spawner that resolves the model itself (pando-cli) can refine it, and so no
+	// field is written after the spawner's goroutines start.
+	setColdEffectiveRuntime(task, o.effectiveEngine(task))
+
 	if err := o.manager.Spawn(o.ctx, task); err != nil {
+		task.EffectiveModel = ""
+		task.EffectivePersona = ""
 		task.Status = models.TaskStatusFailed
 		task.Error = err.Error()
 		now := time.Now()
@@ -940,6 +959,34 @@ func (o *Orchestrator) startTask(task *models.Task) {
 		return
 	}
 	o.store.Save(task)
+}
+
+// setColdEffectiveRuntime records the model and persona a cold-spawned task is
+// launched with (item E2): the requested model (passed to the engine CLI) and
+// the orchestrator persona applied to its prompt. ACP agent engines store the
+// agent identifier in Model, not a model id, so no model is recorded for them.
+// Values already set (e.g. by a previous step) are left untouched.
+func setColdEffectiveRuntime(task *models.Task, engine models.Engine) {
+	if task == nil {
+		return
+	}
+	if task.EffectiveModel == "" && !isACPAgentEngine(engine) {
+		task.EffectiveModel = strings.TrimSpace(task.Model)
+	}
+	if task.EffectivePersona == "" {
+		task.EffectivePersona = strings.TrimSpace(task.Persona)
+	}
+}
+
+// isACPAgentEngine reports whether engine is a third-party ACP agent engine,
+// whose task.Model holds the agent identifier rather than a model id.
+func isACPAgentEngine(engine models.Engine) bool {
+	switch engine {
+	case models.EngineACP, models.EngineACPClaudeCode, models.EngineACPCodex, models.EngineACPCustom, models.EngineACPServer:
+		return true
+	default:
+		return false
+	}
 }
 
 // getDependencyLogs retrieves the last N lines from the log files of dependency tasks.
@@ -1254,6 +1301,15 @@ func (o *Orchestrator) Spawn(ctx context.Context, req models.SpawnRequest) (*mod
 	}
 
 	return task, nil
+}
+
+// MemoryLookup returns the configured knowledge-base lookup used to enrich a
+// conclusion's memory_refs for display, or nil when no KB is wired.
+func (o *Orchestrator) MemoryLookup() conclusion.MemoryLookup {
+	if o == nil {
+		return nil
+	}
+	return o.memoryLookup
 }
 
 // GetTask retrieves a task by ID.
@@ -1619,6 +1675,8 @@ func (o *Orchestrator) Relaunch(ctx context.Context, taskID string, opts Relaunc
 	task.CompletedAt = nil
 	task.CurrentTool = ""
 	task.ToolCalls = nil
+	task.EffectiveModel = ""
+	task.EffectivePersona = ""
 
 	logTaskReceived(task)
 

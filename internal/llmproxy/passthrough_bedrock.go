@@ -14,7 +14,7 @@ import (
 // relayBedrock writes a Bedrock InvokeModel response back in Anthropic shape:
 // JSON bodies pass through, event-stream frames become SSE events and Bedrock
 // errors become Anthropic error objects with the matching type.
-func relayBedrock(w http.ResponseWriter, r *http.Request, resp *http.Response) {
+func relayBedrock(w http.ResponseWriter, r *http.Request, resp *http.Response, meter *usageMeter) {
 	if id := resp.Header.Get("X-Amzn-Requestid"); id != "" {
 		w.Header().Set("Request-Id", id)
 	}
@@ -22,16 +22,21 @@ func relayBedrock(w http.ResponseWriter, r *http.Request, resp *http.Response) {
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		status, errType := bedrockErrorType(resp.StatusCode, resp.Header.Get("X-Amzn-Errortype"))
+		meter.setPassthrough(status, "")
 		writeAnthropicErrorType(w, status, errType, bedrockErrorMessage(raw, resp.Status))
 		return
 	}
 
 	if !provider.IsBedrockEventStream(resp) {
+		meter.setPassthrough(resp.StatusCode, "application/json")
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(resp.StatusCode)
-		_, _ = io.Copy(w, resp.Body)
+		raw, _ := io.ReadAll(resp.Body)
+		meter.observe(raw)
+		_, _ = w.Write(raw)
 		return
 	}
+	meter.setPassthrough(resp.StatusCode, "text/event-stream")
 
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -40,6 +45,7 @@ func relayBedrock(w http.ResponseWriter, r *http.Request, resp *http.Response) {
 	flusher, _ := w.(http.Flusher)
 
 	err := provider.DecodeBedrockStream(resp, func(eventType string, data []byte) error {
+		meter.observeEvent(data)
 		if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", eventType, data); err != nil {
 			return err
 		}

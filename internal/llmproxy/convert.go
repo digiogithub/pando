@@ -11,8 +11,8 @@ import (
 // OpenAI request types
 
 type openAIChatMessage struct {
-	Role       string           `json:"role"`
-	Content    interface{}      `json:"content"` // string or array of parts
+	Role       string           `json:"role,omitempty"`
+	Content    interface{}      `json:"content,omitempty"` // string or array of parts
 	ToolCallID string           `json:"tool_call_id,omitempty"`
 	ToolCalls  []openAIToolCall `json:"tool_calls,omitempty"`
 	Name       string           `json:"name,omitempty"`

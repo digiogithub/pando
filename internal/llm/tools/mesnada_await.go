@@ -166,7 +166,7 @@ func (t *MesnadaAwaitTool) Run(ctx context.Context, params ToolCall) (ToolRespon
 		}
 	}
 	if joinSatisfied(policy, len(awaited), reported, req.Quorum) {
-		return awaitAlreadySatisfiedResponse(policy, awaited), nil
+		return awaitAlreadySatisfiedResponse(policy, awaited, awaitMemoryLookup(t.orch)), nil
 	}
 
 	// 4. Register the intent and tell the model to end its turn.
@@ -219,7 +219,7 @@ func joinSatisfied(policy orchestrator.AwaitPolicy, total, reported, quorum int)
 // awaitAlreadySatisfiedResponse builds the immediate response when the await
 // condition is already met, embedding the awaited tasks' conclusions so the model
 // can continue without ending its turn.
-func awaitAlreadySatisfiedResponse(policy orchestrator.AwaitPolicy, awaited []*models.Task) ToolResponse {
+func awaitAlreadySatisfiedResponse(policy orchestrator.AwaitPolicy, awaited []*models.Task, memory conclusion.MemoryLookup) ToolResponse {
 	var b strings.Builder
 	if len(awaited) == 0 {
 		b.WriteString("No outstanding delegated tasks to await — continue with your work.")
@@ -231,7 +231,7 @@ func awaitAlreadySatisfiedResponse(policy orchestrator.AwaitPolicy, awaited []*m
 			continue
 		}
 		b.WriteString("\n")
-		b.WriteString(conclusion.FormatForParent(st, taskResolveOptions(st)))
+		b.WriteString(conclusion.FormatForParent(st, taskResolveOptions(st, memory)))
 		b.WriteString("\n")
 	}
 	b.WriteString("\nContinue with your work — there is nothing left to wait for.")
@@ -240,16 +240,34 @@ func awaitAlreadySatisfiedResponse(policy orchestrator.AwaitPolicy, awaited []*m
 
 // taskResolveOptions builds a *conclusion.ResolveOptions for a task, wiring a
 // filesystem artifact resolver from the task's ProjectPath (falling back to
-// WorkDir). Memory resolver is nil for now.
-// TODO(D2-followup): wire memory_ref resolver from kb store.
-func taskResolveOptions(task *models.Task) *conclusion.ResolveOptions {
+// WorkDir) and, when a KB lookup is available, a memory_ref resolver that
+// shows whether each ref exists plus a short title. A nil lookup keeps the
+// plain memory_refs rendering.
+func taskResolveOptions(task *models.Task, memory conclusion.MemoryLookup) *conclusion.ResolveOptions {
 	baseDir := task.ProjectPath
 	if baseDir == "" {
 		baseDir = task.WorkDir
 	}
 	return &conclusion.ResolveOptions{
 		Artifacts: conclusion.NewFilesystemArtifactResolver(baseDir),
+		Memory:    conclusion.NewMemoryRefResolver(memory),
 	}
+}
+
+// memoryLookupProvider is the optional orchestrator capability that exposes the
+// KB-backed memory_ref lookup. The concrete orchestrator implements it; test
+// fakes need not.
+type memoryLookupProvider interface {
+	MemoryLookup() conclusion.MemoryLookup
+}
+
+// awaitMemoryLookup returns the orchestrator's memory_ref lookup, or nil when
+// the orchestrator does not provide one.
+func awaitMemoryLookup(orch awaitOrchestrator) conclusion.MemoryLookup {
+	if p, ok := orch.(memoryLookupProvider); ok && p != nil {
+		return p.MemoryLookup()
+	}
+	return nil
 }
 
 // awaitRegisteredMessage builds the unambiguous "end your turn" instruction

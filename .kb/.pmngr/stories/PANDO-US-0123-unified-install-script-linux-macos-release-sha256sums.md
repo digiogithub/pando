@@ -2,13 +2,14 @@
 id: PANDO-US-0123
 type: story
 title: Unified install script (Linux + macOS), release SHA256SUMS, Windows installer fixes; docs home links to release binaries
-status: in_review
+status: done
 priority: high
 author: mcp
 labels: [installer, release, docs, pando-docs]
 created: 2026-10-02T13:08:35Z
-updated: 2026-10-02T13:08:35Z
+updated: 2026-12-29T10:39:22Z
 started: 2026-10-02T13:08:35Z
+closed: 2026-12-29T10:39:22Z
 ---
 
 ## Description

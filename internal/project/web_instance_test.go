@@ -201,7 +201,7 @@ func TestDefaultSpawnWebProcessSetsPublicBaseEnv(t *testing.T) {
 		t.Fatalf("read env capture: %v", err)
 	}
 	text := string(data)
-	if !strings.Contains(text, "PANDO_PUBLIC_BASE=/api/v1/projects/proj-123/web") {
+	if !strings.Contains(text, "PANDO_PUBLIC_BASE=/p/proj-123") {
 		t.Fatalf("missing PANDO_PUBLIC_BASE in env: %q", text)
 	}
 	if !strings.Contains(text, "PANDO_CHILD_API_TOKEN=secret-token-value") {

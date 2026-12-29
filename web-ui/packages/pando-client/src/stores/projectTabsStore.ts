@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import api, { isProjectChildMode } from '../services/api'
 import { localBrowserStorage } from '../services/storage'
-import type { Project, ProjectTab, ProjectWebInstance } from '../types'
+import type { Project, ProjectFrameStatus, ProjectTab, ProjectWebInstance } from '../types'
 import {
   registerProjectEventListener,
   useProjectStore,
@@ -51,7 +51,12 @@ interface ProjectTabsStore {
   focusTab: (id: 'main' | string) => void
   setRuntimeState: (
     projectId: string,
-    runtime: { busy?: boolean; childTitle?: string | null },
+    runtime: {
+      busy?: boolean
+      childTitle?: string | null
+      frameStatus?: ProjectFrameStatus
+      frameOrigin?: string
+    },
   ) => void
   reorder: (order: string[]) => void
   restore: () => Promise<void>
@@ -63,6 +68,7 @@ interface ProjectOpenResponse {
   status: 'opened' | 'already_open'
   project_id: string
   web_url?: string
+  frame_origin?: string
   web_port?: number
 }
 
@@ -80,10 +86,6 @@ interface ProjectTabsErrorBody {
 }
 
 const inflightOpens = new Map<string, Promise<ProjectTabActionResult>>()
-
-function projectTabWebURL(projectId: string): string {
-  return `/api/v1/projects/${encodeURIComponent(projectId)}/web/`
-}
 
 function readPersistedState(): PersistedProjectTabsState {
   const raw = localBrowserStorage.getItem(PROJECT_TABS_STORAGE_KEY)
@@ -139,13 +141,17 @@ function baseTab(projectId: string, project: Project | null, existing?: ProjectT
     name: project?.name ?? existing?.name ?? projectId,
     path: project?.path ?? existing?.path ?? '',
     state: existing?.state ?? 'starting',
-    webUrl: existing?.webUrl ?? project?.web_url ?? projectTabWebURL(projectId),
+    // Frame URLs carry single-use tickets: ProjectFrameHost fetches a fresh
+    // one when it has none to use.
+    webUrl: existing?.webUrl ?? project?.web_url,
     webPort: existing?.webPort ?? project?.web_port,
     delegations: existing?.delegations ?? project?.delegations ?? 0,
     openedAt: existing?.openedAt ?? new Date().toISOString(),
     error: existing?.error,
     busy: existing?.busy ?? false,
     childTitle: existing?.childTitle,
+    frameStatus: existing?.frameStatus,
+    frameOrigin: existing?.frameOrigin,
   }
 }
 
@@ -199,7 +205,8 @@ function projectWebInstanceToTab(instance: ProjectWebInstance): ProjectTab {
     name: instance.name,
     path: instance.path,
     state: instance.state,
-    webUrl: instance.web_url ?? projectTabWebURL(instance.project_id),
+    webUrl: instance.web_url,
+    frameOrigin: instance.frame_origin,
     webPort: instance.web_port,
     delegations: instance.delegations ?? 0,
     openedAt: instance.started_at,
@@ -483,6 +490,8 @@ export const useProjectTabsStore = create<ProjectTabsStore>((set, get) => ({
                 runtime.childTitle === undefined
                   ? tab.childTitle
                   : runtime.childTitle || undefined,
+              frameStatus: runtime.frameStatus ?? tab.frameStatus,
+              frameOrigin: runtime.frameOrigin ?? tab.frameOrigin,
             }
           : tab,
       ),

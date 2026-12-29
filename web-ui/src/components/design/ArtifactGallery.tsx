@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import { format } from 'date-fns'
 import type { DesignArtifact } from '@pando/client/stores/designStore'
-import { getBaseURL } from '@pando/client/services/api'
+import { getBaseURL, rebasePreviewURL } from '@pando/client/services/api'
 import api from '@pando/client/services/api'
 import { ExternalLink, LayoutGrid, Monitor, Palette } from '@/components/ui/icons'
 
@@ -82,7 +82,7 @@ function ArtifactCard({ artifact, onOpen }: { artifact: DesignArtifact; onOpen: 
         <div className="design-card-footer">
           <span className="design-card-date">{safeDate(artifact.created_at)}</span>
           {artifact.url && (
-            <a href={artifact.url} target="_blank" rel="noreferrer noopener" title={t('design.openExternal')} className="design-card-external">
+            <a href={rebasePreviewURL(artifact.url)} target="_blank" rel="noreferrer noopener" title={t('design.openExternal')} className="design-card-external">
               <ExternalLink size={11} />
             </a>
           )}

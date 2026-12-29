@@ -39,6 +39,7 @@ type projectWebInstanceResponse struct {
 	Path        string `json:"path"`
 	WebPort     int    `json:"web_port"`
 	WebURL      string `json:"web_url"`
+	FrameOrigin string `json:"frame_origin,omitempty"`
 	PID         int    `json:"pid"`
 	State       string `json:"state"`
 	StartedAt   string `json:"started_at"`
@@ -65,6 +66,8 @@ func toProjectResponse(p project.Project) projectResponse {
 }
 
 // enrichRuntime reconciles the persisted status with the live runtime state.
+// It does not hand out frame URLs: those carry a ticket and are minted only by
+// the open, list-web and ticket endpoints.
 // It marks instances launched by another application as external and corrects a
 // stale "running" status when no live instance is actually serving the path.
 func (s *Server) enrichRuntime(resp *projectResponse, p project.Project) {
@@ -86,7 +89,6 @@ func (s *Server) enrichRuntime(resp *projectResponse, p project.Project) {
 	resp.Delegations = inflight
 	resp.DelegationSpawned = spawned
 	resp.WebState = string(project.WebStateStopped)
-	resp.WebURL = projectWebBrowserURL(p.ID)
 	if inst, ok := mgr.WebInstance(p.ID); ok {
 		resp.WebState = string(inst.State)
 		resp.WebPort = inst.Port
@@ -563,13 +565,20 @@ func (s *Server) handleOpenProjectWeb(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	s.setProjectWebCookie(w, r)
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	out := map[string]interface{}{
 		"status":     status,
 		"project_id": id,
-		"web_url":    projectWebBrowserURL(id),
 		"web_port":   inst.Port,
-	})
+	}
+	// web_url is the absolute frame address with a single-use ticket. It is
+	// absent when the frame listener is down; the WebUI then reports the tab
+	// as unavailable instead of falling back to the parent origin.
+	if origin, webURL, err := s.projectFrameURL(r, id, true); err == nil {
+		out["web_url"] = webURL
+		out["frame_origin"] = origin
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, out)
 }
 
 // handleCloseProjectWeb handles POST /api/v1/projects/{id}/web/close.
@@ -615,10 +624,6 @@ func (s *Server) handleListProjectWebInstances(w http.ResponseWriter, r *http.Re
 		s.writeChildModeUnavailable(w)
 		return
 	}
-	// Restoring tabs after a reload (or a parent restart, which mints a new
-	// token) must refresh the cookie the frames load with.
-	s.setProjectWebCookie(w, r)
-
 	mgr := s.projectManagerAPI()
 	if mgr == nil {
 		writeError(w, http.StatusServiceUnavailable, "project manager not available")
@@ -629,12 +634,15 @@ func (s *Server) handleListProjectWebInstances(w http.ResponseWriter, r *http.Re
 	resp := make([]projectWebInstanceResponse, 0, len(instances))
 	for _, inst := range instances {
 		delegations, _, _ := mgr.DelegationInfo(inst.Project.ID)
+		// Restoring tabs after a reload gets a fresh ticket per frame.
+		frameOrigin, webURL, _ := s.projectFrameURL(r, inst.Project.ID, true)
 		resp = append(resp, projectWebInstanceResponse{
 			ProjectID:   inst.Project.ID,
 			Name:        inst.Project.Name,
 			Path:        inst.Project.Path,
 			WebPort:     inst.Port,
-			WebURL:      projectWebBrowserURL(inst.Project.ID),
+			WebURL:      webURL,
+			FrameOrigin: frameOrigin,
 			PID:         inst.PID,
 			State:       string(inst.State),
 			StartedAt:   inst.StartedAt.UTC().Format(time.RFC3339),
@@ -648,6 +656,7 @@ func (s *Server) handleListProjectWebInstances(w http.ResponseWriter, r *http.Re
 		return resp[i].ProjectID < resp[j].ProjectID
 	})
 
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]interface{}{"instances": resp})
 }
 

@@ -121,7 +121,13 @@
       "reopen": "Arbeitsbereich erneut öffnen",
       "unknownTitle": "Projekt nicht gefunden",
       "unknownDescription": "Dieses Projekt ist in diesem Arbeitsbereich nicht mehr verfügbar.",
-      "backToProjects": "Zurück zu Projekten"
+      "backToProjects": "Zurück zu Projekten",
+      "frameUnreachableTitle": "Projektrahmen nicht erreichbar",
+      "frameUnreachableDescription": "Der Browser konnte {{origin}} nicht laden. Projekt-Tabs werden von dieser separaten Adresse ausgeliefert, damit Projektinhalte Pando nicht skripten können. Wenn Pando ein selbstsigniertes Zertifikat verwendet, öffne die Adresse einmal, akzeptiere das Zertifikat und versuche es erneut.",
+      "frameUnavailableTitle": "Projekt-Tabs sind nicht verfügbar",
+      "frameUnavailableDescription": "Dieser Pando-Server konnte seinen Listener für Projektrahmen nicht starten. Prüfe das Server-Log und versuche es erneut.",
+      "retryFrame": "Erneut versuchen",
+      "openFrameOrigin": "{{origin}} öffnen"
     },
     "view": {
       "loading": "Projekte werden geladen…",

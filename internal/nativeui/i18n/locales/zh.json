@@ -121,7 +121,13 @@
       "reopen": "重新打开工作区",
       "unknownTitle": "未找到项目",
       "unknownDescription": "该项目在当前工作区中已不可用。",
-      "backToProjects": "返回项目列表"
+      "backToProjects": "返回项目列表",
+      "frameUnreachableTitle": "无法访问项目框架",
+      "frameUnreachableDescription": "浏览器无法加载 {{origin}}。项目标签页从这个独立地址提供，以防项目内容操控 Pando。如果 Pando 使用自签名证书，请先打开该地址一次并接受证书，然后重试。",
+      "frameUnavailableTitle": "项目标签页不可用",
+      "frameUnavailableDescription": "此 Pando 服务器无法启动项目框架监听器。请检查服务器日志后重试。",
+      "retryFrame": "重试",
+      "openFrameOrigin": "打开 {{origin}}"
     },
     "view": {
       "loading": "正在加载项目…",

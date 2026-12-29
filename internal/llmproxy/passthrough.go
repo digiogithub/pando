@@ -157,10 +157,15 @@ func (s *LLMProxyServer) forwardAnthropic(w http.ResponseWriter, r *http.Request
 		logging.Debug("llm-proxy passthrough", "upstream", string(up.Kind), "model", up.APIModel, "path", path, "status", resp.StatusCode)
 	}
 
+	meter := meterFrom(r.Context())
+	if path != "/v1/messages" {
+		meter = nil
+	}
 	if up.Kind == provider.AnthropicUpstreamBedrock {
-		relayBedrock(w, r, resp)
+		relayBedrock(w, r, resp, meter)
 		return
 	}
+	meter.setPassthrough(resp.StatusCode, resp.Header.Get("Content-Type"))
 
 	for name, values := range resp.Header {
 		if !forwardResponseHeader(name) {
@@ -181,6 +186,7 @@ func (s *LLMProxyServer) forwardAnthropic(w http.ResponseWriter, r *http.Request
 	for {
 		n, readErr := resp.Body.Read(buf)
 		if n > 0 {
+			meter.observe(buf[:n])
 			if _, werr := w.Write(buf[:n]); werr != nil {
 				return
 			}

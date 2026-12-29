@@ -1,9 +1,9 @@
-# LLM proxy and `pando launch claude`
+# LLM proxy and `pando launch`
 
 Pando can expose every provider you configured (Anthropic, GitHub Copilot,
 OpenAI, Gemini, Vertex AI, Bedrock, OpenRouter, Ollama, llama.cpp,
 OpenAI-compatible gateways...) through one local HTTP endpoint that speaks both
-the OpenAI and the Anthropic APIs.
+the OpenAI (Chat Completions and Responses) and the Anthropic APIs.
 
 ## Launch Claude Code
 
@@ -50,6 +50,63 @@ Claude Code settings files win over the process environment. The launcher warns
 when `~/.claude/settings.json` (or `CLAUDE_CONFIG_DIR`), `.claude/settings.json`
 or `.claude/settings.local.json` set `ANTHROPIC_*`, `CLAUDE_CODE_USE_*` or
 `apiKeyHelper`.
+
+## Launch Codex and opencode
+
+```bash
+pando launch codex --model copilot.gpt-5.2 --yes -- exec "explain this repo"
+pando launch opencode --model ollama.qwen3-coder --yes -- run "explain this repo"
+```
+
+Both share the flags of `launch claude` (`--model`, `--small-model`, `--yes`,
+`--port`, `--reuse`, `--api-key`, `--print-env`, `--debug`) and never touch
+the tools' own config files:
+
+- **Codex** gets a `pando` model provider through `-c` overrides
+  (`model_provider`, `model_providers.pando.base_url=<proxy>/v1`,
+  `wire_api="responses"`, `env_key="PANDO_PROXY_TOKEN"`, `model`,
+  `model_context_window`) and the token in `PANDO_PROXY_TOKEN`. Codex only
+  speaks the Responses API; the proxy serves `POST /v1/responses` (below).
+  Codex warns that it has no metadata for Pando model ids; it then uses its
+  fallback defaults.
+- **opencode** gets `OPENCODE_CONFIG_CONTENT` with a `pando` provider
+  (`@ai-sdk/openai-compatible`, `baseURL` `<proxy>/v1`, the token as
+  `apiKey`, the picked models with context/output limits) and `model` /
+  `small_model` set to `pando/<model id>`. opencode merges it over your config.
+
+`--print-env` prints the variables; for Codex it also prints the `codex -c ...`
+command line to run.
+
+## Responses API (`POST /v1/responses`)
+
+Translated to any Pando provider: `instructions` and developer/system
+messages become the system prompt; user text and images, assistant text,
+`function_call` / `function_call_output` and `custom_tool_call` items become
+the conversation; `function` and `custom` tools are offered (tools inside a
+`namespace` as `<namespace>__<tool>`, mapped back to `name` + `namespace` in
+the output); `reasoning.effort` maps to the provider's effort;
+`max_output_tokens` and `tool_choice: "none"` are honoured. Streaming emits
+`response.created`, `response.output_item.added/done`,
+`response.output_text.delta/done`, `response.function_call_arguments.delta/done`
+and `response.completed` with usage (`response.failed` on errors). Reasoning
+items, hosted tools (`web_search`, `file_search`...) and server-side state
+(`store`, `previous_response_id`) are not supported.
+
+## Usage and cost
+
+Every model request the proxy serves (`/v1/messages`, `/v1/chat/completions`,
+`/v1/responses`, native or translated) is appended to
+`$XDG_CONFIG_HOME/pando/llm-proxy/usage.jsonl` (`~/.config/pando/...`, 8 MB
+then rotated to `.1`) with model, provider, route, status, input/output/cache
+tokens as the upstream reported them, Claude Code's request class and session
+id, duration and a cost estimated from Pando's model prices (list prices, so
+also for subscription providers such as Copilot; 0 when unknown).
+
+```bash
+pando llm-proxy usage              # last 30 days, per model
+pando llm-proxy usage --since 7d
+pando llm-proxy usage --since 2026-12-01 --json
+```
 
 ## Native passthrough vs translation
 

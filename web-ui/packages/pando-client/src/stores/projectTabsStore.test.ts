@@ -22,7 +22,7 @@ function makeTab(projectId: string, overrides: Partial<ProjectTab> = {}): Projec
     name: overrides.name ?? projectId,
     path: overrides.path ?? `/workspace/${projectId}`,
     state: overrides.state ?? 'running',
-    webUrl: overrides.webUrl ?? `/api/v1/projects/${projectId}/web/`,
+    webUrl: overrides.webUrl ?? `https://127.0.0.1:41234/p/${projectId}/?ticket=t-${projectId}`,
     webPort: overrides.webPort ?? 4100,
     delegations: overrides.delegations ?? 0,
     openedAt: overrides.openedAt ?? '2026-10-01T20:00:00Z',
@@ -60,7 +60,7 @@ describe('projectTabsStore', () => {
     const post = vi.spyOn(api, 'post').mockResolvedValue({
       status: 'opened',
       project_id: 'proj-1',
-      web_url: '/api/v1/projects/proj-1/web/',
+      web_url: 'https://127.0.0.1:41234/p/proj-1/?ticket=t1',
       web_port: 4310,
     })
 
@@ -76,7 +76,7 @@ describe('projectTabsStore', () => {
         projectId: 'proj-1',
         name: 'Project One',
         state: 'running',
-        webUrl: '/api/v1/projects/proj-1/web/',
+        webUrl: 'https://127.0.0.1:41234/p/proj-1/?ticket=t1',
         webPort: 4310,
       }),
     ])
@@ -87,7 +87,7 @@ describe('projectTabsStore', () => {
     vi.spyOn(api, 'post').mockResolvedValue({
       status: 'already_open',
       project_id: 'proj-1',
-      web_url: '/api/v1/projects/proj-1/web/',
+      web_url: 'https://127.0.0.1:41234/p/proj-1/?ticket=t1',
       web_port: 4310,
     })
 
@@ -111,7 +111,7 @@ describe('projectTabsStore', () => {
         return {
           status: 'opened',
           project_id: 'proj-1',
-          web_url: '/api/v1/projects/proj-1/web/',
+          web_url: 'https://127.0.0.1:41234/p/proj-1/?ticket=t1',
           web_port: 4310,
         }
       }
@@ -252,7 +252,7 @@ describe('projectTabsStore', () => {
     resolveOpen({
       status: 'opened',
       project_id: 'proj-1',
-      web_url: '/api/v1/projects/proj-1/web/',
+      web_url: 'https://127.0.0.1:41234/p/proj-1/?ticket=t1',
       web_port: 4310,
     })
 
@@ -380,7 +380,7 @@ describe('projectTabsStore', () => {
   })
 
   it('stays inert in project child mode', async () => {
-    setBaseURL('/api/v1/projects/proj-1/web')
+    setBaseURL('/p/proj-1')
     const get = vi.spyOn(api, 'get')
     const post = vi.spyOn(api, 'post')
 

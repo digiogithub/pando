@@ -118,8 +118,11 @@ type delegationSupervisor struct {
 	// it can stream them. Optional: nil, or no handler taking the session, falls
 	// back to agent.Resume (events reach UIs through the broker only).
 	resumers *agent.ResumeRegistry
-	opts     delegationSupervisorOptions
-	ctx      context.Context
+	// memoryLookup enriches conclusions' memory_refs (D2 follow-up); nil when
+	// no KB is wired, which keeps the plain rendering.
+	memoryLookup conclusion.MemoryLookup
+	opts         delegationSupervisorOptions
+	ctx          context.Context
 
 	mu      sync.Mutex
 	seen    map[string]struct{}      // dedupe keys (CorrelationID, or task.ID fallback) already handled
@@ -145,6 +148,7 @@ func newDelegationSupervisor(orch *mesnadaOrch.Orchestrator, ag delegationAgent,
 		s.orch = orch
 		s.awaits = orch
 		s.events = orch
+		s.memoryLookup = orch.MemoryLookup()
 	}
 	return s
 }
@@ -327,7 +331,7 @@ func (s *delegationSupervisor) injectLive(task *models.Task, key string) bool {
 			"task", task.ID, "parentSession", task.ParentSessionID)
 		return false
 	}
-	content := conclusion.FormatForParent(task, supervisorResolveOptions(task))
+	content := conclusion.FormatForParent(task, supervisorResolveOptions(task, s.memoryLookup))
 	if err := s.agent.InjectConclusion(task.ParentSessionID, content); err != nil {
 		if errors.Is(err, agent.ErrSessionNotBusy) {
 			// Race: the session ended between the busy check and injection. Leave the
@@ -548,14 +552,16 @@ func (s *delegationSupervisor) hasOutstandingSiblings(parentSession string) bool
 // safe to call from both the dispatch goroutine (immediate flush) and a timer
 // goroutine.
 func (s *delegationSupervisor) flush(parentSession string) {
-	s.flushWith(parentSession, buildResurrectionContent)
+	s.flushWith(parentSession, func(tasks []*models.Task) string {
+		return buildResurrectionContent(tasks, s.memoryLookup)
+	})
 }
 
 // flushAwait flushes the batch for a session whose await intent resolved, framing
 // the resurrection as an await wake (satisfied vs timed out).
 func (s *delegationSupervisor) flushAwait(parentSession string, satisfied bool) {
 	s.flushWith(parentSession, func(tasks []*models.Task) string {
-		return buildAwaitResurrectionContent(tasks, satisfied)
+		return buildAwaitResurrectionContent(tasks, satisfied, s.memoryLookup)
 	})
 }
 
@@ -654,13 +660,13 @@ func dedupeKey(task *models.Task) string {
 // buildResurrectionContent frames the combined conclusions as the opening turn of
 // a resurrected run: a short system preamble plus each task's FormatForParent
 // rendering, joined by blank lines.
-func buildResurrectionContent(tasks []*models.Task) string {
+func buildResurrectionContent(tasks []*models.Task, memory conclusion.MemoryLookup) string {
 	var b strings.Builder
 	b.WriteString("You are resuming because the following delegated task(s) reported their results. ")
 	b.WriteString("Continue, spawn more work, or finish.\n")
 	for _, t := range tasks {
 		b.WriteString("\n")
-		b.WriteString(conclusion.FormatForParent(t, supervisorResolveOptions(t)))
+		b.WriteString(conclusion.FormatForParent(t, supervisorResolveOptions(t, memory)))
 		b.WriteString("\n")
 	}
 	return b.String()
@@ -669,7 +675,7 @@ func buildResurrectionContent(tasks []*models.Task) string {
 // buildAwaitResurrectionContent frames a resurrection that was triggered by a
 // satisfied (or timed-out) await intent the model registered via mesnada_await, so
 // the model knows it woke because the wait it requested resolved.
-func buildAwaitResurrectionContent(tasks []*models.Task, satisfied bool) string {
+func buildAwaitResurrectionContent(tasks []*models.Task, satisfied bool, memory conclusion.MemoryLookup) string {
 	var b strings.Builder
 	if satisfied {
 		b.WriteString("You are resuming because the wait you registered (mesnada_await) has been satisfied. ")
@@ -679,7 +685,7 @@ func buildAwaitResurrectionContent(tasks []*models.Task, satisfied bool) string 
 	b.WriteString("The delegated task results so far:\n")
 	for _, t := range tasks {
 		b.WriteString("\n")
-		b.WriteString(conclusion.FormatForParent(t, supervisorResolveOptions(t)))
+		b.WriteString(conclusion.FormatForParent(t, supervisorResolveOptions(t, memory)))
 		b.WriteString("\n")
 	}
 	return b.String()
@@ -687,9 +693,10 @@ func buildAwaitResurrectionContent(tasks []*models.Task, satisfied bool) string 
 
 // supervisorResolveOptions builds a *conclusion.ResolveOptions for a task,
 // wiring a filesystem artifact resolver from the task's ProjectPath (falling
-// back to WorkDir). Memory resolver is nil for now.
-// TODO(D2-followup): wire memory_ref resolver from kb store.
-func supervisorResolveOptions(task *models.Task) *conclusion.ResolveOptions {
+// back to WorkDir) and, when a KB lookup is available, a memory_ref resolver
+// that shows whether each ref exists plus a short title. A nil lookup keeps
+// the plain memory_refs rendering.
+func supervisorResolveOptions(task *models.Task, memory conclusion.MemoryLookup) *conclusion.ResolveOptions {
 	if task == nil {
 		return nil
 	}
@@ -699,5 +706,6 @@ func supervisorResolveOptions(task *models.Task) *conclusion.ResolveOptions {
 	}
 	return &conclusion.ResolveOptions{
 		Artifacts: conclusion.NewFilesystemArtifactResolver(baseDir),
+		Memory:    conclusion.NewMemoryRefResolver(memory),
 	}
 }

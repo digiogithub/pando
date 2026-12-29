@@ -584,7 +584,7 @@ func (p *orchestratorPage) refreshTableRows() {
 			task.ID,
 			p.statusText(task.Status),
 			fallbackString(string(task.Engine), "-"),
-			fallbackString(task.Model, "-"),
+			fallbackString(task.DisplayModel(), "-"),
 			truncatePrompt(task.Prompt, orchestratorPromptMaxLen),
 		})
 	}
@@ -624,7 +624,7 @@ func (p *orchestratorPage) setTasks(tasks []*mesnadaModels.Task, selectedID stri
 			ID:     task.ID,
 			Status: string(task.Status),
 			Engine: string(task.Engine),
-			Model:  fallbackString(task.Model, "-"),
+			Model:  fallbackString(task.DisplayModel(), "-"),
 			Prompt: truncatePrompt(task.Prompt, orchestratorPromptMaxLen),
 			Output: taskOutput(task),
 		}
@@ -699,12 +699,12 @@ func (p *orchestratorPage) buildDetailContent() string {
 	statusLabel := p.statusCell(task.Status)
 	engineModel := fmt.Sprintf("Engine: %s  Model: %s",
 		fallbackString(string(task.Engine), "-"),
-		fallbackString(task.Model, "-"),
+		runtimeLabel(task.DisplayModel(), task.Model, "-"),
 	)
 	// Persona is only set for delegated/persona-scoped runs, so surface it inline
 	// next to the model only when present rather than as a mostly-empty field.
-	if persona := strings.TrimSpace(task.Persona); persona != "" {
-		engineModel += "  Persona: " + persona
+	if persona := task.DisplayPersona(); persona != "" {
+		engineModel += "  Persona: " + runtimeLabel(persona, task.Persona, "")
 	}
 	lines := []string{
 		fmt.Sprintf("Task: %s  %s", task.ID, statusLabel),
@@ -1068,3 +1068,18 @@ func fallbackString(value, fallback string) string {
 
 var _ layout.Sizeable = (*orchestratorPage)(nil)
 var _ layout.Bindings = (*orchestratorPage)(nil)
+
+// runtimeLabel renders the value a delegated task actually ran with, noting the
+// requested value when it differs (e.g. "anthropic.claude-x (requested claude-x)").
+// fallback is returned when shown is empty.
+func runtimeLabel(shown, requested, fallback string) string {
+	shown = strings.TrimSpace(shown)
+	requested = strings.TrimSpace(requested)
+	if shown == "" {
+		return fallback
+	}
+	if requested != "" && requested != shown {
+		return shown + " (requested " + requested + ")"
+	}
+	return shown
+}

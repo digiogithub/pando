@@ -31,10 +31,9 @@ func newProjectsWebHTTPServer(t *testing.T, s *Server) *httptest.Server {
 func newProjectsWebServer(t *testing.T, lookup func(string) (string, string, http.RoundTripper, bool)) (*Server, *httptest.Server) {
 	t.Helper()
 	s := &Server{
-		token:                  "parent-token",
-		projectWebCookieSecret: "cookie-secret",
-		config:                 ServerConfig{Host: "127.0.0.1", Port: 8765, StartupMode: "serve"},
-		projectWebProxyLookup:  lookup,
+		token:                 "parent-token",
+		config:                ServerConfig{Host: "127.0.0.1", Port: 8765, StartupMode: "serve"},
+		projectWebProxyLookup: lookup,
 	}
 	return s, newProjectsWebHTTPServer(t, s)
 }
@@ -418,7 +417,7 @@ func TestProjectsWebPrefixedIndexInjectsBeforeBootstrapAndRewritesBase(t *testin
 	s := &Server{
 		config: ServerConfig{
 			UIBaseURL:      "https://127.0.0.1:8765",
-			PublicBasePath: "/api/v1/projects/p1/web",
+			PublicBasePath: "/p/p1",
 		},
 		staticFS: fakeStaticFS{files: map[string]string{
 			"index.html": `<!doctype html><html><head><meta charset="utf-8" /><base href="/" /><script>bootstrap()</script></head><body></body></html>`,
@@ -434,11 +433,11 @@ func TestProjectsWebPrefixedIndexInjectsBeforeBootstrapAndRewritesBase(t *testin
 	if strings.Contains(body, `<base href="/" />`) {
 		t.Fatalf("base href was not rewritten: %q", body)
 	}
-	if !strings.Contains(body, `<base href="/api/v1/projects/p1/web/" />`) {
+	if !strings.Contains(body, `<base href="/p/p1/" />`) {
 		t.Fatalf("rewritten base href missing: %q", body)
 	}
 
-	injected := `<script>window.__PANDO_API_BASE__="/api/v1/projects/p1/web";window.__PANDO_ROUTER_BASENAME__="/api/v1/projects/p1/web";</script>`
+	injected := `<script>window.__PANDO_API_BASE__="/p/p1";window.__PANDO_ROUTER_BASENAME__="/p/p1";</script>`
 	headIdx := strings.Index(body, "<head>")
 	injectIdx := strings.Index(body, injected)
 	metaIdx := strings.Index(body, `<meta charset="utf-8" />`)
@@ -453,7 +452,7 @@ func TestProjectsWebPrefixedIndexInjectsBeforeBootstrapAndRewritesBase(t *testin
 
 func TestProjectsWebPrefixedIndexSkipsCompressedVariant(t *testing.T) {
 	s := &Server{
-		config: ServerConfig{PublicBasePath: "/api/v1/projects/p1/web"},
+		config: ServerConfig{PublicBasePath: "/p/p1"},
 		staticFS: fakeStaticFS{files: map[string]string{
 			"index.html":    `<!doctype html><html><head><base href="/" /></head><body>plain</body></html>`,
 			"index.html.br": "compressed",
@@ -489,7 +488,7 @@ func TestProjectsWebMainIndexInjectsAfterHead(t *testing.T) {
 }
 
 func TestProjectsWebHealthReportsPublicBasePath(t *testing.T) {
-	s := &Server{config: ServerConfig{PublicBasePath: "/api/v1/projects/p1/web"}}
+	s := &Server{config: ServerConfig{PublicBasePath: "/p/p1"}}
 	rec := httptest.NewRecorder()
 	s.handleHealth(rec, httptest.NewRequest(http.MethodGet, "/health", nil))
 	if rec.Code != http.StatusOK {
@@ -500,8 +499,8 @@ func TestProjectsWebHealthReportsPublicBasePath(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
 		t.Fatalf("Unmarshal: %v", err)
 	}
-	if payload.PublicBasePath != "/api/v1/projects/p1/web" {
-		t.Fatalf("public_base_path = %q, want %q", payload.PublicBasePath, "/api/v1/projects/p1/web")
+	if payload.PublicBasePath != "/p/p1" {
+		t.Fatalf("public_base_path = %q, want %q", payload.PublicBasePath, "/p/p1")
 	}
 }
 
@@ -512,189 +511,6 @@ func readAllString(t *testing.T, r io.Reader) string {
 		t.Fatalf("ReadAll: %v", err)
 	}
 	return string(data)
-}
-
-func TestProjectsWebProxyAcceptsCookieAndNeverForwardsIt(t *testing.T) {
-	var sawCookie, sawOther, sawToken string
-	child := newChildTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if c, err := r.Cookie(projectWebCookieName); err == nil {
-			sawCookie = c.Value
-		}
-		if c, err := r.Cookie("other"); err == nil {
-			sawOther = c.Value
-		}
-		sawToken = r.Header.Get("X-Pando-Token")
-		w.WriteHeader(http.StatusOK)
-	}))
-
-	_, parent := newProjectsWebServer(t, func(projectID string) (string, string, http.RoundTripper, bool) {
-		return child.URL, "child-token", child.Client().Transport, projectID == "p1"
-	})
-
-	req, err := http.NewRequest(http.MethodGet, parent.URL+"/api/v1/projects/p1/web/assets/app.js", nil)
-	if err != nil {
-		t.Fatalf("NewRequest: %v", err)
-	}
-	req.AddCookie(&http.Cookie{Name: projectWebCookieName, Value: "cookie-secret"})
-	req.AddCookie(&http.Cookie{Name: "other", Value: "kept"})
-	resp, err := parent.Client().Do(req)
-	if err != nil {
-		t.Fatalf("Do: %v", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d, want 200", resp.StatusCode)
-	}
-	if sawCookie != "" {
-		t.Fatalf("child saw the proxy cookie %q", sawCookie)
-	}
-	if sawOther != "kept" {
-		t.Fatalf("child saw other cookie %q, want kept", sawOther)
-	}
-	if sawToken != "child-token" {
-		t.Fatalf("child token = %q, want child-token", sawToken)
-	}
-}
-
-func TestProjectsWebCookieIsScopedToProxyPaths(t *testing.T) {
-	_, parent := newProjectsWebServer(t, func(string) (string, string, http.RoundTripper, bool) {
-		return "", "", nil, false
-	})
-
-	cases := []struct {
-		name, method, path, cookie string
-		wantUnauthorized           bool
-	}{
-		{"proxy path, valid cookie", http.MethodGet, "/api/v1/projects/p1/web/", "cookie-secret", false},
-		{"proxy path, wrong cookie", http.MethodGet, "/api/v1/projects/p1/web/", "nope", true},
-		{"proxy path, no cookie", http.MethodGet, "/api/v1/projects/p1/web/", "", true},
-		{"open control endpoint", http.MethodPost, "/api/v1/projects/p1/web/open", "cookie-secret", true},
-		{"close control endpoint", http.MethodPost, "/api/v1/projects/p1/web/close", "cookie-secret", true},
-		{"project resource", http.MethodGet, "/api/v1/projects/p1", "cookie-secret", true},
-		{"web instance list", http.MethodGet, "/api/v1/projects/web", "cookie-secret", true},
-		{"unrelated api", http.MethodGet, "/api/v1/sessions", "cookie-secret", true},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			req, err := http.NewRequest(tc.method, parent.URL+tc.path, nil)
-			if err != nil {
-				t.Fatalf("NewRequest: %v", err)
-			}
-			if tc.cookie != "" {
-				req.AddCookie(&http.Cookie{Name: projectWebCookieName, Value: tc.cookie})
-			}
-			resp, err := parent.Client().Do(req)
-			if err != nil {
-				t.Fatalf("Do: %v", err)
-			}
-			defer resp.Body.Close()
-			if got := resp.StatusCode == http.StatusUnauthorized; got != tc.wantUnauthorized {
-				t.Fatalf("status = %d, unauthorized = %v, want %v", resp.StatusCode, got, tc.wantUnauthorized)
-			}
-		})
-	}
-}
-
-func TestSetProjectWebCookieAttributes(t *testing.T) {
-	s := &Server{token: "parent-token", projectWebCookieSecret: "cookie-secret"}
-	rec := httptest.NewRecorder()
-	s.setProjectWebCookie(rec, httptest.NewRequest(http.MethodGet, "https://localhost/api/v1/projects/web", nil))
-
-	cookies := rec.Result().Cookies()
-	if len(cookies) != 1 {
-		t.Fatalf("cookies = %d, want 1", len(cookies))
-	}
-	c := cookies[0]
-	if c.Name != projectWebCookieName || c.Value != "cookie-secret" {
-		t.Fatalf("cookie = %s=%s", c.Name, c.Value)
-	}
-	if !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteStrictMode || c.Path != projectWebCookiePath {
-		t.Fatalf("attributes: HttpOnly=%v Secure=%v SameSite=%v Path=%q", c.HttpOnly, c.Secure, c.SameSite, c.Path)
-	}
-}
-
-func TestProjectsWebCookieValueIsNotTheAPIToken(t *testing.T) {
-	s, _ := newProjectsWebServer(t, nil)
-	s.projectWebCookieSecret = "cookie-secret"
-	rec := httptest.NewRecorder()
-	s.setProjectWebCookie(rec, httptest.NewRequest(http.MethodGet, "https://localhost/api/v1/projects/web", nil))
-	if got := rec.Result().Cookies()[0].Value; got == s.token {
-		t.Fatal("proxy cookie carries the API token")
-	}
-	// The API token itself is not a valid cookie value.
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/projects/p1/web/", nil)
-	req.AddCookie(&http.Cookie{Name: projectWebCookieName, Value: s.token})
-	if s.hasValidProjectWebCookie(req) {
-		t.Fatal("API token accepted as the proxy cookie")
-	}
-}
-
-func TestProjectsWebCookieOnlyRequestsNeedSameOrigin(t *testing.T) {
-	var hits atomic.Int32
-	child := newChildTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hits.Add(1)
-		w.WriteHeader(http.StatusOK)
-	}))
-	_, parent := newProjectsWebServer(t, func(string) (string, string, http.RoundTripper, bool) {
-		return child.URL, "child-token", child.Client().Transport, true
-	})
-	host := strings.TrimPrefix(parent.URL, "http://")
-
-	cases := []struct {
-		name, method string
-		headers      map[string]string
-		wantStatus   int
-	}{
-		{"GET no proof", http.MethodGet, nil, http.StatusOK},
-		{"HEAD no proof", http.MethodHead, nil, http.StatusOK},
-		{"POST no proof", http.MethodPost, nil, http.StatusForbidden},
-		{"POST same-origin fetch metadata", http.MethodPost, map[string]string{"Sec-Fetch-Site": "same-origin"}, http.StatusOK},
-		{"POST same-site fetch metadata", http.MethodPost, map[string]string{"Sec-Fetch-Site": "same-site"}, http.StatusForbidden},
-		{"POST cross-site fetch metadata", http.MethodPost, map[string]string{"Sec-Fetch-Site": "cross-site", "Origin": "http://" + host}, http.StatusForbidden},
-		{"POST same Origin", http.MethodPost, map[string]string{"Origin": "http://" + host}, http.StatusOK},
-		{"POST other port Origin", http.MethodPost, map[string]string{"Origin": "http://127.0.0.1:1"}, http.StatusForbidden},
-		{"DELETE other scheme Origin", http.MethodDelete, map[string]string{"Origin": "https://" + host}, http.StatusForbidden},
-		{"WS upgrade no proof", http.MethodGet, map[string]string{"Upgrade": "websocket", "Connection": "Upgrade"}, http.StatusForbidden},
-		{"WS upgrade cross-origin", http.MethodGet, map[string]string{"Upgrade": "websocket", "Connection": "Upgrade", "Origin": "http://evil.example"}, http.StatusForbidden},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			req, err := http.NewRequest(tc.method, parent.URL+"/api/v1/projects/p1/web/api/v1/x", nil)
-			if err != nil {
-				t.Fatalf("NewRequest: %v", err)
-			}
-			req.AddCookie(&http.Cookie{Name: projectWebCookieName, Value: "cookie-secret"})
-			for k, v := range tc.headers {
-				req.Header.Set(k, v)
-			}
-			resp, err := parent.Client().Do(req)
-			if err != nil {
-				t.Fatalf("Do: %v", err)
-			}
-			defer resp.Body.Close()
-			if resp.StatusCode != tc.wantStatus {
-				t.Fatalf("status = %d, want %d", resp.StatusCode, tc.wantStatus)
-			}
-			if tc.wantStatus == http.StatusForbidden {
-				if body := readAllString(t, resp.Body); !strings.Contains(body, "cross_origin_forbidden") {
-					t.Fatalf("body = %q, want cross_origin_forbidden", body)
-				}
-			}
-		})
-	}
-
-	// A valid header token is unaffected by the origin rule.
-	req, _ := http.NewRequest(http.MethodPost, parent.URL+"/api/v1/projects/p1/web/api/v1/x", nil)
-	req.Header.Set("X-Pando-Token", "parent-token")
-	resp, err := parent.Client().Do(req)
-	if err != nil {
-		t.Fatalf("Do: %v", err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("header-token POST status = %d, want 200", resp.StatusCode)
-	}
 }
 
 func TestProjectsWebProxyAnswersTokenExchangeItself(t *testing.T) {
@@ -724,7 +540,9 @@ func TestProjectsWebProxyAnswersTokenExchangeItself(t *testing.T) {
 	}
 }
 
-func TestProjectsWebProxyRefusesPreview(t *testing.T) {
+// TestProjectsWebProxyRefusesPreviewOnParentOrigin: previews are served on the
+// frame origin only (see TestProjectFrameServesPreview).
+func TestProjectsWebProxyRefusesPreviewOnParentOrigin(t *testing.T) {
 	var hits atomic.Int32
 	child := newChildTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
@@ -741,7 +559,7 @@ func TestProjectsWebProxyRefusesPreview(t *testing.T) {
 		}
 		body := readAllString(t, resp.Body)
 		resp.Body.Close()
-		if resp.StatusCode != http.StatusForbidden || !strings.Contains(body, "not_available_in_project_tab") {
+		if resp.StatusCode != http.StatusForbidden || !strings.Contains(body, "preview_requires_frame_origin") {
 			t.Fatalf("%s = %d %q", path, resp.StatusCode, body)
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -207,7 +208,7 @@ func TestOpenProjectWebHandler(t *testing.T) {
 				},
 			},
 			wantCode:     http.StatusOK,
-			wantContains: []string{`"status":"opened"`, `"project_id":"p1"`, `"web_url":"/api/v1/projects/p1/web/"`, `"web_port":4310`},
+			wantContains: []string{`"status":"opened"`, `"project_id":"p1"`, `"web_url":"http://example.com:`, `/p/p1/?ticket=`, `"frame_origin":"http://example.com:`, `"web_port":4310`},
 		},
 		{
 			name:     "already open",
@@ -293,6 +294,7 @@ func TestOpenProjectWebHandler(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newProjectHandlerServer(tc.projects, tc.manager)
+			startTestFrames(t, s)
 			req := httptest.NewRequest(http.MethodPost, "/api/v1/projects/p1/web/open", nil)
 			req.SetPathValue("id", "p1")
 			rec := httptest.NewRecorder()
@@ -371,6 +373,7 @@ func TestListProjectWebInstancesHandler(t *testing.T) {
 		},
 	})
 
+	port := startTestFrames(t, s)
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/projects/web", nil)
 	rec := httptest.NewRecorder()
 	s.handleListProjectWebInstances(rec, req)
@@ -389,8 +392,15 @@ func TestListProjectWebInstancesHandler(t *testing.T) {
 		t.Fatalf("instances len = %d, want 2", len(payload.Instances))
 	}
 	first := payload.Instances[0]
-	if first.ProjectID != "p1" || first.WebURL != "/api/v1/projects/p1/web/" || first.State != "running" {
+	wantPrefix := fmt.Sprintf("http://example.com:%d/p/p1/?ticket=", port)
+	if first.ProjectID != "p1" || !strings.HasPrefix(first.WebURL, wantPrefix) || first.State != "running" {
 		t.Fatalf("unexpected first instance: %+v", first)
+	}
+	if first.FrameOrigin != fmt.Sprintf("http://example.com:%d", port) {
+		t.Fatalf("frame_origin = %q", first.FrameOrigin)
+	}
+	if second := payload.Instances[1]; second.WebURL == first.WebURL || !strings.Contains(second.WebURL, "/p/p2/?ticket=") {
+		t.Fatalf("each instance needs its own ticket: %q / %q", first.WebURL, second.WebURL)
 	}
 	if first.StartedAt != "2026-10-01T20:00:00Z" {
 		t.Fatalf("started_at = %q, want 2026-10-01T20:00:00Z", first.StartedAt)
@@ -431,8 +441,9 @@ func TestEnrichRuntimeAddsWebFields(t *testing.T) {
 	if resp.WebPort != 4310 {
 		t.Fatalf("web_port = %d, want 4310", resp.WebPort)
 	}
-	if resp.WebURL != "/api/v1/projects/p1/web/" {
-		t.Fatalf("web_url = %q, want /api/v1/projects/p1/web/", resp.WebURL)
+	// Project rows never carry a frame URL: tickets are minted on demand.
+	if resp.WebURL != "" {
+		t.Fatalf("web_url = %q, want empty", resp.WebURL)
 	}
 	if resp.Delegations != 4 || !resp.DelegationSpawned {
 		t.Fatalf("delegation fields = (%d, %v), want (4, true)", resp.Delegations, resp.DelegationSpawned)

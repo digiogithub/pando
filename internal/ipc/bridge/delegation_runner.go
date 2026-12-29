@@ -186,6 +186,12 @@ func (r *agentDelegationRunner) RunDelegation(ctx context.Context, params protoc
 		SessionID:  sess.ID,
 		Output:     result.Message.Content().String(),
 		StopReason: "end_turn",
+		// Report what the delegated session ran with (item E2): the model that
+		// produced the final assistant message, and the requested persona or
+		// else the target's manually active persona. A persona auto-selected
+		// per prompt is not reported (it is not recorded on the session).
+		Model:   string(result.Message.Model),
+		Persona: delegationEffectivePersona(params),
 	}
 
 	// Retain the result so a caller that restarted after this run can recover it
@@ -254,11 +260,23 @@ func (r *agentDelegationRunner) DelegationStatus(correlationID string) protocol.
 				SessionID:  e.result.SessionID,
 				Output:     e.result.Output,
 				StopReason: e.result.StopReason,
+				Model:      e.result.Model,
+				Persona:    e.result.Persona,
 			}
 		}
 		delete(r.results, correlationID) // expired
 	}
 	return protocol.DelegationStatusResult{State: protocol.DelegationStateUnknown}
+}
+
+// delegationEffectivePersona returns the persona a delegated run used: the
+// requested per-session persona when set, else the target's manually active
+// persona (empty when none, e.g. auto-selection).
+func delegationEffectivePersona(params protocol.DelegationRunParams) string {
+	if p := strings.TrimSpace(params.Persona); p != "" {
+		return p
+	}
+	return agent.GetActivePersona()
 }
 
 // delegationSessionOverrides builds the per-session LLM override for a delegated

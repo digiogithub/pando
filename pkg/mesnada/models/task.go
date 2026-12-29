@@ -2,6 +2,7 @@
 package models
 
 import (
+	"strings"
 	"time"
 )
 
@@ -80,6 +81,30 @@ func IsWarmEligibleEngine(e Engine) bool {
 	}
 }
 
+// DisplayModel returns the model the task ran with when known
+// (EffectiveModel), else the requested Model. Empty when neither is set.
+func (t *Task) DisplayModel() string {
+	if t == nil {
+		return ""
+	}
+	if m := strings.TrimSpace(t.EffectiveModel); m != "" {
+		return m
+	}
+	return strings.TrimSpace(t.Model)
+}
+
+// DisplayPersona returns the persona the task ran with when known
+// (EffectivePersona), else the requested Persona. Empty when neither is set.
+func (t *Task) DisplayPersona() string {
+	if t == nil {
+		return ""
+	}
+	if p := strings.TrimSpace(t.EffectivePersona); p != "" {
+		return p
+	}
+	return strings.TrimSpace(t.Persona)
+}
+
 // TaskProgress represents the progress of a task.
 type TaskProgress struct {
 	Percentage  int       `json:"percentage"`
@@ -129,6 +154,14 @@ type Task struct {
 	MCPConfig string   `json:"mcp_config,omitempty"`
 	ExtraArgs []string `json:"extra_args,omitempty"`
 	Persona   string   `json:"persona,omitempty"`
+	// EffectiveModel / EffectivePersona record the model and persona the
+	// delegated session actually ran with, as reported by the path that ran it
+	// (resolved pando-cli model, warm child session state, IPC peer result),
+	// which can differ from the requested Model/Persona (e.g. a blank request
+	// resolved to the child's default). Empty when unknown. Read-only display
+	// data for the delegation panels (item E2).
+	EffectiveModel   string `json:"effective_model,omitempty"`
+	EffectivePersona string `json:"effective_persona,omitempty"`
 	// ACP-specific fields
 	ACPSessionID string      `json:"acp_session_id,omitempty"`
 	ACPMode      string      `json:"acp_mode,omitempty"`

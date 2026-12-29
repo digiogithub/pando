@@ -172,6 +172,8 @@ func (s *PandoCLISpawner) buildArgs(task *models.Task) (args []string, prompt st
 	}
 	if modelArg != "" {
 		args = append(args, "-m", modelArg)
+		// Record the resolved model the child runs with (item E2).
+		task.EffectiveModel = modelArg
 	}
 
 	// Extra args forwarded from the task.

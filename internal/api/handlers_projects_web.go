@@ -1,74 +1,22 @@
 package api
 
 import (
+	"bytes"
 	"context"
-	"crypto/subtle"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
-// projectWebCookieName is the cookie that authenticates browser-initiated
-// loads of a project's WebUI through the proxy: the iframe navigation and the
-// scripts, styles and images it pulls cannot carry the X-Pando-Token header.
-// It holds a random secret minted at server start (never the API token), is
-// HttpOnly and SameSite=Strict, is scoped to projectWebCookiePath, and is
-// honoured only on proxy paths (see isProjectWebCookiePath); it is never
-// forwarded to the child. Requests it alone authenticates must also pass
-// cookieRequestAllowed.
-const (
-	projectWebCookieName = "pando_project_web"
-	projectWebCookiePath = "/api/v1/projects/"
-)
-
-// setProjectWebCookie issues the proxy cookie. It is called by the endpoints
-// the WebUI uses right before showing project frames (open and list).
-func (s *Server) setProjectWebCookie(w http.ResponseWriter, r *http.Request) {
-	http.SetCookie(w, &http.Cookie{
-		Name:     projectWebCookieName,
-		Value:    s.projectWebCookieSecret,
-		Path:     projectWebCookiePath,
-		HttpOnly: true,
-		Secure:   r.TLS != nil,
-		SameSite: http.SameSiteStrictMode,
-	})
-}
-
-// isProjectWebCookiePath reports whether path is served by the project web
-// proxy, where the proxy cookie may stand in for the API token. The open and
-// close control endpoints are excluded: the WebUI calls them with the header.
-func isProjectWebCookiePath(method, path string) bool {
-	rest, ok := strings.CutPrefix(path, "/api/v1/projects/")
-	if !ok {
-		return false
-	}
-	slash := strings.IndexByte(rest, '/')
-	if slash <= 0 {
-		return false
-	}
-	tail := rest[slash:]
-	if method == http.MethodPost && (tail == "/web/open" || tail == "/web/close") {
-		return false
-	}
-	return tail == "/web" || strings.HasPrefix(tail, "/web/")
-}
-
-// hasValidProjectWebCookie reports whether r carries the proxy cookie with this
-// server's cookie secret.
-func (s *Server) hasValidProjectWebCookie(r *http.Request) bool {
-	c, err := r.Cookie(projectWebCookieName)
-	if err != nil || c.Value == "" || s.projectWebCookieSecret == "" {
-		return false
-	}
-	return subtle.ConstantTimeCompare([]byte(c.Value), []byte(s.projectWebCookieSecret)) == 1
-}
-
-// cookieRequestAllowed decides whether a request authenticated only by the
-// ambient proxy cookie may proceed. Plain reads are free; every other method and
-// every websocket upgrade needs proof that the browser issued it from this very
-// origin, so a page on another port or site cannot ride the cookie.
+// cookieRequestAllowed decides whether a request authenticated only by an
+// ambient cookie (the frame cookie, see project_frames.go) may proceed. Plain
+// reads are free; every other method and every websocket upgrade needs proof
+// that the browser issued it from this very origin, so a page on another port
+// or site cannot ride the cookie.
 func cookieRequestAllowed(r *http.Request) bool {
 	upgrade := strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
 	if (r.Method == http.MethodGet || r.Method == http.MethodHead) && !upgrade {
@@ -92,13 +40,13 @@ func cookieRequestAllowed(r *http.Request) bool {
 	return strings.EqualFold(parsed.Scheme, scheme) && strings.EqualFold(parsed.Host, r.Host)
 }
 
-// stripProjectWebCookie removes the proxy cookie from a request bound for a
-// child, keeping any other cookie intact.
-func stripProjectWebCookie(req *http.Request) {
+// stripCookie removes one cookie from a request bound for a child, keeping any
+// other cookie intact.
+func stripCookie(req *http.Request, name string) {
 	cookies := req.Cookies()
 	req.Header.Del("Cookie")
 	for _, c := range cookies {
-		if c.Name != projectWebCookieName {
+		if c.Name != name {
 			req.AddCookie(c)
 		}
 	}
@@ -110,10 +58,6 @@ type projectWebProxyTarget struct {
 	transport http.RoundTripper
 }
 
-func projectWebBrowserURL(projectID string) string {
-	return projectWebPrefix(projectID) + "/"
-}
-
 func (s *Server) handleProjectWebRedirect(w http.ResponseWriter, r *http.Request) {
 	target := r.URL.Path + "/"
 	if rawQuery := r.URL.RawQuery; rawQuery != "" {
@@ -122,8 +66,30 @@ func (s *Server) handleProjectWebRedirect(w http.ResponseWriter, r *http.Request
 	http.Redirect(w, r, target, http.StatusPermanentRedirect)
 }
 
+// handleProjectWebProxy serves /api/v1/projects/{id}/web/ on the parent's own
+// origin. It is the API path for header-authenticated clients (the native
+// desktop shell derives a client for it); browsers load project frames from
+// the frame listener instead (project_frames.go), and no cookie authenticates
+// this path any more.
 func (s *Server) handleProjectWebProxy(w http.ResponseWriter, r *http.Request) {
-	target, ok := s.lookupProjectWebProxyTarget(r.PathValue("id"))
+	s.serveProjectWebProxy(w, r, r.PathValue("id"), projectWebProxyOptions{
+		prefix: projectWebPrefix(r.PathValue("id")),
+	})
+}
+
+// projectWebProxyOptions selects which mount a proxied request came through.
+type projectWebProxyOptions struct {
+	// prefix is the mount the child is served under for this request.
+	prefix string
+	// frame is set for the frame listener: its HTML may be framed by the
+	// parent origin only, and design previews are served.
+	frame bool
+	// parentOrigin is the WebUI origin allowed to frame the child (frame only).
+	parentOrigin string
+}
+
+func (s *Server) serveProjectWebProxy(w http.ResponseWriter, r *http.Request, projectID string, opts projectWebProxyOptions) {
+	target, ok := s.lookupProjectWebProxyTarget(projectID)
 	if !ok {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "project_web_not_open"})
 		return
@@ -133,7 +99,7 @@ func (s *Server) handleProjectWebProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	prefix := projectWebPrefix(r.PathValue("id"))
+	prefix := opts.prefix
 	pathSuffix, rawPathSuffix, valid := validateProjectWebProxyPath(r, prefix)
 	if !valid {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_project_web_path"})
@@ -142,16 +108,17 @@ func (s *Server) handleProjectWebProxy(w http.ResponseWriter, r *http.Request) {
 
 	// The framed UI must never learn the child's token: answer its token
 	// exchange here with a placeholder. Its requests are authenticated by the
-	// proxy cookie and the proxy swaps in the real header.
+	// frame cookie and the proxy swaps in the real header.
 	if pathSuffix == "/api/v1/token" {
 		writeJSON(w, http.StatusOK, map[string]string{"token": projectWebPlaceholderToken})
 		return
 	}
-	// Design previews are served from the child's origin, which is the parent's
-	// origin here, with no sandbox: hostile project files could script the
-	// parent UI. Refuse them until previews get an opaque or separate origin.
-	if pathSuffix == "/preview" || strings.HasPrefix(pathSuffix, "/preview/") {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "not_available_in_project_tab"})
+	isPreview := pathSuffix == "/preview" || strings.HasPrefix(pathSuffix, "/preview/")
+	// Design previews render project files with no sandbox. On the frame
+	// origin they cannot reach the parent UI; on the parent origin they could,
+	// so this mount keeps refusing them.
+	if isPreview && !opts.frame {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "preview_requires_frame_origin"})
 		return
 	}
 
@@ -175,12 +142,13 @@ func (s *Server) handleProjectWebProxy(w http.ResponseWriter, r *http.Request) {
 
 			query := req.URL.Query()
 			query.Del("token")
+			query.Del("ticket")
 			req.URL.RawQuery = query.Encode()
 			req.RequestURI = ""
 
 			req.Header.Del("X-Pando-Token")
 			req.Header.Del("Authorization")
-			stripProjectWebCookie(req)
+			stripCookie(req, projectFrameCookieName)
 			req.Header.Set("X-Pando-Token", target.apiToken)
 			req.Header.Set("X-Pando-Client", "web")
 		},
@@ -190,6 +158,13 @@ func (s *Server) handleProjectWebProxy(w http.ResponseWriter, r *http.Request) {
 			stripProjectWebProxyResponseHeaders(resp.Header)
 			if err := rewriteProjectWebLocation(resp.Header, baseURL, prefix); err != nil {
 				return err
+			}
+			if opts.frame {
+				protectProjectFrameFraming(resp.Header, opts.parentOrigin)
+				if !isPreview {
+					return injectProjectFrameParentOrigin(resp, opts.parentOrigin)
+				}
+				return nil
 			}
 			protectProjectWebFraming(resp.Header)
 			return nil
@@ -337,13 +312,39 @@ func rewriteProjectWebLocation(headers http.Header, baseURL *url.URL, prefix str
 	return nil
 }
 
-// protectProjectWebFraming keeps proxied HTML from being framed by another
-// origin.
+func isHTMLResponse(headers http.Header) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(headers.Get("Content-Type"))), "text/html")
+}
+
+// protectProjectWebFraming keeps HTML proxied on the parent origin from being
+// framed by another origin.
 func protectProjectWebFraming(headers http.Header) {
-	if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(headers.Get("Content-Type"))), "text/html") {
+	if !isHTMLResponse(headers) {
 		return
 	}
-	const directive = "frame-ancestors 'self'"
+	setFrameAncestors(headers, "frame-ancestors 'self'")
+	headers.Set("X-Frame-Options", "SAMEORIGIN")
+}
+
+// protectProjectFrameFraming lets frame-origin HTML be embedded only by the
+// parent WebUI that minted the frame session (and by the frame origin itself,
+// for a design preview nested in the child UI). X-Frame-Options cannot name
+// another origin, so it is dropped in favour of the CSP directive.
+func protectProjectFrameFraming(headers http.Header, parentOrigin string) {
+	headers.Del("X-Frame-Options")
+	if !isHTMLResponse(headers) {
+		return
+	}
+	directive := "frame-ancestors 'self'"
+	if parentOrigin != "" && !strings.ContainsAny(parentOrigin, " ;,'\"\r\n") {
+		directive += " " + parentOrigin
+	}
+	setFrameAncestors(headers, directive)
+}
+
+// setFrameAncestors replaces any frame-ancestors directive of the response's
+// CSP with directive, keeping the rest of the policy.
+func setFrameAncestors(headers http.Header, directive string) {
 	values := headers.Values("Content-Security-Policy")
 	if len(values) == 0 {
 		headers.Set("Content-Security-Policy", directive)
@@ -363,7 +364,40 @@ func protectProjectWebFraming(headers http.Header) {
 		}
 		headers["Content-Security-Policy"] = merged
 	}
-	headers.Set("X-Frame-Options", "SAMEORIGIN")
+}
+
+// maxFrameInjectBytes bounds the HTML document the frame proxy rewrites; the
+// child's index.html is a few KiB.
+const maxFrameInjectBytes = 4 << 20
+
+// injectProjectFrameParentOrigin tells the child UI which origin its parent
+// WebUI has, so its postMessage bridge can check event.origin and address the
+// parent explicitly. Only uncompressed HTML documents are touched (the child
+// serves its prefixed index.html uncompressed).
+func injectProjectFrameParentOrigin(resp *http.Response, parentOrigin string) error {
+	if parentOrigin == "" || resp.StatusCode != http.StatusOK || !isHTMLResponse(resp.Header) ||
+		resp.Header.Get("Content-Encoding") != "" || resp.Body == nil || resp.Request == nil || resp.Request.Method == http.MethodHead {
+		return nil
+	}
+	orig := resp.Body
+	body, err := io.ReadAll(io.LimitReader(orig, maxFrameInjectBytes+1))
+	if err != nil {
+		return err
+	}
+	if len(body) > maxFrameInjectBytes || !bytes.Contains(body, []byte("<head>")) {
+		resp.Body = struct {
+			io.Reader
+			io.Closer
+		}{io.MultiReader(bytes.NewReader(body), orig), orig}
+		return nil
+	}
+	_ = orig.Close()
+	script := []byte("<script>window.__PANDO_PARENT_ORIGIN__=" + mustMarshalRuntimeString(parentOrigin) + ";</script>")
+	body = bytes.Replace(body, []byte("<head>"), append([]byte("<head>"), script...), 1)
+	resp.Body = io.NopCloser(bytes.NewReader(body))
+	resp.ContentLength = int64(len(body))
+	resp.Header.Set("Content-Length", strconv.Itoa(len(body)))
+	return nil
 }
 
 func stripProjectWebProxyResponseHeaders(headers http.Header) {

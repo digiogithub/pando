@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -112,5 +113,54 @@ func TestRunningPandoProxyDetectsHealth(t *testing.T) {
 	}
 	if runningPandoProxy(port(other.URL)) {
 		t.Fatal("foreign server detected as pando proxy")
+	}
+}
+
+func TestOpenCodeLaunchEnv(t *testing.T) {
+	main := models.Model{ID: "copilot.gpt-5.2", Name: "GPT-5.2", Provider: models.ProviderCopilot, ContextWindow: 200000, DefaultMaxTokens: 32000, CanReason: true}
+	small := models.Model{ID: "copilot.gpt-5-mini", Provider: models.ProviderCopilot}
+	env := openCodeLaunchEnv("http://127.0.0.1:5000", "tok", claudeLaunchModels{main: main, small: small}, true)
+	var cfg struct {
+		Provider map[string]struct {
+			NPM     string `json:"npm"`
+			Options struct {
+				BaseURL string `json:"baseURL"`
+				APIKey  string `json:"apiKey"`
+			} `json:"options"`
+			Models map[string]struct {
+				Limit     map[string]int64 `json:"limit"`
+				Reasoning bool             `json:"reasoning"`
+				ToolCall  bool             `json:"tool_call"`
+			} `json:"models"`
+		} `json:"provider"`
+		Model      string `json:"model"`
+		SmallModel string `json:"small_model"`
+	}
+	if err := json.Unmarshal([]byte(env["OPENCODE_CONFIG_CONTENT"]), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	p := cfg.Provider["pando"]
+	if p.NPM != "@ai-sdk/openai-compatible" || p.Options.BaseURL != "http://127.0.0.1:5000/v1" || p.Options.APIKey != "tok" {
+		t.Fatalf("provider: %+v", p)
+	}
+	if m := p.Models["copilot.gpt-5.2"]; m.Limit["context"] != 200000 || !m.Reasoning || !m.ToolCall {
+		t.Fatalf("main model entry: %+v", m)
+	}
+	if cfg.Model != "pando/copilot.gpt-5.2" || cfg.SmallModel != "pando/copilot.gpt-5-mini" {
+		t.Fatalf("model refs: %q %q", cfg.Model, cfg.SmallModel)
+	}
+}
+
+func TestCodexLaunchArgs(t *testing.T) {
+	main := models.Model{ID: "copilot.gpt-5.2", ContextWindow: 200000}
+	args := strings.Join(codexLaunchArgs("http://127.0.0.1:5000", claudeLaunchModels{main: main}), " ")
+	for _, want := range []string{
+		`model_provider="pando"`, `model_providers.pando.base_url="http://127.0.0.1:5000/v1"`,
+		`model_providers.pando.env_key="PANDO_PROXY_TOKEN"`, `model_providers.pando.wire_api="responses"`,
+		`model="copilot.gpt-5.2"`, `model_context_window=200000`,
+	} {
+		if !strings.Contains(args, want) {
+			t.Fatalf("missing %s in %s", want, args)
+		}
 	}
 }

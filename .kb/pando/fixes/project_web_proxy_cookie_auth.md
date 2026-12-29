@@ -29,3 +29,7 @@ The project tab showed `{"error":"unauthorized"}` instead of the child WebUI. Th
 - Live (isolated HOME, `pando app` + Playwright + system Chrome): click project -> tab + workspace route; frame loads child UI under the prefix; child has no Projects/Instances nav and no tab bar, title "projA / Chat"; parent `pando_token` unchanged, child key `pando_token@<hash>`; cookie HttpOnly/Secure/Strict and not readable from JS; child Terminal opens a PTY shell in the project directory through the proxied websocket; switching to main and back keeps the child's route (keep-alive); fresh load and reload restore the tabs; unauthenticated `GET .../web/` -> 401.
 ## Update 2026-10-02
 - CORRECTION: the cookie no longer holds the API token. Value = random per-server `Server.projectWebCookieSecret`, compared in constant time. Requests authenticated only by the cookie must be GET/HEAD non-websocket, or carry `Sec-Fetch-Site: same-origin` (or a same-origin `Origin`), else 403 `cross_origin_forbidden`. See fixes/project_workspaces_security_hardening.md.
+
+## Update 2026-12-29
+
+The same-origin `pando_project_web` cookie was removed and replaced by frame-origin tickets (PANDO-US-0116, [[pando/changes/project_frames_separate_origin_us0116.md]]). `/api/v1/projects/{id}/web/` stays for header-token clients (native desktop) and refuses previews with 403 `preview_requires_frame_origin`.

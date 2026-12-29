@@ -6,15 +6,20 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useProjectTabsStore } from '@pando/client/stores/projectTabsStore'
 import { useSettingsStore } from '@pando/client/stores/settingsStore'
 import type { ProjectTab } from '@pando/client/types'
+import api from '@pando/client/services/api'
 import ProjectFrameHost from './ProjectFrameHost'
 
-function makeTab(projectId: string, name: string): ProjectTab {
+const FRAME_ORIGIN = 'https://frames.test:41234'
+let ticketSeq = 0
+
+function makeTab(projectId: string, name: string, webUrl?: string): ProjectTab {
+  ticketSeq += 1
   return {
     projectId,
     name,
     path: `/workspace/${projectId}`,
     state: 'running',
-    webUrl: `/api/v1/projects/${projectId}/web/`,
+    webUrl: webUrl ?? `${FRAME_ORIGIN}/p/${projectId}/?ticket=t-${ticketSeq}`,
     openedAt: '2026-10-01T20:00:00Z',
     busy: false,
   }
@@ -60,6 +65,7 @@ function renderHost(initialEntry = '/projects/proj-1/workspace') {
 describe('ProjectFrameHost', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 204 })))
     useSettingsStore.setState((state) => ({
       config: { ...state.config, language: 'en' },
       original: { ...state.original, language: 'en' },
@@ -137,6 +143,67 @@ describe('ProjectFrameHost', () => {
       for (const frame of Array.from(container.querySelectorAll('iframe.shell-projectframe'))) {
         expect(frame).toHaveAttribute('hidden')
       }
+    })
+  })
+
+  it('loads frames from the frame origin with the ticket URL and marks them ready', async () => {
+    const { container } = renderHost()
+
+    await waitFor(() => {
+      const first = container.querySelector('iframe[title="Project One"]')
+      expect(first?.getAttribute('src')).toMatch(new RegExp(`^${FRAME_ORIGIN}/p/proj-1/\\?ticket=`))
+    })
+    await waitFor(() => {
+      const tab = useProjectTabsStore.getState().tabs.find((entry) => entry.projectId === 'proj-1')
+      expect(tab?.frameStatus).toBe('ready')
+      expect(tab?.frameOrigin).toBe(FRAME_ORIGIN)
+    })
+    expect(fetch).toHaveBeenCalledWith(`${FRAME_ORIGIN}/health`, expect.objectContaining({ mode: 'no-cors' }))
+  })
+
+  it('asks the parent API for a fresh ticket when the tab has none', async () => {
+    const post = vi.spyOn(api, 'post').mockResolvedValue({
+      web_url: `${FRAME_ORIGIN}/p/proj-3/?ticket=fresh`,
+      frame_origin: FRAME_ORIGIN,
+    })
+    useProjectTabsStore.setState({
+      tabs: [{ ...makeTab('proj-3', 'Project Three'), webUrl: undefined }],
+      activeTabId: 'proj-3',
+      order: ['proj-3'],
+    })
+    const { container } = renderHost('/projects/proj-3/workspace')
+
+    await waitFor(() => {
+      expect(container.querySelector('iframe[title="Project Three"]')?.getAttribute('src'))
+        .toBe(`${FRAME_ORIGIN}/p/proj-3/?ticket=fresh`)
+    })
+    expect(post).toHaveBeenCalledWith('/api/v1/projects/proj-3/web/ticket', {})
+  })
+
+  it('never frames the parent origin and reports the tab unavailable', async () => {
+    vi.spyOn(api, 'post').mockResolvedValue({ web_url: `${window.location.origin}/p/proj-4/?ticket=x` })
+    useProjectTabsStore.setState({
+      tabs: [makeTab('proj-4', 'Project Four', `${window.location.origin}/api/v1/projects/proj-4/web/?ticket=y`)],
+      activeTabId: 'proj-4',
+      order: ['proj-4'],
+    })
+    const { container } = renderHost('/projects/proj-4/workspace')
+
+    await waitFor(() => {
+      const tab = useProjectTabsStore.getState().tabs.find((entry) => entry.projectId === 'proj-4')
+      expect(tab?.frameStatus).toBe('unavailable')
+    })
+    expect(container.querySelector('iframe[title="Project Four"]')).toBeNull()
+  })
+
+  it('reports an unreachable frame origin so the workspace can explain it', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('certificate refused')))
+    renderHost()
+
+    await waitFor(() => {
+      const tab = useProjectTabsStore.getState().tabs.find((entry) => entry.projectId === 'proj-1')
+      expect(tab?.frameStatus).toBe('unreachable')
+      expect(tab?.frameOrigin).toBe(FRAME_ORIGIN)
     })
   })
 })

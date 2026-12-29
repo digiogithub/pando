@@ -4,6 +4,7 @@ import { IconButton } from '@/components/ui'
 import { CircleStop, Trash2 } from '@/components/ui/icons'
 import type { OrchestratorTask } from '@pando/client/types'
 import { useOrchestratorStore } from '@pando/client/stores/orchestratorStore'
+import { requestedIfDifferent, taskDisplayModel, taskDisplayPersona } from '@/utils/taskRuntime'
 
 export default function TaskRow({
   task,
@@ -15,6 +16,14 @@ export default function TaskRow({
   onClick: () => void
 }) {
   const { cancelTask, deleteTask } = useOrchestratorStore()
+  const model = taskDisplayModel(task)
+  const requestedModel = requestedIfDifferent(model, task.model)
+  const persona = taskDisplayPersona(task)
+  const modelTitle = [
+    model,
+    requestedModel && `requested: ${requestedModel}`,
+    persona && `persona: ${persona}`,
+  ].filter(Boolean).join(' · ')
 
   return (
     <tr onClick={onClick} data-clickable="true" data-selected={selected || undefined}>
@@ -25,7 +34,10 @@ export default function TaskRow({
         {task.name}
       </td>
       <td className="is-muted" title={task.agent}>{task.agent}</td>
-      <td className="is-mono" title={task.model}>{task.model}</td>
+      <td className="is-mono" title={modelTitle}>
+        {model}
+        {persona && <span className="is-muted"> · {persona}</span>}
+      </td>
       <td>
         <ProgressBar value={task.progress} />
       </td>

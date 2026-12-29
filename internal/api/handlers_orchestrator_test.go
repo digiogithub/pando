@@ -102,3 +102,34 @@ func TestTaskToResponseMinimalPayloadUnchanged(t *testing.T) {
 		}
 	}
 }
+
+// TestTaskToResponseSurfacesEffectiveRuntime verifies the model/persona the
+// delegated session actually ran with are serialised next to the requested
+// ones, and omitted when unknown (item E2).
+func TestTaskToResponseSurfacesEffectiveRuntime(t *testing.T) {
+	task := &mesnadaModels.Task{
+		ID:               "task-eff",
+		Model:            "claude-x",
+		EffectiveModel:   "anthropic.claude-x",
+		EffectivePersona: "reviewer",
+		Status:           mesnadaModels.TaskStatusCompleted,
+	}
+	b, err := json.Marshal(taskToResponse(task))
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if m["effective_model"] != "anthropic.claude-x" || m["effective_persona"] != "reviewer" {
+		t.Fatalf("effective fields = %v / %v", m["effective_model"], m["effective_persona"])
+	}
+
+	b, _ = json.Marshal(taskToResponse(&mesnadaModels.Task{ID: "plain"}))
+	m = map[string]any{}
+	_ = json.Unmarshal(b, &m)
+	if _, ok := m["effective_model"]; ok {
+		t.Error("effective_model must be omitted when unknown")
+	}
+}

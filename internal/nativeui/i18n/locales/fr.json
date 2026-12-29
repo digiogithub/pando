@@ -121,7 +121,13 @@
       "reopen": "Rouvrir l’espace de travail",
       "unknownTitle": "Projet introuvable",
       "unknownDescription": "Ce projet n’est plus disponible dans cet espace de travail.",
-      "backToProjects": "Retour aux projets"
+      "backToProjects": "Retour aux projets",
+      "frameUnreachableTitle": "Impossible d'accéder au cadre du projet",
+      "frameUnreachableDescription": "Le navigateur n'a pas pu charger {{origin}}. Les onglets de projet sont servis depuis cette adresse distincte afin que le contenu du projet ne puisse pas piloter Pando. Si Pando utilise un certificat auto-signé, ouvrez l'adresse une fois, acceptez le certificat, puis réessayez.",
+      "frameUnavailableTitle": "Les onglets de projet ne sont pas disponibles",
+      "frameUnavailableDescription": "Ce serveur Pando n'a pas pu démarrer son écouteur de cadres de projet. Consultez le journal du serveur, puis réessayez.",
+      "retryFrame": "Réessayer",
+      "openFrameOrigin": "Ouvrir {{origin}}"
     },
     "view": {
       "loading": "Chargement des projets…",

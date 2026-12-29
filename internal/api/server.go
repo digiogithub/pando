@@ -78,12 +78,13 @@ type Server struct {
 	gateState func() extension.GateState
 	config    ServerConfig
 	token     string
-	// projectWebCookieSecret is the value of the proxy cookie. It is separate
-	// from token so the cookie never carries the API token.
-	projectWebCookieSecret string
-	staticFS               fs.FS
-	staticHandler          http.Handler
-	projectManager         projectManagerAPI
+	// frames is the separate-origin listener that serves project tabs, with
+	// its tickets and cookie secret (see project_frames.go). Nil in tests that
+	// build a Server by hand.
+	frames         *projectFrames
+	staticFS       fs.FS
+	staticHandler  http.Handler
+	projectManager projectManagerAPI
 	// projectWebProxyLookup lets tests inject a fake child transport/target
 	// without constructing a full app.ProjectManager.
 	projectWebProxyLookup func(projectID string) (baseURL, apiToken string, transport http.RoundTripper, ok bool)
@@ -294,7 +295,7 @@ func NewServer(ctx context.Context, cfg ServerConfig) (*Server, error) {
 			return nil, err
 		}
 	}
-	cookieSecret, err := generateToken()
+	frames, err := newProjectFrames()
 	if err != nil {
 		return nil, err
 	}
@@ -304,12 +305,12 @@ func NewServer(ctx context.Context, cfg ServerConfig) (*Server, error) {
 		config: cfg,
 		token:  token,
 
-		projectWebCookieSecret: cookieSecret,
-		staticFS:               cfg.StaticFS,
-		bgRunner:               NewBackgroundSessionManager(),
-		bindHost:               cfg.Host,
-		initialHost:            cfg.Host,
-		rebindCh:               make(chan net.Listener, 1),
+		frames:      frames,
+		staticFS:    cfg.StaticFS,
+		bgRunner:    NewBackgroundSessionManager(),
+		bindHost:    cfg.Host,
+		initialHost: cfg.Host,
+		rebindCh:    make(chan net.Listener, 1),
 	}
 
 	// Extensions may add asset subtrees, shadow individual core files, or
@@ -434,6 +435,11 @@ func (s *Server) Start() error {
 	if err != nil {
 		return err
 	}
+	// Project tabs load from the frame listener. Without it they cannot open,
+	// but the rest of the server is unaffected.
+	if err := s.startFrameListener(s.BindHost()); err != nil {
+		logging.Error("Project frame listener failed to start; project tabs are unavailable", "error", err)
+	}
 
 	for {
 		s.bindMu.Lock()
@@ -553,6 +559,14 @@ func (s *Server) Rebind(host string) error {
 	s.bindHost = host
 	s.bindMu.Unlock()
 	s.rebindCh <- listener
+
+	// The frame listener follows the bind host, so it is reachable exactly
+	// where the WebUI is.
+	if s.frames.Port() != 0 {
+		if err := s.rebindFrameListener(host, current); err != nil {
+			logging.Error("Project frame listener did not follow the rebind", "host", host, "error", err)
+		}
+	}
 	return nil
 }
 
@@ -580,6 +594,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	if s.agui != nil {
 		s.agui.Close()
 	}
+	s.closeFrameListener()
 
 	shutdownDone := make(chan struct{})
 	go func() {
@@ -626,6 +641,14 @@ func (s *Server) corsMiddleware(next http.Handler) http.Handler {
 		// web read the credential that opens every other route (ALCH-T-0117).
 		if r.URL.Path == TokenPath {
 			next.ServeHTTP(w, r)
+			return
+		}
+
+		// Project frames run untrusted content on the frame origin. It gets no
+		// CORS grant at all, so it can neither preflight a call nor read an
+		// answer, with or without credentials.
+		if s.isFrameOrigin(r.Header.Get("Origin")) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "frame_origin_forbidden"})
 			return
 		}
 
@@ -727,19 +750,11 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 			return
 		}
 
-		// A project frame and its assets are loaded by the browser itself and
-		// authenticate with the proxy cookie instead of the header.
+		// No cookie authenticates the parent API: project frames load from the
+		// frame listener (project_frames.go), which has its own session.
 		if !s.hasValidToken(r) {
-			if !(isProjectWebCookiePath(r.Method, r.URL.Path) && s.hasValidProjectWebCookie(r)) {
-				http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
-				return
-			}
-			// Authenticated by the ambient cookie alone: anything but a plain
-			// read must prove it was issued by this very origin.
-			if !cookieRequestAllowed(r) {
-				writeJSON(w, http.StatusForbidden, map[string]string{"error": "cross_origin_forbidden"})
-				return
-			}
+			http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+			return
 		}
 
 		next.ServeHTTP(w, r)

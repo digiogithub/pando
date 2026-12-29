@@ -239,6 +239,7 @@ func (s *LLMProxyServer) streamAnthropicMessages(
 	stops := newStopScanner(opts.stops)
 
 	finish := func(stopReason string, stopSeq *string, usage anthropicUsage) {
+		meterFrom(ctx).setUsage(usage)
 		if !out.close() {
 			return
 		}
@@ -328,11 +329,12 @@ func (s *LLMProxyServer) streamAnthropicMessages(
 			return
 		case provider.EventError:
 			_ = out.close()
-			errMsg, errType := "stream error", "api_error"
+			errMsg, errType, status := "stream error", "api_error", http.StatusBadGateway
 			if event.Error != nil {
 				errMsg = event.Error.Error()
-				_, errType = anthropicProviderError(event.Error)
+				status, errType = anthropicProviderError(event.Error)
 			}
+			meterFrom(ctx).setStatus(status)
 			out.event("error", map[string]any{
 				"type":  "error",
 				"error": map[string]string{"type": errType, "message": errMsg},

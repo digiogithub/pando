@@ -2,13 +2,14 @@
 id: PANDO-EP-0019
 type: epic
 title: "Project workspaces in the WebUI: open a project in a background Pando instance and drive it from a bottom tab bar in the unified WebUI"
-status: in_review
+status: done
 priority: high
 author: mcp
 labels: [projects, webui, api, ipc, desktop, delegation]
 created: 2026-10-01T19:22:00Z
-updated: 2026-10-02T09:38:52Z
+updated: 2026-12-29T10:46:21Z
 started: 2026-10-01T19:52:21Z
+closed: 2026-12-29T10:46:21Z
 ---
 
 ## Description

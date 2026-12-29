@@ -88,8 +88,27 @@ export function getBaseURL(): string {
   return baseURL
 }
 
+// A project child is mounted at /p/{id} on the parent's frame listener.
 export function isProjectChildMode(): boolean {
-  return serverReportedProjectChildMode || /^\/api\/v1\/projects\/[^/]+\/web$/.test(getConfiguredBasePath(baseURL))
+  return serverReportedProjectChildMode || /^\/p\/[^/]+$/.test(getConfiguredBasePath(baseURL))
+}
+
+/**
+ * Maps an absolute design-preview URL a project child reports (it names the
+ * child's own loopback port, which the browser cannot reach) onto the API base
+ * the UI is served under, so the preview loads through the frame proxy. Outside
+ * a project child, or for any other URL, the input is returned unchanged.
+ */
+export function rebasePreviewURL(url: string | undefined): string | undefined {
+  if (!url || !isProjectChildMode()) return url
+  try {
+    const parsed = new URL(url)
+    if (!parsed.pathname.startsWith('/preview/')) return url
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return url
+    return resolveAPIURL(`${parsed.pathname}${parsed.search}${parsed.hash}`)
+  } catch {
+    return url
+  }
 }
 
 export function setServerProjectChildMode(startupMode: string | null | undefined): void {

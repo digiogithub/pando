@@ -121,7 +121,13 @@
       "reopen": "Reopen workspace",
       "unknownTitle": "Project not found",
       "unknownDescription": "That project is not available in this workspace anymore.",
-      "backToProjects": "Back to projects"
+      "backToProjects": "Back to projects",
+      "frameUnreachableTitle": "Cannot reach the project frame",
+      "frameUnreachableDescription": "The browser could not load {{origin}}. Project tabs are served from this separate address so project content cannot script Pando. If Pando uses a self-signed certificate, open the address once, accept the certificate, then retry.",
+      "frameUnavailableTitle": "Project tabs are unavailable",
+      "frameUnavailableDescription": "This Pando server could not start its project frame listener. Check the server log, then retry.",
+      "retryFrame": "Retry",
+      "openFrameOrigin": "Open {{origin}}"
     },
     "view": {
       "loading": "Loading projects…",

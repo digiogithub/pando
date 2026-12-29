@@ -53,7 +53,7 @@ Progress:
 
 ## E. Observability
 - E1. Delegation metrics + panel telemetry — ✅ DONE 2026-06-22. Lock-free DelegationMetrics (atomic counters) on the orchestrator — warm_attempts/hits/failures, cold_fallbacks, cap_rejections (cap subset via new orchestrator.ErrWarmCapReached sentinel wrapping ErrNoWarmTarget), resurrections + live_injections (recorded by supervisor), derived warm_hit_rate. Surfaced via Orchestrator.DelegationMetrics(), GET /api/v1/orchestrator/delegation/metrics, a TUI dashboard header line and a WebUI DelegationMetricsBar (both shown only with activity). Read-only, no config knob, default unchanged. Tests internal/mesnada/orchestrator/metrics_test.go. Detail: pando/changes/delegation_e1_metrics.md.
-- E2. Per-session model/persona surfaced in the panel. EFFORT M, RISK low. NOT STARTED.
+- E2. Per-session model/persona surfaced in the panel — ✅ DONE 2026-12-29 (`pando/changes/delegation_d2_memory_resolver_and_e2_effective_runtime.md`, also the D2 memory_ref resolver follow-up).
 
 ## Sequencing suggestion
 1) A1 → 2) C1+C2 → 3) B1 → 4) A3 → 5) E1 → ~~6) A2 (reconnect)~~ DEFERRED into B2/B3 → 6) ~~D1/D2~~ DONE → 7) ~~B2 + B3~~ DONE 2026-06-23 (merged epic; IPC delegation transport, external-as-warm) → 8) E2 (opportunistic) + A2 re-attach follow-up (now feasible for external peers atop the B3 transport). All knobs default-off-consistent. (A1, C1, C2, B1, A3, E1, D1, D2, B2, B3 done; A2 partially unblocked but not yet implemented. Remaining: E2; A2-external-reattach follow-up.)

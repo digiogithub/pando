@@ -27,6 +27,7 @@ import (
 	"github.com/digiogithub/pando/internal/llmproxy"
 	"github.com/mattn/go-isatty"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 var launchCmd = &cobra.Command{
@@ -64,24 +65,113 @@ agent. Arguments after "--" go to Claude Code unchanged.`,
 
   # Print the environment for a separately started "pando llm-proxy"
   pando launch claude --model ollama.qwen3-coder --print-env`,
-	RunE: runLaunchClaude,
+	RunE: runLaunch(claudeAgent),
+}
+
+var launchCodexCmd = &cobra.Command{
+	Use:   "codex [flags] [-- codex-args...]",
+	Short: "Launch OpenAI Codex CLI through Pando's LLM proxy",
+	Long: `Start an embedded Pando LLM proxy on a free local port with a one-off
+token, then run Codex with a "pando" model provider (Responses API on the
+proxy's /v1) selected through -c overrides, the token in PANDO_PROXY_TOKEN and
+the chosen model. Your ~/.codex config is not touched. The proxy stops when
+Codex exits.
+
+Codex only speaks the Responses API, which the proxy translates to any Pando
+provider; reasoning items and hosted tools (web search) are not forwarded.
+Arguments after "--" go to Codex unchanged (for example "exec" and a prompt).`,
+	Example: `
+  # Pick a model interactively
+  pando launch codex
+
+  # Non-interactive run
+  pando launch codex --model copilot.gpt-5.2 --yes -- exec "explain this repo"`,
+	RunE: runLaunch(codexAgent),
+}
+
+var launchOpenCodeCmd = &cobra.Command{
+	Use:   "opencode [flags] [-- opencode-args...]",
+	Short: "Launch opencode through Pando's LLM proxy",
+	Long: `Start an embedded Pando LLM proxy on a free local port with a one-off
+token, then run opencode with a "pando" provider (OpenAI-compatible, pointing
+at the proxy's /v1) injected through OPENCODE_CONFIG_CONTENT, and the chosen
+models as "model" and "small_model". Your opencode config files are not
+touched; the injected config is merged over them. The proxy stops when
+opencode exits.
+
+Without --model, an interactive picker preselects the model of Pando's coder
+agent. Arguments after "--" go to opencode unchanged.`,
+	Example: `
+  # Pick a model interactively
+  pando launch opencode
+
+  # Non-interactive run
+  pando launch opencode --model copilot.gpt-5.2 --yes -- run "explain this repo"
+
+  # Use a "pando llm-proxy" already running on port 11435
+  pando launch opencode --reuse --api-key secret --model ollama.qwen3-coder`,
+	RunE: runLaunch(openCodeAgent),
 }
 
 func init() {
 	rootCmd.AddCommand(launchCmd)
-	launchCmd.AddCommand(launchClaudeCmd)
+	launchCmd.AddCommand(launchClaudeCmd, launchCodexCmd, launchOpenCodeCmd)
 	f := launchClaudeCmd.Flags()
-	f.String("model", "", "Main model (Sonnet tier and the session default)")
+	addLaunchFlags(f)
 	f.String("opus-model", "", "Model for the Opus tier (default: --model)")
-	f.String("small-model", "", "Model for the Haiku tier and background work (default: Pando's title/summarizer model, else --model)")
 	f.String("subagent-model", "", "Model for Claude Code subagents (default: Claude Code's choice)")
+	f.Bool("no-passthrough", false, "Translate every request instead of forwarding to native Messages APIs")
+	addLaunchFlags(launchOpenCodeCmd.Flags())
+	addLaunchFlags(launchCodexCmd.Flags())
+}
+
+// addLaunchFlags declares the flags every launch target shares.
+func addLaunchFlags(f *pflag.FlagSet) {
+	f.String("model", "", "Main model (session default; Claude Code's Sonnet tier)")
+	f.String("small-model", "", "Small model for background work (titles, summaries; Claude Code's Haiku tier). Default: a small model of the main model's family on the same provider")
 	f.Bool("yes", false, "Never prompt; use --model or Pando's coder model")
 	f.Int("port", 0, "Proxy port (0 picks a free port)")
-	f.Bool("no-passthrough", false, "Translate every request instead of forwarding to native Messages APIs")
 	f.Bool("print-env", false, "Print the environment as shell exports for a running `pando llm-proxy` and exit")
 	f.String("api-key", "", "With --print-env or --reuse: the --api-key of the running proxy")
 	f.Bool("reuse", false, "Use a `pando llm-proxy` already running on --port (default 11435) instead of starting one; also automatic when --port names a running Pando proxy")
 	f.Bool("debug", false, "Enable debug logging")
+}
+
+// launchAgent describes a coding agent `pando launch` can start.
+type launchAgent struct {
+	name        string // subcommand and binary name
+	display     string // human name
+	installHint string
+	// env returns the variables that point the agent at the proxy. baseURL
+	// is the proxy root (no /v1).
+	env func(baseURL, token string, picked claudeLaunchModels, passthrough bool) map[string]string
+	// args returns arguments placed before the user's (nil for none).
+	args func(baseURL string, picked claudeLaunchModels) []string
+	// warnings reports local settings that would override the injected ones.
+	warnings func(cwd string) []string
+}
+
+var claudeAgent = launchAgent{
+	name:        "claude",
+	display:     "Claude Code",
+	installHint: "install Claude Code first (https://code.claude.com)",
+	env:         claudeLaunchEnv,
+	warnings:    claudeSettingsConflicts,
+}
+
+var codexAgent = launchAgent{
+	name:        "codex",
+	display:     "Codex",
+	installHint: "install Codex CLI first (https://developers.openai.com/codex)",
+	env:         codexLaunchEnv,
+	args:        codexLaunchArgs,
+}
+
+var openCodeAgent = launchAgent{
+	name:        "opencode",
+	display:     "opencode",
+	installHint: "install opencode first (https://opencode.ai)",
+	env:         openCodeLaunchEnv,
 }
 
 type claudeLaunchModels struct {
@@ -89,13 +179,21 @@ type claudeLaunchModels struct {
 	mainAccount                 config.ProviderAccount
 }
 
-func runLaunchClaude(cmd *cobra.Command, args []string) error {
+// runLaunch returns the RunE of a launch subcommand for agent.
+func runLaunch(agent launchAgent) func(cmd *cobra.Command, args []string) error {
+	return func(cmd *cobra.Command, args []string) error { return launchWith(agent, cmd, args) }
+}
+
+func launchWith(agent launchAgent, cmd *cobra.Command, args []string) error {
 	flags := cmd.Flags()
 	debug, _ := flags.GetBool("debug")
 	yes, _ := flags.GetBool("yes")
 	printEnv, _ := flags.GetBool("print-env")
 	port, _ := flags.GetInt("port")
-	noPassthrough, _ := flags.GetBool("no-passthrough")
+	noPassthrough := false
+	if flags.Lookup("no-passthrough") != nil {
+		noPassthrough, _ = flags.GetBool("no-passthrough")
+	}
 
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -106,10 +204,10 @@ func runLaunchClaude(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	claudeBin := ""
+	agentBin := ""
 	if !printEnv {
-		if claudeBin, err = exec.LookPath("claude"); err != nil {
-			return errors.New("claude not found in PATH; install Claude Code first (https://code.claude.com)")
+		if agentBin, err = exec.LookPath(agent.name); err != nil {
+			return fmt.Errorf("%s not found in PATH; %s", agent.name, agent.installHint)
 		}
 	}
 
@@ -136,7 +234,7 @@ func runLaunchClaude(cmd *cobra.Command, args []string) error {
 		if apiKey == "" {
 			apiKey = "pando"
 		}
-		env := claudeLaunchEnv(fmt.Sprintf("http://localhost:%d", port), apiKey, picked, !noPassthrough)
+		env := agent.env(fmt.Sprintf("http://localhost:%d", port), apiKey, picked, !noPassthrough)
 		keys := make([]string, 0, len(env))
 		for k := range env {
 			keys = append(keys, k)
@@ -144,6 +242,13 @@ func runLaunchClaude(cmd *cobra.Command, args []string) error {
 		sort.Strings(keys)
 		for _, k := range keys {
 			fmt.Printf("export %s=%s\n", k, strconv.Quote(env[k]))
+		}
+		if agent.args != nil {
+			quoted := []string{agent.name}
+			for _, a := range agent.args(fmt.Sprintf("http://localhost:%d", port), picked) {
+				quoted = append(quoted, shellQuote(a))
+			}
+			fmt.Printf("# then run: %s\n", strings.Join(quoted, " "))
 		}
 		return nil
 	}
@@ -180,13 +285,18 @@ func runLaunchClaude(cmd *cobra.Command, args []string) error {
 		}()
 	}
 
-	for _, w := range claudeSettingsConflicts(cwd) {
-		fmt.Fprintln(os.Stderr, "pando: warning:", w)
+	if agent.warnings != nil {
+		for _, w := range agent.warnings(cwd) {
+			fmt.Fprintln(os.Stderr, "pando: warning:", w)
+		}
 	}
-	fmt.Fprintf(os.Stderr, "pando: Claude Code -> %s via %s (proxy %s)\n", picked.main.ID, picked.mainAccount.Type, baseURL)
+	fmt.Fprintf(os.Stderr, "pando: %s -> %s via %s (proxy %s)\n", agent.display, picked.main.ID, picked.mainAccount.Type, baseURL)
 
-	env := claudeLaunchEnv(baseURL, token, picked, !noPassthrough)
-	child := exec.Command(claudeBin, args...)
+	env := agent.env(baseURL, token, picked, !noPassthrough)
+	if agent.args != nil {
+		args = append(agent.args(baseURL, picked), args...)
+	}
+	child := exec.Command(agentBin, args...)
 	child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
 	child.Env = mergeEnv(os.Environ(), env)
 
@@ -197,7 +307,7 @@ func runLaunchClaude(cmd *cobra.Command, args []string) error {
 	defer signal.Stop(sigs)
 
 	if err := child.Start(); err != nil {
-		return fmt.Errorf("start claude: %w", err)
+		return fmt.Errorf("start %s: %w", agent.name, err)
 	}
 	go func() {
 		for sig := range sigs {

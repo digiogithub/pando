@@ -2,14 +2,15 @@
 id: PANDO-US-0116
 type: story
 title: Serve project frames from a separate origin so project content cannot script the parent WebUI
-status: backlog
+status: done
 priority: high
 parent: PANDO-EP-0019
 author: mcp
 labels: [projects, security, api, webui]
 estimate: 8
 created: 2026-10-02T10:00:06Z
-updated: 2026-10-02T10:00:06Z
+updated: 2026-12-29T10:46:21Z
+closed: 2026-12-29T10:46:21Z
 ---
 
 ## Description

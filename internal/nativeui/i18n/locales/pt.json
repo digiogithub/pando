@@ -121,7 +121,13 @@
       "reopen": "Reabrir espaço de trabalho",
       "unknownTitle": "Projeto não encontrado",
       "unknownDescription": "Esse projeto não está mais disponível neste espaço de trabalho.",
-      "backToProjects": "Voltar para projetos"
+      "backToProjects": "Voltar para projetos",
+      "frameUnreachableTitle": "Não é possível acessar o quadro do projeto",
+      "frameUnreachableDescription": "O navegador não conseguiu carregar {{origin}}. As abas de projeto são servidas a partir deste endereço separado para que o conteúdo do projeto não possa controlar o Pando. Se o Pando usar um certificado autoassinado, abra o endereço uma vez, aceite o certificado e tente novamente.",
+      "frameUnavailableTitle": "As abas de projeto não estão disponíveis",
+      "frameUnavailableDescription": "Este servidor Pando não conseguiu iniciar o listener de quadros de projeto. Verifique o log do servidor e tente novamente.",
+      "retryFrame": "Tentar novamente",
+      "openFrameOrigin": "Abrir {{origin}}"
     },
     "view": {
       "loading": "Carregando projetos…",

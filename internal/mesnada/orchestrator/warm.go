@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/digiogithub/pando/internal/mesnada/depth"
@@ -47,6 +48,11 @@ type WarmRunResult struct {
 	// over IPC rather than an ACP warm child or external peer. Used only for
 	// metrics attribution (webHits).
 	Web bool
+	// Model and Persona are the model and persona the warm session actually ran
+	// with, as reported by the child (ACP session state or IPC result). Empty
+	// when the child did not report them (item E2).
+	Model   string
+	Persona string
 }
 
 // WarmTargetResolver routes a delegated task to a warm per-project ACP instance,
@@ -231,6 +237,12 @@ func (o *Orchestrator) tryStartWarm(task *models.Task) bool {
 		task.Status = models.TaskStatusCompleted
 		task.Output = res.Output
 		task.ACPSessionID = res.ChildSessionID
+		task.EffectiveModel = strings.TrimSpace(res.Model)
+		task.EffectivePersona = strings.TrimSpace(res.Persona)
+		if task.EffectivePersona == "" {
+			// The orchestrator persona was applied to the prompt itself.
+			task.EffectivePersona = strings.TrimSpace(task.Persona)
+		}
 		exit := 0
 		task.ExitCode = &exit
 		log.Printf("task_event=warm_completed task_id=%s project_id=%q child_session=%q stop_reason=%q output_len=%d",

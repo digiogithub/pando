@@ -11,14 +11,14 @@ import (
 func TestResolveStartupContextPublicBasePath(t *testing.T) {
 	t.Setenv("PANDO_PARENT_INSTANCE", "parent-1")
 	t.Setenv("PANDO_PROJECT_ID", "project-1")
-	t.Setenv("PANDO_PUBLIC_BASE", "/api/v1/projects/project-1/web")
+	t.Setenv("PANDO_PUBLIC_BASE", "/p/project-1")
 
 	ctx := resolveStartupContext(t.TempDir(), "serve")
 	if ctx.Mode != "project-child" {
 		t.Fatalf("mode = %q, want project-child", ctx.Mode)
 	}
-	if ctx.PublicBasePath != "/api/v1/projects/project-1/web" {
-		t.Fatalf("public base path = %q, want %q", ctx.PublicBasePath, "/api/v1/projects/project-1/web")
+	if ctx.PublicBasePath != "/p/project-1" {
+		t.Fatalf("public base path = %q, want %q", ctx.PublicBasePath, "/p/project-1")
 	}
 }
 
@@ -31,12 +31,20 @@ func TestResolveStartupContextIgnoresInvalidPublicBasePath(t *testing.T) {
 	if ctx.PublicBasePath != "" {
 		t.Fatalf("public base path = %q, want empty", ctx.PublicBasePath)
 	}
+
+	// The same-origin prefix of the first implementation is no longer served.
+	t.Setenv("PANDO_PUBLIC_BASE", "/api/v1/projects/project-1/web")
+
+	ctx = resolveStartupContext(t.TempDir(), "serve")
+	if ctx.PublicBasePath != "" {
+		t.Fatalf("public base path = %q, want empty", ctx.PublicBasePath)
+	}
 }
 
 func TestResolveStartupContextIgnoresPublicBasePathOutsideChildMode(t *testing.T) {
 	t.Setenv("PANDO_PARENT_INSTANCE", "")
 	t.Setenv("PANDO_PROJECT_ID", "")
-	t.Setenv("PANDO_PUBLIC_BASE", "/api/v1/projects/project-1/web")
+	t.Setenv("PANDO_PUBLIC_BASE", "/p/project-1")
 
 	ctx := resolveStartupContext(t.TempDir(), "serve")
 	if ctx.Mode != "serve" {
@@ -67,7 +75,7 @@ func TestResolveStartupContextConsumesChildToken(t *testing.T) {
 
 func TestResolveStartupContextPublicBasePathRejectsOddIDs(t *testing.T) {
 	t.Setenv("PANDO_PARENT_INSTANCE", "parent-1")
-	t.Setenv("PANDO_PUBLIC_BASE", `/api/v1/projects/a"><script>/web`)
+	t.Setenv("PANDO_PUBLIC_BASE", `/p/a"><script>`)
 
 	if ctx := resolveStartupContext(t.TempDir(), "serve"); ctx.PublicBasePath != "" {
 		t.Fatalf("public base path = %q, want empty", ctx.PublicBasePath)

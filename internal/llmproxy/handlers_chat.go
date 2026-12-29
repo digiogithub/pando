@@ -102,6 +102,9 @@ func (s *LLMProxyServer) handleChatCompletions(w http.ResponseWriter, r *http.Re
 	model := resolved.model
 	account := resolved.account
 
+	r, meter := startUsage(r, "chat", model, req.Stream)
+	defer meter.finish()
+
 	// Determine max tokens
 	maxTokens := model.DefaultMaxTokens
 	if maxTokens <= 0 {
@@ -185,6 +188,7 @@ func (s *LLMProxyServer) handleChatCompletions(w http.ResponseWriter, r *http.Re
 			case provider.EventComplete:
 				stopReason := "stop"
 				if event.Response != nil {
+					meter.setProviderUsage(event.Response.Usage)
 					stopReason = openAIFinishReason(event.Response.FinishReason, len(event.Response.ToolCalls) > 0)
 					// Emit any tool calls (with their full arguments) before finishing.
 					if len(event.Response.ToolCalls) > 0 {
@@ -231,6 +235,7 @@ func (s *LLMProxyServer) handleChatCompletions(w http.ResponseWriter, r *http.Re
 				}
 				return
 			case provider.EventError:
+				meter.setStatus(http.StatusBadGateway)
 				errMsg := "stream error"
 				if event.Error != nil {
 					errMsg = event.Error.Error()
@@ -251,6 +256,7 @@ func (s *LLMProxyServer) handleChatCompletions(w http.ResponseWriter, r *http.Re
 		// Non-streaming response
 		resp, err := prov.SendMessages(ctx, internalMsgs, reqTools)
 		if err != nil {
+			meter.setStatus(http.StatusInternalServerError)
 			writeOpenAIError(w, http.StatusInternalServerError, openAIErrorDetail{
 				Message: fmt.Sprintf("provider error: %s", err.Error()),
 				Type:    "server_error",
@@ -258,6 +264,7 @@ func (s *LLMProxyServer) handleChatCompletions(w http.ResponseWriter, r *http.Re
 			return
 		}
 
+		meter.setProviderUsage(resp.Usage)
 		stopReason := openAIFinishReason(resp.FinishReason, len(resp.ToolCalls) > 0)
 		respMsg := &openAIChatMessage{
 			Role:    "assistant",

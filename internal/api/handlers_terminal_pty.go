@@ -49,9 +49,9 @@ var ptyUpgrader = websocket.Upgrader{
 // It is defence in depth rather than the primary boundary: authMiddleware
 // already requires the token, which lives in localStorage and is sent in a
 // header or query parameter, so a hostile page has no ambient credential to
-// replay. The one cookie that authenticates requests (the project proxy cookie)
-// is honoured only on proxy paths, and websocket upgrades authenticated by it
-// alone additionally need a same-origin proof (see cookieRequestAllowed).
+// replay. No cookie authenticates this listener; the project frame cookie lives
+// on the separate frame listener, where websocket upgrades authenticated by it
+// alone need a same-origin proof (see cookieRequestAllowed).
 // Loopback origins are allowed so the Vite dev server (:5173 against the API on
 // :8080) keeps working.
 func checkPtyOrigin(r *http.Request) bool {

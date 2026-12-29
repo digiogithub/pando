@@ -5,7 +5,8 @@ import { useProjectStore } from '@pando/client/stores/projectStore'
 import { useProjectTabsStore, type ProjectTabActionResult } from '@pando/client/stores/projectTabsStore'
 import { useToastStore } from '@pando/client/stores/toastStore'
 import { Button, EmptyState, Spinner } from '@/components/ui'
-import { ArrowLeft, CircleAlert, FolderOpen, RefreshCw, X } from '@/components/ui/icons'
+import { ArrowLeft, CircleAlert, ExternalLink, FolderOpen, RefreshCw, X } from '@/components/ui/icons'
+import { openExternal } from '@/utils/openExternal'
 
 function translateNotice(
   t: (key: string, options?: Record<string, unknown>) => string,
@@ -65,6 +66,47 @@ export default function ProjectWorkspace() {
               path: project?.path || id,
             })}
           />
+        </div>
+      </div>
+    )
+  }
+
+  if (tab.state === 'running' && (tab.frameStatus === 'unreachable' || tab.frameStatus === 'unavailable')) {
+    // The frame lives on a separate origin (the frame listener). A plain
+    // browser may refuse its self-signed certificate until it is accepted for
+    // that origin too, and a server without the listener cannot show tabs.
+    const unreachable = tab.frameStatus === 'unreachable'
+    const origin = tab.frameOrigin
+    return (
+      <div className="project-workspace" data-project-id={id} data-state="frame-error" data-frame-status={tab.frameStatus}>
+        <div className="project-workspace-overlay">
+          <div className="project-workspace-panel">
+            <EmptyState
+              icon={<CircleAlert size={20} />}
+              title={t(unreachable ? 'projects.workspace.frameUnreachableTitle' : 'projects.workspace.frameUnavailableTitle')}
+              description={unreachable
+                ? t('projects.workspace.frameUnreachableDescription', { origin: origin ?? '' })
+                : t('projects.workspace.frameUnavailableDescription')}
+            />
+            <div className="project-workspace-actions">
+              <Button
+                variant="primary"
+                icon={<RefreshCw size={14} />}
+                onClick={() => useProjectTabsStore.getState().setRuntimeState(id, { frameStatus: 'pending' })}
+              >
+                {t('projects.workspace.retryFrame')}
+              </Button>
+              {unreachable && origin && (
+                <Button
+                  variant="secondary"
+                  icon={<ExternalLink size={14} />}
+                  onClick={() => openExternal(`${origin}/health`)}
+                >
+                  {t('projects.workspace.openFrameOrigin', { origin })}
+                </Button>
+              )}
+            </div>
+          </div>
         </div>
       </div>
     )

@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Frame, type Page } from '@playwright/test'
 
 const baseURL = process.env.PANDO_E2E_BASE_URL
 const projectDir = process.env.PANDO_E2E_PROJECT_DIR
@@ -11,6 +11,11 @@ async function dismissSetupAssistantIfPresent(page: Page) {
     await cancel.click()
     await expect(page.locator('.ui-dialog-overlay')).toHaveCount(0)
   }
+}
+
+// The project frame lives on the frame listener, a separate origin (PANDO-US-0116).
+function projectFrame(page: Page, projectID: string): Frame | null {
+  return page.frames().find((frame) => frame.url().includes(`/p/${projectID}/`)) ?? null
 }
 
 test.describe('project tabs', () => {
@@ -44,7 +49,11 @@ test.describe('project tabs', () => {
     })
     expect(initResponse.ok()).toBeTruthy()
 
-    await page.addInitScript((value) => localStorage.setItem('pando_token', value), token)
+    // Init scripts run in every frame: seed the token in the top-level parent
+    // page only, so the frame-origin storage checks below stay meaningful.
+    await page.addInitScript((value) => {
+      if (window.top === window) localStorage.setItem('pando_token', value)
+    }, token)
     await page.goto('/projects')
     await dismissSetupAssistantIfPresent(page)
 
@@ -68,13 +77,58 @@ test.describe('project tabs', () => {
     await expect(frame.locator('.xterm').first()).toBeVisible()
 
     await expect.poll(async () => page.evaluate(() => window.localStorage.getItem('pando_token'))).toBe(token)
+
+    // Separate origin: the frame cannot touch the parent, and the parent's
+    // storage holds nothing of the child.
+    await expect.poll(() => projectFrame(page, projectID)).not.toBeNull()
+    const child = projectFrame(page, projectID)!
+    const parentOrigin = new URL(page.url()).origin
+    const frameOrigin = new URL(child.url()).origin
+    expect(frameOrigin).not.toBe(parentOrigin)
+    expect(child.url()).not.toContain('ticket=')
     await expect.poll(async () =>
       page.evaluate(() => Object.keys(window.localStorage).some((key) => key.startsWith('pando_token@'))),
-    ).toBe(true)
+    ).toBe(false)
 
-    const childTerminalPath = await frameElement.evaluate((element) =>
-      (element as HTMLIFrameElement).contentWindow?.location.pathname ?? '',
-    )
+    const isolation = await child.evaluate(async ({ parent, parentToken }) => {
+      const blocked = (fn: () => unknown) => {
+        try {
+          fn()
+          return 'readable'
+        } catch (error) {
+          return (error as Error).name
+        }
+      }
+      let apiRead = 'readable'
+      try {
+        await fetch(`${parent}/api/v1/sessions`, { credentials: 'include' })
+      } catch (error) {
+        apiRead = (error as Error).name
+      }
+      const storage = Object.keys(window.localStorage).map((key) => window.localStorage.getItem(key) ?? '')
+      return {
+        storage: blocked(() => window.parent.localStorage.length),
+        dom: blocked(() => window.parent.document.title),
+        apiRead,
+        tokenInStorage: storage.some((value) => value.includes(parentToken)),
+        cookie: document.cookie,
+        parentOrigin: (window as unknown as { __PANDO_PARENT_ORIGIN__?: string }).__PANDO_PARENT_ORIGIN__,
+      }
+    }, { parent: parentOrigin, parentToken: token })
+    expect(isolation.storage).toBe('SecurityError')
+    expect(isolation.dom).toBe('SecurityError')
+    expect(isolation.apiRead).toBe('TypeError')
+    expect(isolation.tokenInStorage).toBe(false)
+    expect(isolation.cookie).not.toContain('pando_frame')
+    expect(isolation.parentOrigin).toBe(parentOrigin)
+
+    // Without the token the parent API refuses the frame origin outright.
+    const fromFrame = await request.get('/api/v1/sessions', { headers: { Origin: frameOrigin } })
+    expect(fromFrame.status()).toBe(403)
+    const anonymous = await request.get('/api/v1/sessions')
+    expect(anonymous.status()).toBe(401)
+
+    const childTerminalPath = new URL(projectFrame(page, projectID)!.url()).pathname
     expect(childTerminalPath).toContain('/terminal')
 
     await page.getByRole('tab').first().click()
@@ -84,9 +138,7 @@ test.describe('project tabs', () => {
     await expect(page).toHaveURL(new RegExp(`/projects/${projectID}/workspace$`))
     await expect(frame.locator('.xterm').first()).toBeVisible()
     await expect
-      .poll(async () => frameElement.evaluate((element) =>
-        (element as HTMLIFrameElement).contentWindow?.location.pathname ?? '',
-      ))
+      .poll(() => new URL(projectFrame(page, projectID)?.url() ?? 'about:blank').pathname)
       .toBe(childTerminalPath)
 
     page.on('dialog', (dialog) => void dialog.accept())

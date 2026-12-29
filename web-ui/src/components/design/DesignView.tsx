@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useDesignStore } from '@pando/client/stores/designStore'
+import { rebasePreviewURL } from '@pando/client/services/api'
 import { openExternal } from '@/utils/openExternal'
 import { Button, SegmentedControl } from '@/components/ui'
 import { LayoutGrid, Palette, TriangleAlert } from '@/components/ui/icons'
@@ -39,7 +40,7 @@ export default function DesignView() {
   // The canvas opens in its own window: it is the overview of every artifact,
   // and it belongs beside Pando rather than inside one of its panes.
   const openCanvas = async () => {
-    const url = await canvasURL()
+    const url = rebasePreviewURL((await canvasURL()) ?? undefined)
     if (url) void openExternal(url)
   }
 

@@ -23,6 +23,51 @@ it inside the native desktop window.
 > running Pando. The server binds to `localhost` by default; think carefully before exposing it
 > with `--host 0.0.0.0` (prefer a VPN such as Tailscale/ZeroTier) and enable WebUI Access below.
 
+## Project tabs and the frame origin
+
+With `[Projects] Enabled = true`, clicking a project opens it in a tab of the main Web UI. Each
+tab is an iframe showing that project's own Pando instance (a background `pando serve` child,
+reached through the parent; the child's token never leaves the server).
+
+Project frames are served from a **separate origin**: the parent opens a second listener, the
+*frame listener*, on an ephemeral port next to the main one (same bind host, same certificate,
+registered in the sandbox port guard). A project is mounted at
+`https://<host>:<frame port>/p/<project id>/`. Because the port differs, the browser treats the
+frame as another origin: a script inside a project tab (a design preview, an extension panel, a
+hostile file of the project) cannot read the parent's stored token, touch the parent page or
+call the parent API. The parent API refuses any request whose `Origin` is the frame origin.
+
+How a tab authenticates:
+
+1. The Web UI asks the parent API for a ticket (`POST /api/v1/projects/{id}/web/ticket`; the
+   open and list endpoints also return one in `web_url`). A ticket is random, single use,
+   valid for 30 seconds and bound to one project.
+2. The iframe loads `…/p/<id>/?ticket=…`. The frame listener redeems it, sets an `HttpOnly`,
+   `SameSite=Strict` cookie scoped to `/p/<id>/` and redirects to the clean URL. The cookie is
+   an HMAC with a per-process secret, never an API token, and stops working when the parent
+   restarts (the tab then fetches a new ticket).
+3. Writes and websocket upgrades authenticated only by that cookie must come from the frame
+   origin itself (`Sec-Fetch-Site: same-origin` or a matching `Origin`).
+
+The frame listener follows the main listener: it moves with the external-access toggle (keeping
+its port when it can), it is closed on shutdown, and when the server is exposed behind
+**WebUI Access** a frame without a session answers `401 basic_auth_required`. The session can
+only be minted through the parent API, which is itself behind basic auth.
+
+Trade-off: there is one frame origin for all projects. Children are isolated from the parent
+UI, **not from each other**: a script in one project tab could request another open project
+through the shared origin. Per-project ports would close that gap at the cost of one listener
+(and, in a plain browser, one certificate acceptance) per open tab.
+
+Design previews work inside project tabs: they are served through the frame origin. The
+parent-origin path `/api/v1/projects/{id}/web/` remains for header-authenticated API clients
+(the native desktop shell) and still refuses previews.
+
+If the browser cannot reach the frame origin (closed port, or a self-signed certificate not yet
+accepted for that port), the tab shows the frame address with **Open** (accept the certificate
+there) and **Retry**. Importing Pando's local CA (`~/.config/pando/tls/ca.crt`) avoids the
+prompt altogether.
+
 ## Decision model settings
 
 **Settings > Decision model** (AI group) configures the shared [decision model](decision-model.md)

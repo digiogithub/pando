@@ -121,7 +121,13 @@
       "reopen": "Reabrir espacio de trabajo",
       "unknownTitle": "Proyecto no encontrado",
       "unknownDescription": "Ese proyecto ya no está disponible en este espacio de trabajo.",
-      "backToProjects": "Volver a proyectos"
+      "backToProjects": "Volver a proyectos",
+      "frameUnreachableTitle": "No se puede acceder al marco del proyecto",
+      "frameUnreachableDescription": "El navegador no pudo cargar {{origin}}. Las pestañas de proyecto se sirven desde esta dirección separada para que el contenido del proyecto no pueda controlar Pando. Si Pando usa un certificado autofirmado, abre la dirección una vez, acepta el certificado y vuelve a intentarlo.",
+      "frameUnavailableTitle": "Las pestañas de proyecto no están disponibles",
+      "frameUnavailableDescription": "Este servidor de Pando no pudo iniciar su listener de marcos de proyecto. Revisa el log del servidor y vuelve a intentarlo.",
+      "retryFrame": "Reintentar",
+      "openFrameOrigin": "Abrir {{origin}}"
     },
     "view": {
       "loading": "Cargando proyectos…",

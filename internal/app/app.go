@@ -705,6 +705,9 @@ func New(ctx context.Context, conn *sql.DB, opts ...AppOptions) (*App, error) {
 		// KB is available → the gate then verifies filesystem artifacts only.
 		if app.Remembrances != nil {
 			mesnadaCfg.MemoryRefValidator = makeMemoryRefValidator(ctx, app.Remembrances.KB)
+			// D2 follow-up: let the parent-facing conclusion rendering show whether
+			// each memory_ref exists plus a short title. nil-safe when KB is nil.
+			mesnadaCfg.MemoryLookup = makeMemoryLookup(ctx, app.Remembrances.KB)
 		}
 		// Wire warm-target routing (Phase 7.3): a delegated task whose project is
 		// known is run inside an already-running per-project ACP instance instead of
@@ -1093,6 +1096,42 @@ func makeMemoryRefValidator(ctx context.Context, store *kb.KBStore) conclusion.M
 	}
 }
 
+// memoryLookupTimeout bounds a single memory_ref lookup so rendering a
+// conclusion never stalls on a slow or locked KB.
+const memoryLookupTimeout = 2 * time.Second
+
+// makeMemoryLookup returns a conclusion.MemoryLookup backed by the knowledge
+// base: the ref is tried first as a memory key, then as a KB document path.
+// Store errors are reported as errors (rendered "unresolved" by the
+// resolver); a nil store yields a nil lookup (plain memory_refs rendering).
+func makeMemoryLookup(ctx context.Context, store *kb.KBStore) conclusion.MemoryLookup {
+	if store == nil {
+		return nil
+	}
+	return func(ref string) (string, bool, error) {
+		ref = strings.TrimSpace(ref)
+		if ref == "" {
+			return "", false, nil
+		}
+		lookupCtx, cancel := context.WithTimeout(ctx, memoryLookupTimeout)
+		defer cancel()
+		doc, err := store.GetMemoryByKey(lookupCtx, ref)
+		if err != nil {
+			return "", false, err
+		}
+		if doc == nil {
+			doc, err = store.GetDocument(lookupCtx, ref)
+			if err != nil {
+				return "", false, err
+			}
+		}
+		if doc == nil {
+			return "", false, nil
+		}
+		return doc.Content, true, nil
+	}
+}
+
 // parseDelegationDuration parses a delegation duration string, returning 0 (the
 // orchestrator's "use the package default" value) for a blank or malformed
 // value. A bad duration is logged once rather than failing startup: the breaker
@@ -1263,6 +1302,8 @@ func makeWarmTargetResolver(mgr *project.Manager, cfg *config.Config) mesnadaOrc
 			StopReason:     res.StopReason,
 			External:       res.External,
 			Web:            res.Web,
+			Model:          res.Model,
+			Persona:        res.Persona,
 		}, nil
 	})
 }
@@ -1301,6 +1342,8 @@ func makeExternalDelegationRecoverer(mgr *project.Manager) mesnadaOrch.ExternalD
 					StopReason:     res.StopReason,
 					External:       res.External,
 					Web:            res.Web,
+					Model:          res.Model,
+					Persona:        res.Persona,
 				}
 			}
 			return wr, mesnadaOrch.RecoveryCompleted, nil

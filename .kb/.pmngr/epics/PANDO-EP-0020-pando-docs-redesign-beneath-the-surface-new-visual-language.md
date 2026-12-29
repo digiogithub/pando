@@ -2,12 +2,13 @@
 id: PANDO-EP-0020
 type: epic
 title: "pando-docs redesign \"Beneath the surface\": new visual language, home, video guides section and docs/blog layouts on the Hugo site"
-status: backlog
+status: in_progress
 priority: high
 author: mcp
 labels: [docs, pando-docs, design, hugo]
 created: 2026-10-02T12:14:18Z
-updated: 2026-10-02T12:14:18Z
+updated: 2026-12-29T10:39:56Z
+started: 2026-12-29T10:39:56Z
 ---
 
 ## Description

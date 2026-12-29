@@ -129,6 +129,8 @@ func (m *Manager) delegateViaIPC(ctx context.Context, endpoint, cwd, promptText,
 		StopReason:     res.StopReason,
 		External:       external,
 		Web:            web,
+		Model:          res.Model,
+		Persona:        res.Persona,
 	}, nil
 }
 
@@ -233,6 +235,8 @@ func (m *Manager) recoverDelegationViaIPC(ctx context.Context, endpoint, workdir
 			StopReason:     st.StopReason,
 			External:       external,
 			Web:            web,
+			Model:          st.Model,
+			Persona:        st.Persona,
 		}, protocol.DelegationStateCompleted, nil
 	case protocol.DelegationStateRunning:
 		return nil, protocol.DelegationStateRunning, nil

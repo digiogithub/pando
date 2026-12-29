@@ -506,6 +506,10 @@ export interface OrchestratorTask {
   model: string
   /** persona in effect for this delegated/persona-scoped run; empty when unset */
   persona?: string
+  /** model the delegated session actually ran with, when known (E2); `model` is the requested one */
+  effective_model?: string
+  /** persona the delegated session actually ran with, when known (E2); `persona` is the requested one */
+  effective_persona?: string
   status: 'running' | 'completed' | 'error' | 'pending'
   progress: number
   tokens: number
@@ -802,7 +806,10 @@ export interface ProjectWebInstance {
   name: string
   path: string
   web_port?: number
+  /** Absolute frame-listener URL with a single-use ticket. */
   web_url?: string
+  /** Origin of the frame listener the project UI is served from. */
+  frame_origin?: string
   pid?: number
   state: 'starting' | 'running' | 'error' | 'stopped'
   started_at: string
@@ -822,7 +829,18 @@ export interface ProjectTab {
   error?: string
   busy?: boolean
   childTitle?: string
+  /**
+   * State of the tab's frame on the frame origin: `pending` when a retry was
+   * requested, `checking` while a ticket is fetched and the frame origin
+   * probed, `ready` once it answered, `unreachable` when the browser cannot
+   * reach the frame listener (closed port, refused certificate), `unavailable`
+   * when the server has no frame listener.
+   */
+  frameStatus?: ProjectFrameStatus
+  frameOrigin?: string
 }
+
+export type ProjectFrameStatus = 'pending' | 'checking' | 'ready' | 'unreachable' | 'unavailable'
 
 // Settings / config types (matching SettingsResponse in handlers_settings.go)
 export interface SettingsConfig {

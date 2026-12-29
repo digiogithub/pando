@@ -34,3 +34,6 @@ Follow-up of an independent read-only security review of [[project_workspaces_we
 - The child's stderr tail is returned to authenticated callers on startup failure.
 - Orphans from a crashed parent stay up for ~3s plus shutdown; on Windows the watchdog is disabled.
 - Desktop webviews (WebKitGTK / WKWebView / WebView2) not verified live: see [[project_workspaces_desktop_tui]].
+## Update 2026-12-29: M4 resolved by PANDO-US-0116
+
+Project frames now load from a separate origin; see [[pando/changes/project_frames_separate_origin_us0116.md]]. The residual risk "same-origin frame: hostile project content can script the parent UI" is closed. New residual risks: children share the frame origin (isolated from the parent, not from each other); the frame port is not fixed between restarts; a plain browser with a self-signed certificate may need to accept the frame port separately (import `~/.config/pando/tls/ca.crt` to avoid it). F5 child prefix pattern is now `^/p/[A-Za-z0-9-]+$`.

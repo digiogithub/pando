@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/digiogithub/pando/internal/config"
@@ -40,6 +41,11 @@ type DelegateResult struct {
 	// Web is true when this result came from a manager-owned project web child
 	// reached over the IPC bus instead of an ACP warm child or external peer.
 	Web bool
+	// Model and Persona are the model and persona the delegated session ran
+	// with, as reported by the child (ACP session state or IPC result). Empty
+	// when not reported. Display-only (item E2).
+	Model   string
+	Persona string
 }
 
 // Delegate runs promptText inside the already-running ("warm") child ACP
@@ -392,10 +398,13 @@ func (m *Manager) delegateOn(ctx context.Context, projectID string, inst *Instan
 		return nil, fmt.Errorf("delegated prompt failed: %w", promptErr)
 	}
 
+	model, persona := sessionRuntimeFromNewSession(newResp)
 	return &DelegateResult{
 		ChildSessionID: string(sid),
 		Output:         sink.text(),
 		StopReason:     string(promptResp.StopReason),
+		Model:          model,
+		Persona:        persona,
 	}, nil
 }
 
@@ -428,4 +437,18 @@ func (m *Manager) closeDelegatedSession(inst *Instance, sid acpsdk.SessionId) {
 // handshake. The child does not depend on the exact value.
 func pandoVersionForDelegation() string {
 	return "1.0.0"
+}
+
+// sessionRuntimeFromNewSession extracts the model and persona a delegated warm
+// session runs with from the child's session/new response: the current model id
+// (unstable ACP models state) and the Pando persona state carried in _meta
+// (currentPersonaId). Missing data yields empty strings.
+func sessionRuntimeFromNewSession(resp acpsdk.NewSessionResponse) (model, persona string) {
+	if resp.Models != nil {
+		model = strings.TrimSpace(string(resp.Models.CurrentModelId))
+	}
+	if v, ok := resp.Meta["currentPersonaId"].(string); ok {
+		persona = strings.TrimSpace(v)
+	}
+	return model, persona
 }

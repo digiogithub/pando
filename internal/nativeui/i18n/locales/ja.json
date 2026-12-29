@@ -121,7 +121,13 @@
       "reopen": "ワークスペースを再度開く",
       "unknownTitle": "プロジェクトが見つかりません",
       "unknownDescription": "このプロジェクトはこのワークスペースでは利用できなくなりました。",
-      "backToProjects": "プロジェクト一覧に戻る"
+      "backToProjects": "プロジェクト一覧に戻る",
+      "frameUnreachableTitle": "プロジェクトフレームに接続できません",
+      "frameUnreachableDescription": "ブラウザーが {{origin}} を読み込めませんでした。プロジェクトの内容が Pando を操作できないよう、プロジェクトタブはこの別のアドレスから配信されます。Pando が自己署名証明書を使用している場合は、このアドレスを一度開いて証明書を受け入れてから再試行してください。",
+      "frameUnavailableTitle": "プロジェクトタブは利用できません",
+      "frameUnavailableDescription": "この Pando サーバーはプロジェクトフレームのリスナーを起動できませんでした。サーバーログを確認してから再試行してください。",
+      "retryFrame": "再試行",
+      "openFrameOrigin": "{{origin}} を開く"
     },
     "view": {
       "loading": "プロジェクトを読み込んでいます…",

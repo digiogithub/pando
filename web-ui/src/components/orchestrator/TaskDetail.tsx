@@ -3,6 +3,7 @@ import { IconButton } from '@/components/ui'
 import type { OrchestratorTask, OrchestratorToolCall } from '@pando/client/types'
 import StatusBadge from '@/components/shared/StatusBadge'
 import ProgressBar from '@/components/shared/ProgressBar'
+import { requestedIfDifferent, taskDisplayModel, taskDisplayPersona } from '@/utils/taskRuntime'
 
 function formatDate(iso: string): string {
   try {
@@ -70,6 +71,10 @@ export default function TaskDetail({
   onClose: () => void
   width?: number
 }) {
+  const displayModel = taskDisplayModel(task)
+  const requestedModel = requestedIfDifferent(displayModel, task.model)
+  const displayPersona = taskDisplayPersona(task)
+  const requestedPersona = requestedIfDifferent(displayPersona, task.persona)
   return (
     <div className="view-detail" style={width ? { width } : undefined}>
       <div className="view-detail-header">
@@ -99,12 +104,18 @@ export default function TaskDetail({
           </div>
           <div className="detail-meta-row">
             <Cpu size={12} />
-            <span>Model: <span className="value font-mono">{task.model}</span></span>
+            <span>
+              Model: <span className="value font-mono">{displayModel}</span>
+              {requestedModel && <span className="text-muted"> (requested {requestedModel})</span>}
+            </span>
           </div>
-          {task.persona && (
+          {displayPersona && (
             <div className="detail-meta-row">
               <User size={12} />
-              <span>Persona: <span className="value">{task.persona}</span></span>
+              <span>
+                Persona: <span className="value">{displayPersona}</span>
+                {requestedPersona && <span className="text-muted"> (requested {requestedPersona})</span>}
+              </span>
             </div>
           )}
           <div className="detail-meta-row">

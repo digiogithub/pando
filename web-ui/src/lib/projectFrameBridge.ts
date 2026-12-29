@@ -23,13 +23,49 @@ export type ProjectFrameParentMessage =
   | { type: 'pando:theme'; themeId: ThemeId; accent: AccentPreset | null; uiSize: UIScale }
   | { type: 'pando:language'; lang: string }
 
-type ParentWindowLike = Pick<Window, 'addEventListener' | 'removeEventListener' | 'location'>
-type ChildWindowLike = Pick<Window, 'addEventListener' | 'removeEventListener' | 'location' | 'parent'>
+type ParentWindowLike = Pick<Window, 'addEventListener' | 'removeEventListener'>
+type ChildWindowLike = Pick<Window, 'addEventListener' | 'removeEventListener' | 'parent'> & {
+  __PANDO_PARENT_ORIGIN__?: string
+}
+
+// Project frames are served from the frame listener, a different origin than
+// the parent WebUI (PANDO-US-0116). Each side therefore checks event.origin
+// against the other side's origin, never its own, and addresses every message
+// to that origin explicitly.
 
 export interface ProjectFrameBridgeTarget {
   projectId: string
+  /** Origin the frame was loaded from (the frame listener). */
+  origin: string
   source: MessageEventSource | null
   postMessage: (message: ProjectFrameParentMessage, targetOrigin: string) => void
+}
+
+/**
+ * Origin of a frame URL, or null when the URL is not absolute http(s). A frame
+ * on the parent's own origin is refused: it would be able to script the parent.
+ */
+export function projectFrameOrigin(frameUrl: string, parentOrigin: string): string | null {
+  try {
+    const url = new URL(frameUrl)
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
+    if (url.origin === parentOrigin) return null
+    return url.origin
+  } catch {
+    return null
+  }
+}
+
+/** Parent origin the frame proxy injected into the child document. */
+export function readInjectedParentOrigin(hostWindow: ChildWindowLike = window): string | null {
+  const value = hostWindow.__PANDO_PARENT_ORIGIN__
+  if (typeof value !== 'string' || !value) return null
+  try {
+    const url = new URL(value)
+    return url.origin === value ? value : null
+  } catch {
+    return null
+  }
 }
 
 interface ProjectFrameParentBridgeOptions {
@@ -45,6 +81,8 @@ interface ProjectFrameParentBridgeOptions {
 interface ProjectFrameChildBridgeOptions {
   hostWindow?: ChildWindowLike
   parentWindow?: MessageEventSource | null
+  /** Origin of the parent WebUI; defaults to the one the frame proxy injected. */
+  parentOrigin?: string | null
   onFocus: () => void
   onTheme: (payload: Extract<ProjectFrameParentMessage, { type: 'pando:theme' }>) => void
   onLanguage: (payload: Extract<ProjectFrameParentMessage, { type: 'pando:language' }>) => void
@@ -126,12 +164,10 @@ export function createProjectFrameParentBridge({
   onNotification,
   onShortcut,
 }: ProjectFrameParentBridgeOptions) {
-  const origin = hostWindow.location.origin
-
   const onMessage = (event: MessageEvent) => {
-    if (event.origin !== origin) return
     const target = getTargetBySource(event.source)
     if (!target) return
+    if (!target.origin || event.origin !== target.origin) return
 
     const message = parseProjectFrameChildMessage(event.data)
     if (!message) return
@@ -162,8 +198,8 @@ export function createProjectFrameParentBridge({
 
   const send = (projectId: string, message: ProjectFrameParentMessage) => {
     const target = getTargetByProjectId(projectId)
-    if (!target) return
-    target.postMessage(message, origin)
+    if (!target || !target.origin) return
+    target.postMessage(message, target.origin)
   }
 
   return {
@@ -180,14 +216,17 @@ export function createProjectFrameParentBridge({
 export function createProjectChildBridge({
   hostWindow = window,
   parentWindow = hostWindow.parent,
+  parentOrigin = readInjectedParentOrigin(hostWindow),
   onFocus,
   onTheme,
   onLanguage,
 }: ProjectFrameChildBridgeOptions) {
-  const origin = hostWindow.location.origin
+  // Without a known parent origin the bridge stays silent: it neither accepts
+  // messages nor posts any, rather than guessing a target.
+  const origin = parentOrigin ?? null
 
   const onMessage = (event: MessageEvent) => {
-    if (event.origin !== origin) return
+    if (!origin || event.origin !== origin) return
     if (event.source !== parentWindow) return
 
     const message = parseProjectFrameParentMessage(event.data)
@@ -209,7 +248,7 @@ export function createProjectChildBridge({
   hostWindow.addEventListener('message', onMessage)
 
   const post = (message: ProjectFrameChildMessage) => {
-    if (!parentWindow || typeof (parentWindow as Window).postMessage !== 'function') return
+    if (!origin || !parentWindow || typeof (parentWindow as Window).postMessage !== 'function') return
     ;(parentWindow as Window).postMessage(message, origin)
   }
 

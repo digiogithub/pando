@@ -10,7 +10,10 @@ import (
 	"github.com/digiogithub/pando/internal/config"
 )
 
-var publicBasePathPattern = regexp.MustCompile(`^/api/v1/projects/[A-Za-z0-9-]+/web$`)
+// publicBasePathPattern is the only prefix a project child serves its UI under:
+// the parent's frame listener mounts each child at /p/{id} (see
+// internal/api/project_frames.go).
+var publicBasePathPattern = regexp.MustCompile(`^/p/[A-Za-z0-9-]+$`)
 
 // startupModeProjectChild is the startup mode of a Pando spawned by a parent
 // instance to serve one project (PANDO_PARENT_INSTANCE is set).

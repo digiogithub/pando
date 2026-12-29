@@ -109,6 +109,10 @@ type DelegationRunResult struct {
 	SessionID  string `json:"session_id"`
 	Output     string `json:"output"`
 	StopReason string `json:"stop_reason,omitempty"`
+	// Model and Persona report what the delegated session actually ran with
+	// (additive, omitempty: older peers leave them empty). Display-only.
+	Model   string `json:"model,omitempty"`
+	Persona string `json:"persona,omitempty"`
 }
 
 // Delegation lifecycle states reported by delegation.status.
@@ -141,6 +145,9 @@ type DelegationStatusResult struct {
 	SessionID  string `json:"session_id,omitempty"`
 	Output     string `json:"output,omitempty"`
 	StopReason string `json:"stop_reason,omitempty"`
+	// Model and Persona mirror DelegationRunResult (additive, omitempty).
+	Model   string `json:"model,omitempty"`
+	Persona string `json:"persona,omitempty"`
 }
 
 // DelegationCancelParams is the parameter struct for delegation.cancel. It keys

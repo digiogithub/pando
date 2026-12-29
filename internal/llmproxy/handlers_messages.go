@@ -193,6 +193,9 @@ func (s *LLMProxyServer) handleAnthropicMessages(w http.ResponseWriter, r *http.
 	model := resolved.model
 	account := resolved.account
 
+	r, meter := startUsage(r, "messages", model, req.Stream)
+	defer meter.finish()
+
 	// Providers that speak the Messages API natively get the request as is.
 	if !s.config.NoPassthrough {
 		if up, ok := provider.NativeAnthropicUpstream(account, model); ok {
@@ -217,6 +220,7 @@ func (s *LLMProxyServer) handleAnthropicMessages(w http.ResponseWriter, r *http.
 	prov, err := provider.NewProviderFromAccount(account, model, maxTokens, systemMsg,
 		reasoningEffortOptions(model, requestedEffort(model, req.Thinking, req.OutputConfig))...)
 	if err != nil {
+		meter.setStatus(http.StatusInternalServerError)
 		writeAnthropicError(w, http.StatusInternalServerError, fmt.Sprintf("failed to create provider: %s", err.Error()))
 		return
 	}
@@ -238,9 +242,11 @@ func (s *LLMProxyServer) handleAnthropicMessages(w http.ResponseWriter, r *http.
 	resp, err := prov.SendMessages(ctx, internalMsgs, reqTools)
 	if err != nil {
 		status, errType := anthropicProviderError(err)
+		meter.setStatus(status)
 		writeAnthropicErrorType(w, status, errType, fmt.Sprintf("provider error: %s", err.Error()))
 		return
 	}
+	meter.setProviderUsage(resp.Usage)
 
 	text, toolCalls := resp.Content, resp.ToolCalls
 	stopReason := anthropicStopReason(resp.FinishReason, len(toolCalls) > 0)

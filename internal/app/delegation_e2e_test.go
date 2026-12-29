@@ -59,7 +59,7 @@ func TestDelegationE2E_CaseA_LiveInjection(t *testing.T) {
 	}
 	// The injected content is the production FormatForParent rendering of the task
 	// (using the same resolver the supervisor uses).
-	want := conclusion.FormatForParent(task, supervisorResolveOptions(task))
+	want := conclusion.FormatForParent(task, supervisorResolveOptions(task, nil))
 	if len(inj.injectArgs) != 1 || inj.injectArgs[0] != want {
 		t.Fatalf("injected content mismatch.\n got: %q\nwant: %q", inj.injectArgs, want)
 	}
