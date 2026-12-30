@@ -889,6 +889,11 @@ type MCPServerConfig struct {
 	// HttpEnabled enables the HTTP/streamable transport. Default: true.
 	HttpEnabled bool `json:"httpEnabled,omitempty" toml:"HttpEnabled"`
 
+	// Profile narrows the exposed tools after the group flags are applied:
+	// "coder" (default, every enabled tool), "readonly" (no tool that changes
+	// local state) or "research" (web, documentation, KB and code search).
+	Profile string `json:"profile,omitempty" toml:"Profile"`
+
 	// FileTools exposes file-system tools (view/read, glob, grep, ls) and optionally
 	// write-side tools (write, edit, patch) to MCP clients.
 	FileTools MCPServerFileToolsConfig `json:"fileTools,omitempty" toml:"FileTools"`

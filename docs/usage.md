@@ -34,6 +34,7 @@ pando update
 # Disable one MCP transport if needed
 pando mcp-server --no-stdio
 pando mcp-server --no-http
+pando mcp-server --profile readonly   # see docs/mcp-server.md
 
 # Convert a document (docx, pdf, xlsx, pptx, html, csv, epub, …) to Markdown
 pando convert report.docx              # prints Markdown to stdout

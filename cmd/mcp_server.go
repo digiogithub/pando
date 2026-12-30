@@ -65,6 +65,7 @@ func init() {
 	mcpServerCmd.Flags().Bool("gateway-expose", false, "Re-export MCPGateway tools through this MCP server")
 	mcpServerCmd.Flags().Bool("self-improvement", false, "Expose self-improvement evaluator tools")
 	mcpServerCmd.Flags().Bool("design-tools", false, "Expose Design Studio tools (design_*)")
+	mcpServerCmd.Flags().String("profile", "", "Tool profile: coder (default, every enabled tool), readonly or research")
 }
 
 func runMCPServerMode(cmd *cobra.Command) error {
@@ -113,6 +114,11 @@ func runMCPServerMode(cmd *cobra.Command) error {
 
 	// Apply CLI flag overrides for tool groups on top of the config defaults.
 	applyMCPServerFlagOverrides(cmd)
+	if cfg := config.Get(); cfg != nil {
+		if err := validateMCPToolProfile(cfg.MCPServer.Profile); err != nil {
+			return err
+		}
+	}
 
 	conn, err := db.Connect()
 	if err != nil {
@@ -339,6 +345,10 @@ func applyMCPServerFlagOverrides(cmd *cobra.Command) {
 		v, _ := cmd.Flags().GetBool("design-tools")
 		cfg.MCPServer.Design.Enabled = v
 	}
+	if cmd.Flags().Changed("profile") {
+		v, _ := cmd.Flags().GetString("profile")
+		cfg.MCPServer.Profile = v
+	}
 }
 
 // buildMCPServerTools assembles the list of tools to expose based on the
@@ -350,6 +360,7 @@ func buildMCPServerTools(ctx context.Context, appSvc *app.App) []llmtools.BaseTo
 		llmtools.NewCacheReadTool(),
 		llmtools.NewCacheStatsTool(),
 		llmtools.NewSavingsStatsTool(),
+		llmtools.NewImageCropTool(),
 	}
 
 	// Only expose internal tools that are enabled and properly configured (API keys present).
@@ -442,6 +453,7 @@ func buildMCPServerTools(ctx context.Context, appSvc *app.App) []llmtools.BaseTo
 			llmtools.NewKBSearchDocumentsTool(appSvc.Remembrances.KB),
 			llmtools.NewKBGetDocumentTool(appSvc.Remembrances.KB),
 			llmtools.NewKBDeleteDocumentTool(appSvc.Remembrances.KB),
+			llmtools.NewKBMarkOutdatedTool(appSvc.Remembrances.KB),
 			llmtools.NewSaveEventTool(appSvc.Remembrances.Events),
 			llmtools.NewSearchEventsTool(appSvc.Remembrances.Events),
 			llmtools.NewHybridSearchRemembrancesTool(appSvc.Remembrances),
@@ -449,6 +461,7 @@ func buildMCPServerTools(ctx context.Context, appSvc *app.App) []llmtools.BaseTo
 			llmtools.NewCodeIndexStatusTool(appSvc.Remembrances.Code),
 			llmtools.NewCodeHybridSearchTool(appSvc.Remembrances.Code),
 			llmtools.NewCodeFindSymbolTool(appSvc.Remembrances.Code),
+			llmtools.NewCodeFindReferencesTool(appSvc.Remembrances.Code),
 			llmtools.NewCodeGetSymbolsOverviewTool(appSvc.Remembrances.Code),
 			llmtools.NewCodeGetProjectStatsTool(appSvc.Remembrances.Code),
 			llmtools.NewCodeDeleteProjectTool(appSvc.Remembrances.Code),
@@ -539,7 +552,17 @@ func buildMCPServerTools(ctx context.Context, appSvc *app.App) []llmtools.BaseTo
 		logging.Info("MCP server: self-improvement tools enabled")
 	}
 
-	return tools
+	// Tools declared by Lua filters, the same ones the agent gets.
+	if luaTools := agent.LuaTools(); len(luaTools) > 0 {
+		tools = append(tools, luaTools...)
+		logging.Info("MCP server: Lua tools exposed", "count", len(luaTools))
+	}
+
+	profile := ""
+	if cfg != nil {
+		profile = cfg.MCPServer.Profile
+	}
+	return filterMCPToolsByProfile(tools, profile)
 }
 
 // ensureMCPHTTPToken decides the bearer token the MCP HTTP transport will

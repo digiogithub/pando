@@ -62,6 +62,11 @@ build.
 go install github.com/digiogithub/pando@latest
 ```
 
+A `go install` binary includes the native desktop app; its terminal panel downloads
+libghostty-vt into the user cache on first use. It does not include the Web UI:
+the assets are built separately, so `pando app` and `pando serve` show a
+"Pando WebUI not built" page. Use a release build, or build from source as below.
+
 ## Building from Source
 
 ```bash

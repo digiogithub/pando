@@ -269,7 +269,7 @@ its engines; each is configured with the existing `internalTools` keys
 `EXA_API_KEY`, `PERPLEXITY_API_KEY` environment variables). The tool is
 registered when at least one engine is enabled and has a key.
 
-Parameters: `query` (required), `max_results` (default 8, max 20), `recency`
+Parameters: `query` (required), `max_results` (default 5, max 20), `recency`
 (`day`/`week`/`month`/`year`), `domains` (restrict to these sites), `mode`
 (`links`/`answer`, only shown when Perplexity is configured) and `engine`
 (`auto` plus the configured engines, only shown when two or more are configured).

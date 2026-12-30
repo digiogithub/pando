@@ -26,6 +26,16 @@ func appendLuaTools(base []tools.BaseTool) []tools.BaseTool {
 	return append(base, tools.NewLuaTools(globalLuaManagerForTools)...)
 }
 
+// LuaTools returns the tools declared by the loaded Lua filters, or nil when
+// no Lua manager is set. External surfaces (the MCP server) use it to expose
+// the same Lua tools the agent gets.
+func LuaTools() []tools.BaseTool {
+	if globalLuaManagerForTools == nil {
+		return nil
+	}
+	return tools.NewLuaTools(globalLuaManagerForTools)
+}
+
 // ToolDescription carries the minimal information the ContextTrimmer needs about each tool.
 type ToolDescription struct {
 	Name        string
