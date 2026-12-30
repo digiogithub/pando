@@ -2710,6 +2710,9 @@ func Load(workingDir string, debug bool, logFile ...string) (*Config, error) {
 		globalSandbox = SandboxConfig{}
 	}
 
+	// MCP server permissions: a project-local config may only tighten them.
+	globalMCPPerm := globalMCPPermissions()
+
 	// Load and merge local config
 	mergeLocalConfig(workingDir)
 
@@ -2786,6 +2789,7 @@ func Load(workingDir string, debug bool, logFile ...string) (*Config, error) {
 	}
 
 	cfg.Sandbox = applySandboxProjectRule(globalSandbox, readProjectSandboxConfig(workingDir), cfg.Sandbox, workingDir)
+	cfg.MCPServer.Permissions = applyMCPPermissionsProjectRule(globalMCPPerm, cfg.MCPServer.Permissions)
 
 	applyDefaultValues()
 

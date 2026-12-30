@@ -143,9 +143,10 @@ answered:
 
 - `ask` (default): the prompt goes to the person behind the client through MCP
   elicitation (`elicitation/create`). The answer can be *Allow once*, *Allow for
-  this session* or *Deny*. Dangerous requests (the ones Pando always prompts,
-  such as `rm -rf` or a command chained to a read-only one) never offer or
-  reuse a session grant. A client that did not declare the `elicitation`
+  this session* or *Deny*. Dangerous requests (the ones Pando always prompts:
+  commands matching the dangerous patterns such as `sudo`, `rm -rf /`, `mkfs`,
+  `dd if=` or `[Goal] DangerousPatterns`, and commands chained to a read-only
+  one) never offer or reuse a session grant. A client that did not declare the `elicitation`
   capability at `initialize` cannot be asked, so its prompts are denied. No
   answer within 5 minutes is a denial.
 - `auto`: every prompt is approved, as earlier versions of `mcp-server` did. Only
@@ -164,3 +165,16 @@ client POSTs its answer to `/mcp` with the same `Mcp-Session-Id`.
 
 Tools that do not ask for permission (KB, code search, memory...) are not
 affected by the mode.
+
+`bash` (`--system-exec`) follows the same rules as inside Pando: while the
+command sandbox is enforced, an ordinary command runs confined to the project
+without a prompt, so it runs in `ask` and `deny` too, including destructive
+commands inside the project such as `rm -rf build`. Only dangerous commands
+still prompt. Set `[Sandbox] AutoAllowBashDisabled = true` to send every
+non read-only command through the permission mode (see
+[sandbox.md](sandbox.md)).
+
+A project `.pando.toml` can only tighten `[MCPServer] Permissions`
+(`auto` < `ask` < `deny`): a cloned repository cannot switch approvals off.
+A looser project value is ignored with a warning. The `--permissions` flag and
+an overlay that sets the key still apply.
