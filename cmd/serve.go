@@ -163,6 +163,7 @@ This is the backend for the Pando Desktop/Web UI.`,
 		scheme := "https"
 		baseURL := fmt.Sprintf("%s://%s:%d", scheme, host, port)
 		server, err := api.NewServer(ctx, api.ServerConfig{
+			MCPHandler:          instanceMCPHandler(ctx, host),
 			StaticFS:            staticFS,
 			Host:                host,
 			Port:                port,

@@ -2,12 +2,13 @@
 id: PANDO-US-0138
 type: story
 title: "P2: permissions over MCP (ask via elicitation or Pando UI), ask_user_question"
-status: backlog
+status: done
 priority: high
 parent: PANDO-EP-0024
 labels: [mcp]
 created: 2026-12-30T19:34:00Z
-updated: 2026-12-30T19:34:00Z
+updated: 2026-12-30T19:58:44Z
+closed: 2026-12-30T19:58:44Z
 ---
 
 ## Description

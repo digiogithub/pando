@@ -893,6 +893,14 @@ type MCPServerConfig struct {
 	// "coder" (default, every enabled tool), "readonly" (no tool that changes
 	// local state) or "research" (web, documentation, KB and code search).
 	Profile string `json:"profile,omitempty" toml:"Profile"`
+	// Permissions decides how permission prompts of MCP clients are answered:
+	// "ask" (default: MCP elicitation, denied when the client cannot be
+	// asked), "auto" (approve all; only with HTTP on loopback) or "deny".
+	Permissions string `json:"permissions,omitempty" toml:"Permissions"`
+	// Compact serves three meta-tools (search_tools, describe_tool,
+	// call_tool) instead of the whole tool catalog, for small-context agents.
+	// HTTP clients can also pick per request with "X-Pando-Tools: compact|full".
+	Compact bool `json:"compact,omitempty" toml:"Compact"`
 
 	// FileTools exposes file-system tools (view/read, glob, grep, ls) and optionally
 	// write-side tools (write, edit, patch) to MCP clients.

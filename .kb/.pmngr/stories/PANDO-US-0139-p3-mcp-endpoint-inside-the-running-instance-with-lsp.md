@@ -2,12 +2,13 @@
 id: PANDO-US-0139
 type: story
 title: "P3: MCP endpoint inside the running instance with LSP"
-status: backlog
+status: done
 priority: high
 parent: PANDO-EP-0024
 labels: [mcp]
 created: 2026-12-30T19:34:02Z
-updated: 2026-12-30T19:34:02Z
+updated: 2026-12-30T20:06:06Z
+closed: 2026-12-30T20:06:06Z
 ---
 
 ## Description

@@ -98,6 +98,8 @@ More commands in [docs/usage.md](docs/usage.md).
 | Host command sandbox | [sandbox.md](docs/sandbox.md) · [coverage](docs/sandbox-coverage.md) |
 | Output compression filters | [output-filters.md](docs/output-filters.md) |
 | MCP server authentication | [mcp-authentication.md](docs/mcp-authentication.md) |
+| Pando's tools for other agents over MCP | [mcp-server.md](docs/mcp-server.md) |
+| LLM proxy and `pando launch` | [llm-proxy.md](docs/llm-proxy.md) |
 | Model pricing and capabilities | [model-catalog.md](docs/model-catalog.md) |
 | Decision model (shared provider and relevance filter) | [decision-model.md](docs/decision-model.md) |
 | Model auto mode (per-prompt routing) | [model-auto-mode.md](docs/model-auto-mode.md) |

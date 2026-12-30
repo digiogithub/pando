@@ -2,12 +2,13 @@
 id: PANDO-EP-0024
 type: epic
 title: Pando as MCP tool host for lightweight agents
-status: in_progress
+status: done
 priority: high
 labels: [mcp, tools, security]
 created: 2026-12-30T19:33:47Z
-updated: 2026-12-30T19:39:10Z
+updated: 2026-12-30T20:09:28Z
 started: 2026-12-30T19:39:10Z
+closed: 2026-12-30T20:09:28Z
 ---
 
 ## Description

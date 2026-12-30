@@ -4,7 +4,7 @@ updated_at: 2026-12-30T19:34:15.387988763Z
 ---
 # Plan: Pando as MCP tool host for lightweight agents (PANDO-EP-0024)
 
-Date: 2026-12-30. Status: planned. Decisions approved by José on 2026-12-30.
+Date: 2026-12-30. Status: DONE 2026-12-30 (P0 commit 2466dccc; P1-P4 see pando/changes/mcp_*_p1..p4). Decisions approved by José on 2026-12-30.
 
 ## Goal
 A lightweight agent (to be developed by José, no built-in tools, small context) uses every Pando internal tool over MCP, like the rest of Pando's MCP tools.

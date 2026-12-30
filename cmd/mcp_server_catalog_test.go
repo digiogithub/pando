@@ -17,21 +17,15 @@ import (
 // neither exposed nor listed here, so the two catalogs cannot drift apart
 // silently again (PANDO-EP-0024).
 var mcpServerExcludedTools = map[string]string{
-	"NewAgentdTools":                "agentd ships its own MCP server with these tools",
-	"NewAskUserQuestionTool":        "needs MCP elicitation (PANDO-US-0138)",
-	"NewCronCreateTool":             "fires prompts into Pando's own agent loop",
-	"NewCronDeleteTool":             "fires prompts into Pando's own agent loop",
-	"NewCronListTool":               "fires prompts into Pando's own agent loop",
-	"NewScheduleWakeupTool":         "fires prompts into Pando's own agent loop",
-	"NewDiagnosticsTool":            "needs LSP, absent in mcp-server (PANDO-US-0139)",
-	"NewMesnadaAwaitTool":           "session-bound (PANDO-US-0137)",
-	"NewMesnadaNoteTool":            "session-bound (PANDO-US-0137)",
-	"NewMesnadaSwarmTool":           "session-bound (PANDO-US-0137)",
-	"NewSessionHistoryTool":         "session-bound (PANDO-US-0137)",
-	"NewTodoWriteTool":              "session-bound (PANDO-US-0137)",
-	"NewSkillTool":                  "session-bound (PANDO-US-0137)",
-	"NewSkillProposeTool":           "session-bound (PANDO-US-0137)",
-	"NewPandoSetupTool":             "changes Pando's own configuration; admin only",
+	"NewAgentdTools":        "agentd ships its own MCP server with these tools",
+	"NewCronCreateTool":     "fires prompts into Pando's own agent loop",
+	"NewCronDeleteTool":     "fires prompts into Pando's own agent loop",
+	"NewCronListTool":       "fires prompts into Pando's own agent loop",
+	"NewScheduleWakeupTool": "fires prompts into Pando's own agent loop",
+	"NewMesnadaAwaitTool":   "wakes the caller through Pando's idle-loop resurrection",
+	"NewMesnadaNoteTool":    "notes for the parent of a Pando subagent run",
+	"NewMesnadaSwarmTool":   "forwards conclusions into Pando's own agent loop",
+	"NewPandoSetupTool":     "changes Pando's own configuration; admin only",
 }
 
 var toolConstructorRe = regexp.MustCompile(`(?:tools|llmtools|evaluatortools)\.(New[A-Za-z0-9]+Tools?)\(`)
@@ -79,6 +73,14 @@ func TestMCPServerToolCatalogDrift(t *testing.T) {
 	}
 	if strings.Contains(string(src), "agent.LuaTools()") {
 		exposed["NewLuaTools"] = true
+	}
+	if strings.Contains(string(src), "agent.AskUserQuestionTools(") {
+		exposed["NewAskUserQuestionTool"] = true
+	}
+	if strings.Contains(string(src), "agent.ExternalSessionTools(") {
+		for _, name := range []string{"NewSessionHistoryTool", "NewTodoWriteTool", "NewSkillTool", "NewSkillProposeTool"} {
+			exposed[name] = true
+		}
 	}
 
 	var missing, stale []string

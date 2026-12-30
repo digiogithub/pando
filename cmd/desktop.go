@@ -168,6 +168,7 @@ func runDesktopMode(cmd *cobra.Command) error {
 
 	baseURL := fmt.Sprintf("http://%s:%d", host, port)
 	server, err := api.NewServer(ctx, api.ServerConfig{
+		MCPHandler:         instanceMCPHandler(ctx, host),
 		Host:               host,
 		Port:               port,
 		Version:            version.Normalize(),

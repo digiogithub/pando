@@ -62,6 +62,11 @@ type ServerConfig struct {
 	WebChildTLSKeyFile  string
 	WebChildTLSDataDir  string
 
+	// MCPHandler, when set, builds the in-instance MCP tool host served at
+	// MCPPath (see cmd/mcp_server_instance.go). It runs once, on the first
+	// MCP request, with this server's app.
+	MCPHandler func(*app.App) http.Handler
+
 	// IPC identity fields populated by Bootstrap so the /api/ipc/status
 	// endpoint can report them without re-reading the lock file.
 	InstanceID string
@@ -331,6 +336,7 @@ func NewServer(ctx context.Context, cfg ServerConfig) (*Server, error) {
 
 	mux := http.NewServeMux()
 	s.registerRoutes(mux)
+	s.registerMCPEndpoint(mux)
 
 	// Extension middleware wraps the routes but sits *inside* core's own auth
 	// and CORS: an extension must be able to add SSO or audit logging, never to
@@ -673,6 +679,13 @@ func (s *Server) hasValidToken(r *http.Request) bool {
 	token := r.Header.Get("X-Pando-Token")
 	if token == "" {
 		token = r.URL.Query().Get("token")
+	}
+	// MCP clients send the standard "Authorization: Bearer <token>"; it is
+	// accepted on the MCP endpoint only.
+	if token == "" && r.URL.Path == MCPPath {
+		if auth := r.Header.Get("Authorization"); len(auth) > 7 && strings.EqualFold(auth[:7], "bearer ") {
+			token = strings.TrimSpace(auth[7:])
+		}
 	}
 	return subtle.ConstantTimeCompare([]byte(token), []byte(s.token)) == 1
 }

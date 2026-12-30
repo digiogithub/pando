@@ -57,15 +57,27 @@ type Server struct {
 	// Remembrances support (optional)
 	remembrances *rag.RemembrancesService
 	pandoTools   []llmtools.BaseTool
+
+	// binder ties MCP sessions to Pando sessions (nil: tools see the MCP
+	// session id, the embedded-server behaviour).
+	binder       SessionBinder
+	stdioSession string
+	compact      bool
 }
 
 // Session represents an MCP session.
 type Session struct {
 	ID        string
 	CreatedAt time.Time
-	events    chan []byte
-	closed    bool
-	mu        sync.Mutex
+	// PandoSessionID is the Pando session this MCP session works in, once
+	// bound (see SessionBinder).
+	PandoSessionID string
+	clientName     string
+	elicit         elicitState
+	bindMu         sync.Mutex
+	events         chan []byte
+	closed         bool
+	mu             sync.Mutex
 }
 
 // JSONRPCRequest represents a JSON-RPC 2.0 request.
@@ -112,6 +124,19 @@ type Config struct {
 	Remembrances *rag.RemembrancesService // Optional remembrances service
 	PandoTools   []llmtools.BaseTool      // Optional native Pando tools exposed as MCP tools
 
+	// SessionBinder, when set, binds every MCP session to a Pando session
+	// and records its tool calls there (pando mcp-server sets it).
+	SessionBinder SessionBinder
+	// StdioSessionID is the Pando session the stdio client attaches to
+	// (pando mcp-server --session). Empty creates one.
+	StdioSessionID string
+	// HandlerOnly builds the server for MCPHandler only (another server
+	// mounts it): no listener, no stdio, no UI routes.
+	HandlerOnly bool
+	// Compact serves search_tools/describe_tool/call_tool instead of the
+	// whole catalog (see compact.go).
+	Compact bool
+
 	// Token is the bearer token required on "Authorization: Bearer <token>"
 	// for every HTTP request except /health. Empty means the HTTP transport is
 	// unauthenticated (existing embedded-server deployments that never set a
@@ -145,11 +170,14 @@ func New(cfg Config) *Server {
 		pandoTools:     cfg.PandoTools,
 		token:          cfg.Token,
 		allowedOrigins: cfg.AllowedOrigins,
+		binder:         cfg.SessionBinder,
+		stdioSession:   cfg.StdioSessionID,
+		compact:        cfg.Compact,
 	}
 
 	s.registerTools()
 
-	if !cfg.UseStdio {
+	if !cfg.UseStdio && !cfg.HandlerOnly {
 		mux := http.NewServeMux()
 		mux.HandleFunc("/mcp", s.handleMCP)
 		mux.HandleFunc("/mcp/sse", s.handleSSE)
@@ -319,7 +347,9 @@ func (s *Server) Shutdown(ctx context.Context) error {
 
 func (s *Server) runStdio() error {
 	scanner := bufio.NewScanner(os.Stdin)
-	encoder := json.NewEncoder(os.Stdout)
+	// Tool arguments (a file to write, a patch) can be large.
+	scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
+	out := stdioOut{mu: &sync.Mutex{}, enc: json.NewEncoder(os.Stdout)}
 
 	session := &Session{
 		ID:        "stdio",
@@ -327,17 +357,45 @@ func (s *Server) runStdio() error {
 		events:    make(chan []byte, 100),
 	}
 	s.registerSessionResources(session.ID)
-	defer s.cleanupSessionResources(session.ID)
+	defer s.cleanupSession(session)
+	// stdout carries server-to-client requests (elicitation) for the whole
+	// connection.
+	session.pushOut(out)
+
+	var calls sync.WaitGroup
+	defer calls.Wait()
 
 	for scanner.Scan() {
-		line := scanner.Bytes()
+		line := append([]byte(nil), scanner.Bytes()...)
 		if len(line) == 0 {
+			continue
+		}
+
+		// A response to one of our requests (elicitation) goes to its waiter.
+		if id, ok := isClientResponse(line); ok {
+			session.deliver(id, line)
 			continue
 		}
 
 		var req JSONRPCRequest
 		if err := json.Unmarshal(line, &req); err != nil {
-			s.writeStdioError(encoder, nil, -32700, "Parse error", err.Error())
+			_ = out.send(&JSONRPCResponse{JSONRPC: jsonRPCVersion, Error: &JSONRPCError{Code: -32700, Message: "Parse error", Data: err.Error()}})
+			continue
+		}
+
+		// tools/call runs on its own goroutine so this loop keeps reading the
+		// client's answers to elicitation while the call waits for them. The
+		// rest (initialize, tools/list...) stays in order.
+		if req.Method == "tools/call" && req.ID != nil {
+			calls.Add(1)
+			go func(req JSONRPCRequest) {
+				defer calls.Done()
+				if response := s.handleRequest(context.Background(), session, &req); response != nil {
+					if err := out.send(response); err != nil {
+						log.Printf("Error encoding response: %v", err)
+					}
+				}
+			}(req)
 			continue
 		}
 
@@ -346,7 +404,7 @@ func (s *Server) runStdio() error {
 			// Notification: JSON-RPC mandates no reply on the wire.
 			continue
 		}
-		if err := encoder.Encode(response); err != nil {
+		if err := out.send(response); err != nil {
 			log.Printf("Error encoding response: %v", err)
 			return err
 		}
@@ -362,8 +420,8 @@ func (s *Server) runStdio() error {
 func (s *Server) cleanupSessions() {
 	s.sessionMu.Lock()
 	defer s.sessionMu.Unlock()
-	for sessionID := range s.sessions {
-		s.cleanupSessionResources(sessionID)
+	for sessionID, session := range s.sessions {
+		s.cleanupSession(session)
 		delete(s.sessions, sessionID)
 	}
 }
@@ -392,6 +450,21 @@ func (s *Server) registerSessionResources(sessionID string) {
 func (s *Server) cleanupSessionResources(sessionID string) {
 	llmtools.UnregisterSessionCache(sessionID)
 	llmtools.CloseBrowserSession(sessionID)
+}
+
+// cleanupSession releases what the MCP session held, including the browser
+// opened under its bound Pando session id (tools see that id). The Pando
+// session itself stays: it is the record of the work.
+func (s *Server) cleanupSession(session *Session) {
+	s.cleanupSessionResources(session.ID)
+	if id := session.pandoSession(); id != "" {
+		if id != session.ID {
+			llmtools.CloseBrowserSession(id)
+		}
+		if s.binder != nil {
+			s.binder.Release(id, session)
+		}
+	}
 }
 
 func (s *Server) writeStdioError(encoder *json.Encoder, id interface{}, code int, message, data string) {
@@ -431,13 +504,25 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 
 	session := s.getOrCreateSession(sessionID)
 
-	var req JSONRPCRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
 		s.writeError(w, nil, -32700, "Parse error", err.Error())
 		return
 	}
-
 	w.Header().Set("Mcp-Session-Id", sessionID)
+
+	// The client's answer to an elicitation sent on an open tools/call stream.
+	if id, ok := isClientResponse(body); ok {
+		session.deliver(id, body)
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+
+	var req JSONRPCRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		s.writeError(w, nil, -32700, "Parse error", err.Error())
+		return
+	}
 
 	// An HTTP MCP client may declare its own delegation level (a subagent's MCP
 	// connection) so spawns through these tools count one level deeper and the
@@ -446,8 +531,24 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 	if level, ok := depth.Parse(r.Header.Get(depth.HeaderName)); ok {
 		ctx = depth.WithContext(ctx, level)
 	}
+	ctx = withRequestedSession(ctx, strings.TrimSpace(r.Header.Get(PandoSessionHeader)))
+	if v, ok := compactOverride(r); ok {
+		ctx = context.WithValue(ctx, compactModeKey{}, v)
+	}
+
+	// A client that can be asked gets tools/call as an SSE stream, so an
+	// elicitation can travel on it while the call waits for the answer.
+	if req.Method == "tools/call" && req.ID != nil && session.elicitDeclared() && acceptsSSE(r) {
+		if flusher, ok := w.(http.Flusher); ok {
+			s.serveToolsCallSSE(ctx, w, flusher, session, &req)
+			return
+		}
+	}
 
 	response := s.handleRequest(ctx, session, &req)
+	if id := session.pandoSession(); id != "" {
+		w.Header().Set(PandoSessionHeader, id)
+	}
 	if response == nil {
 		// Notification (e.g. notifications/initialized): acknowledge with a
 		// bare 202 and no JSON-RPC body, as the Streamable HTTP spec requires.
@@ -513,8 +614,11 @@ func (s *Server) handleRequest(ctx context.Context, session *Session, req *JSONR
 
 	switch req.Method {
 	case "initialize":
-		return s.handleInitialize(req)
+		return s.handleInitialize(ctx, session, req)
 	case "tools/list":
+		if s.compactFor(ctx) {
+			return &JSONRPCResponse{JSONRPC: jsonRPCVersion, ID: req.ID, Result: map[string]interface{}{"tools": metaToolDefinitions()}}
+		}
 		return s.handleToolsList(req)
 	case "tools/call":
 		return s.handleToolsCall(ctx, session, req)
@@ -548,26 +652,39 @@ func (s *Server) handleNotification(req *JSONRPCRequest) {
 	}
 }
 
-func (s *Server) handleInitialize(req *JSONRPCRequest) *JSONRPCResponse {
+func (s *Server) handleInitialize(ctx context.Context, session *Session, req *JSONRPCRequest) *JSONRPCResponse {
 	version := s.version
 	if version == "" {
 		version = "1.0.0"
 	}
 
-	return &JSONRPCResponse{
-		JSONRPC: jsonRPCVersion,
-		ID:      req.ID,
-		Result: map[string]interface{}{
-			"protocolVersion": negotiateProtocolVersion(req.Params),
-			"serverInfo": map[string]string{
-				"name":    "pando",
-				"version": version,
-			},
-			"capabilities": map[string]interface{}{
-				"tools": map[string]interface{}{},
-			},
+	if session != nil {
+		session.setCanElicit(clientCanElicit(req.Params))
+	}
+	if err := s.bindSession(ctx, session, clientNameFromInitialize(req.Params)); err != nil {
+		return &JSONRPCResponse{
+			JSONRPC: jsonRPCVersion,
+			ID:      req.ID,
+			Error:   &JSONRPCError{Code: -32602, Message: "Cannot bind Pando session", Data: err.Error()},
+		}
+	}
+
+	result := map[string]interface{}{
+		"protocolVersion": negotiateProtocolVersion(req.Params),
+		"serverInfo": map[string]string{
+			"name":    "pando",
+			"version": version,
+		},
+		"capabilities": map[string]interface{}{
+			"tools": map[string]interface{}{},
 		},
 	}
+	if session != nil {
+		if id := session.pandoSession(); id != "" {
+			result["_meta"] = map[string]interface{}{"pando/sessionId": id}
+		}
+	}
+	return &JSONRPCResponse{JSONRPC: jsonRPCVersion, ID: req.ID, Result: result}
 }
 
 // supportedProtocolVersions lists the MCP protocol revisions this server can
@@ -633,6 +750,14 @@ func (s *Server) handleToolsCall(ctx context.Context, session *Session, req *JSO
 		}
 	}
 
+	if s.compactFor(ctx) {
+		resp, name, args := s.handleMetaTool(req.ID, params.Name, params.Arguments)
+		if resp != nil {
+			return resp
+		}
+		params.Name, params.Arguments = name, args
+	}
+
 	handler, exists := s.tools[params.Name]
 	if !exists {
 		return &JSONRPCResponse{
@@ -645,7 +770,19 @@ func (s *Server) handleToolsCall(ctx context.Context, session *Session, req *JSO
 		}
 	}
 
-	result, err := handler(s.withToolContext(ctx, session, req.ID), params.Arguments)
+	// A client that skipped initialize on this session still gets one.
+	if err := s.bindSession(ctx, session, ""); err != nil {
+		return &JSONRPCResponse{
+			JSONRPC: jsonRPCVersion,
+			ID:      req.ID,
+			Error:   &JSONRPCError{Code: -32602, Message: "Cannot bind Pando session", Data: err.Error()},
+		}
+	}
+
+	started := time.Now()
+	toolCtx := s.withToolContext(ctx, session, req.ID)
+	result, err := handler(toolCtx, params.Arguments)
+	s.recordToolCall(toolCtx, session, req.ID, params.Name, params.Arguments, started, result, err)
 	if err != nil {
 		return &JSONRPCResponse{
 			JSONRPC: jsonRPCVersion,
@@ -705,7 +842,7 @@ func (s *Server) withToolContext(ctx context.Context, session *Session, requestI
 		return ctx
 	}
 
-	ctx = context.WithValue(ctx, llmtools.SessionIDContextKey, session.ID)
+	ctx = context.WithValue(ctx, llmtools.SessionIDContextKey, session.toolSessionID())
 	messageID := ""
 	if requestID != nil {
 		messageID = fmt.Sprint(requestID)

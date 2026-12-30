@@ -2,12 +2,13 @@
 id: PANDO-US-0137
 type: story
 title: "P1: bind MCP sessions to Pando sessions; session-bound tools"
-status: backlog
+status: done
 priority: high
 parent: PANDO-EP-0024
 labels: [mcp]
 created: 2026-12-30T19:33:58Z
-updated: 2026-12-30T19:33:58Z
+updated: 2026-12-30T19:53:15Z
+closed: 2026-12-30T19:53:15Z
 ---
 
 ## Description

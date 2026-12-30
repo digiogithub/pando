@@ -2,12 +2,13 @@
 id: PANDO-US-0140
 type: story
 title: "P4: compact meta-tool mode and pando mcp config --client"
-status: backlog
+status: done
 priority: high
 parent: PANDO-EP-0024
 labels: [mcp]
 created: 2026-12-30T19:34:03Z
-updated: 2026-12-30T19:34:03Z
+updated: 2026-12-30T20:09:26Z
+closed: 2026-12-30T20:09:26Z
 ---
 
 ## Description

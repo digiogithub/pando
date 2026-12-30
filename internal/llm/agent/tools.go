@@ -93,6 +93,15 @@ func maybeAskUserQuestionTool(userInput userinput.Service) []tools.BaseTool {
 	return []tools.BaseTool{tools.NewAskUserQuestionTool(userInput)}
 }
 
+// AskUserQuestionTools is maybeAskUserQuestionTool for external surfaces
+// (the MCP server answers it through elicitation).
+func AskUserQuestionTools(userInput userinput.Service) []tools.BaseTool {
+	if userInput == nil {
+		return nil
+	}
+	return maybeAskUserQuestionTool(userInput)
+}
+
 // filterToolsByNames returns the subset of allTools whose names are in the allowed set
 // or in alwaysIncludedTools. If names is empty, all tools are returned unchanged.
 func filterToolsByNames(allTools []tools.BaseTool, names []string) []tools.BaseTool {

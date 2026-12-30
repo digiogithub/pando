@@ -65,6 +65,9 @@ func init() {
 	mcpServerCmd.Flags().Bool("gateway-expose", false, "Re-export MCPGateway tools through this MCP server")
 	mcpServerCmd.Flags().Bool("self-improvement", false, "Expose self-improvement evaluator tools")
 	mcpServerCmd.Flags().Bool("design-tools", false, "Expose Design Studio tools (design_*)")
+	mcpServerCmd.Flags().String("permissions", "", "Permission prompts: ask (default; asks the client through MCP elicitation, denies when it cannot), auto (approve all; loopback only) or deny")
+	mcpServerCmd.Flags().Bool("compact", false, "Serve three meta-tools (search_tools, describe_tool, call_tool) instead of the whole catalog, for small-context agents")
+	mcpServerCmd.Flags().String("session", "", "Pando session the stdio client works in (default: a new session per client)")
 	mcpServerCmd.Flags().String("profile", "", "Tool profile: coder (default, every enabled tool), readonly or research")
 }
 
@@ -137,11 +140,17 @@ func runMCPServerMode(cmd *cobra.Command) error {
 		return fmt.Errorf("failed to initialize app: %w", err)
 	}
 	defer pandoApp.Shutdown()
-	pandoApp.Permissions.SetGlobalAutoApprove(true)
 
 	toolList := buildMCPServerTools(ctx, pandoApp)
 	if len(toolList) == 0 {
 		return fmt.Errorf("no MCP tools available")
+	}
+
+	stdioSession, _ := cmd.Flags().GetString("session")
+	if stdioSession != "" {
+		if _, err := pandoApp.Sessions.Get(ctx, stdioSession); err != nil {
+			return fmt.Errorf("--session %s: Pando session not found", stdioSession)
+		}
 	}
 
 	// Config may override host/port when not supplied via CLI.
@@ -161,6 +170,30 @@ func runMCPServerMode(cmd *cobra.Command) error {
 			noHTTP = true
 		}
 	}
+
+	// Permission prompts: "ask" (default) asks the client's user through MCP
+	// elicitation and denies when it cannot; "auto" approves everything
+	// (loopback only); "deny" refuses everything.
+	permMode := mcpPermAsk
+	if cfg != nil {
+		if permMode, err = normalizeMCPPermissionMode(cfg.MCPServer.Permissions); err != nil {
+			return err
+		}
+	}
+	if err := validateMCPPermissionMode(permMode, !noHTTP, host); err != nil {
+		return err
+	}
+	if permMode == mcpPermAuto {
+		pandoApp.Permissions.SetGlobalAutoApprove(true)
+	}
+	policy := newMCPPermissionPolicy(permMode, pandoApp.Permissions)
+	policy.serveUserInput(ctx, pandoApp.UserInput)
+	logging.Info("MCP server: permissions mode", "mode", permMode)
+
+	// Every MCP client works in a Pando session: a new one, or the one named
+	// by --session (stdio) / X-Pando-Session (HTTP).
+	sessionBinder := newMCPSessionBinder(pandoApp.Sessions, pandoApp.Messages, policy)
+	compact := cfg != nil && cfg.MCPServer.Compact
 
 	errCh := make(chan error, 2)
 	var httpSrv *mesnadaServer.Server
@@ -221,6 +254,8 @@ func runMCPServerMode(cmd *cobra.Command) error {
 			PandoTools:     toolList,
 			Token:          httpToken,
 			AllowedOrigins: allowedOrigins,
+			SessionBinder:  sessionBinder,
+			Compact:        compact,
 		})
 		go func() {
 			if err := httpSrv.Start(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -247,11 +282,14 @@ func runMCPServerMode(cmd *cobra.Command) error {
 	}
 
 	stdioSrv := mesnadaServer.New(mesnadaServer.Config{
-		Orchestrator: pandoApp.MesnadaOrchestrator,
-		Version:      version.Normalize(),
-		UseStdio:     true,
-		Remembrances: pandoApp.Remembrances,
-		PandoTools:   toolList,
+		Orchestrator:   pandoApp.MesnadaOrchestrator,
+		Version:        version.Normalize(),
+		UseStdio:       true,
+		Remembrances:   pandoApp.Remembrances,
+		PandoTools:     toolList,
+		SessionBinder:  sessionBinder,
+		StdioSessionID: stdioSession,
+		Compact:        compact,
 	})
 
 	if noHTTP {
@@ -345,6 +383,14 @@ func applyMCPServerFlagOverrides(cmd *cobra.Command) {
 		v, _ := cmd.Flags().GetBool("design-tools")
 		cfg.MCPServer.Design.Enabled = v
 	}
+	if cmd.Flags().Changed("compact") {
+		v, _ := cmd.Flags().GetBool("compact")
+		cfg.MCPServer.Compact = v
+	}
+	if cmd.Flags().Changed("permissions") {
+		v, _ := cmd.Flags().GetString("permissions")
+		cfg.MCPServer.Permissions = v
+	}
 	if cmd.Flags().Changed("profile") {
 		v, _ := cmd.Flags().GetString("profile")
 		cfg.MCPServer.Profile = v
@@ -354,6 +400,12 @@ func applyMCPServerFlagOverrides(cmd *cobra.Command) {
 // buildMCPServerTools assembles the list of tools to expose based on the
 // current config, including conditionally-enabled tool groups.
 func buildMCPServerTools(ctx context.Context, appSvc *app.App) []llmtools.BaseTool {
+	return buildMCPTools(ctx, appSvc, false)
+}
+
+// buildMCPTools is buildMCPServerTools with withLSP for the in-instance
+// endpoint, where the app runs language servers and diagnostics works.
+func buildMCPTools(ctx context.Context, appSvc *app.App, withLSP bool) []llmtools.BaseTool {
 	cfg := config.Get()
 
 	tools := []llmtools.BaseTool{
@@ -550,6 +602,19 @@ func buildMCPServerTools(ctx context.Context, appSvc *app.App) []llmtools.BaseTo
 			evaluatortools.NewEvaluatorEvaluateTool(appSvc.Evaluator),
 		)
 		logging.Info("MCP server: self-improvement tools enabled")
+	}
+
+	// Session-bound tools: every client works in a Pando session (see
+	// newMCPSessionBinder), so these have one to read and write.
+	if appSvc.Sessions != nil && appSvc.Messages != nil {
+		tools = append(tools, agent.ExternalSessionTools(appSvc.SkillManager)...)
+		// Answered through MCP elicitation (see mcpPermissionPolicy); cancelled
+		// at once when the client cannot be asked.
+		tools = append(tools, agent.AskUserQuestionTools(appSvc.UserInput)...)
+	}
+
+	if withLSP {
+		tools = append(tools, llmtools.NewDiagnosticsTool(appSvc))
 	}
 
 	// Tools declared by Lua filters, the same ones the agent gets.

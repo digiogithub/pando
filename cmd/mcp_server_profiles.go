@@ -78,6 +78,7 @@ var readOnlyMCPTools = func() map[string]bool {
 		"mesnada_list_tasks":      true,
 		"mesnada_wait_task":       true,
 		"mesnada_get_task_output": true,
+		"session_history":         true,
 	}
 	for name := range researchMCPTools {
 		m[name] = true

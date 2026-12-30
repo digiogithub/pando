@@ -117,3 +117,15 @@ func withSkillProposeTool(agentName config.AgentName, agentTools []tools.BaseToo
 	out = append(out, agentTools...)
 	return append(out, tools.NewSkillProposeTool(skillProposer{manager: manager}))
 }
+
+// ExternalSessionTools returns the session-bound tools an external surface
+// (the MCP server) exposes once its clients are bound to Pando sessions:
+// session_history and todo_write, the skill tool when model-invocable skills
+// exist, and skill_propose (it only files proposals a human reviews).
+func ExternalSessionTools(manager *skills.SkillManager) []tools.BaseTool {
+	out := []tools.BaseTool{tools.NewSessionHistoryTool(), tools.NewTodoWriteTool()}
+	if manager != nil && len(manager.ModelInvocableNames()) > 0 {
+		out = append(out, tools.NewSkillTool(manager, lateSkillRecorder{}))
+	}
+	return append(out, tools.NewSkillProposeTool(skillProposer{manager: manager}))
+}
