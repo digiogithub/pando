@@ -46,6 +46,8 @@ type ChatResponse struct {
 	SessionID string `json:"sessionId"`
 	MessageID string `json:"messageId"`
 	Response  string `json:"response"`
+	// Goal is set when a slash command ran and the session has a goal.
+	Goal *goalSSEPayload `json:"goal,omitempty"`
 }
 
 type goalStatusResponse struct {
@@ -141,6 +143,11 @@ func (s *Server) handleChat(w http.ResponseWriter, r *http.Request) {
 
 	if err := applyRequestModel(sess.ID, req.Model); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	if cmdName, cmdArgs, isCmd := commands.Parse(req.Prompt); isCmd {
+		s.handleSlashCommandSync(w, r.Context(), sess.ID, cmdName, cmdArgs)
 		return
 	}
 
