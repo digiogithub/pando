@@ -328,6 +328,9 @@ func NewServer(ctx context.Context, cfg ServerConfig) (*Server, error) {
 	}
 	if s.staticFS != nil {
 		s.staticHandler = http.FileServer(http.FS(s.staticFS))
+	} else if application != nil {
+		// Headless: no WebUI, but the panel manifest still points here.
+		s.staticFS = extensions.Assets(application.Extensions)
 	}
 
 	s.setupAGUI()
@@ -353,6 +356,8 @@ func NewServer(ctx context.Context, cfg ServerConfig) (*Server, error) {
 	handler := s.corsMiddleware(s.basicAuthMiddleware(s.authMiddleware(routed)))
 	if s.staticHandler != nil {
 		handler = s.corsMiddleware(s.uiHandler(s.basicAuthMiddleware(s.authMiddleware(routed))))
+	} else if s.staticFS != nil {
+		handler = s.corsMiddleware(s.extensionAssetHandler(s.basicAuthMiddleware(s.authMiddleware(routed))))
 	}
 
 	s.httpServer = &http.Server{
@@ -799,6 +804,19 @@ func (s *Server) uiHandler(apiHandler http.Handler) http.Handler {
 		}
 
 		s.serveIndexHTML(w, r)
+	})
+}
+
+// extensionAssetHandler serves the extension assets of a headless server. They
+// are as public as they are with the WebUI: a browser imports a panel module
+// without the API token. Every other path keeps its headless behaviour.
+func (s *Server) extensionAssetHandler(apiHandler http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(path.Clean(r.URL.Path), "/"+extensions.AssetPrefix+"/") &&
+			(r.Method == http.MethodGet || r.Method == http.MethodHead) && s.serveStaticAsset(w, r) {
+			return
+		}
+		apiHandler.ServeHTTP(w, r)
 	})
 }
 
