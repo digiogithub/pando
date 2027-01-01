@@ -14,6 +14,17 @@ import (
 	"github.com/digiogithub/pando/internal/logging"
 )
 
+// NormalizeMemoryScope returns scope as the prefix it is stored under: "user"
+// and "user/" are the same scope. The path of a memory and the extensions that
+// replicate memories both rely on the final slash. An empty scope stays empty.
+func NormalizeMemoryScope(scope string) string {
+	scope = strings.Trim(strings.TrimSpace(scope), "/")
+	if scope == "" {
+		return ""
+	}
+	return scope + "/"
+}
+
 // MemoryUpsertOptions configures a memory document upsert operation.
 type MemoryUpsertOptions struct {
 	FilePath       string
@@ -48,6 +59,7 @@ type MemoryResult struct {
 // carries the scope and key those events cannot know, and one write must be
 // reported once.
 func (s *KBStore) UpsertMemory(ctx context.Context, opts MemoryUpsertOptions) (created bool, err error) {
+	opts.Scope = NormalizeMemoryScope(opts.Scope)
 	observing := s.observer() != nil && !observerSuppressed(ctx)
 	inner := ctx
 	if observing {

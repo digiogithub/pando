@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/digiogithub/pando/internal/rag/kb"
@@ -72,6 +73,7 @@ func (t *RememberTool) Run(ctx context.Context, params ToolCall) (ToolResponse, 
 		return NewTextErrorResponse("content is required"), nil
 	}
 
+	req.Scope = kb.NormalizeMemoryScope(req.Scope)
 	if req.Scope == "" {
 		req.Scope = "user/"
 	}
@@ -174,8 +176,9 @@ func (t *RecallTool) Run(ctx context.Context, params ToolCall) (ToolResponse, er
 	}
 
 	var pinnedScopes []string
-	if req.Scope != "" {
-		pinnedScopes = []string{req.Scope}
+	if scope := kb.NormalizeMemoryScope(req.Scope); scope != "" {
+		// Memories stored before the scope was normalised may lack the slash.
+		pinnedScopes = []string{scope, strings.TrimSuffix(scope, "/")}
 	}
 
 	results, err := t.store.GetMemoriesForInjection(ctx, req.Query, req.Limit, 0, pinnedScopes)
