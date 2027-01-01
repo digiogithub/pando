@@ -47,6 +47,6 @@ at all, so they ignored the gate, the configuration overlay and the request deco
 - New tests per entry, run with `-race`; full `go test ./...` with a clean HOME passed.
 - A product composed with this branch, `requireSignIn` on and no session: proxy `/v1/messages` and
   `/v1/embeddings` answer 403 and an MCP `tools/call` is refused. With v1.30.2 all three were served.
-- Not run: a real Control, a gate closing mid-run in the composed binary, Windows and macOS.
+- Not run: a gate backed by a real remote service, a gate closing mid-run in the composed binary, Windows and macOS.
 
 Related: [[pando/analysis/extension_system_state_and_gaps]]
