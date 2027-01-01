@@ -1681,6 +1681,9 @@ func (a *agent) processGeneration(ctx context.Context, sessionID, content string
 					err = autoErr
 				}
 			}
+			if short := provider.PresentError(err); short != err {
+				return a.err(short)
+			}
 			return a.err(fmt.Errorf("failed to process events: %w", err))
 		}
 		// CRITICAL (code review): the raw *message.Message toolResults value
@@ -2427,7 +2430,9 @@ func (a *agent) processEvent(
 			logging.InfoPersist(fmt.Sprintf("Event processing canceled for session: %s", sessionID))
 			return context.Canceled
 		}
-		logging.ErrorPersist(event.Error.Error())
+		// The log keeps the whole answer; the status bar gets the short text.
+		logging.Error("Provider request failed", "sessionID", sessionID, "error", event.Error)
+		logging.ErrorPersist(provider.PresentError(event.Error).Error())
 		return event.Error
 	case provider.EventComplete:
 		logging.Debug("Event: Complete", "sessionID", sessionID, "finishReason", event.Response.FinishReason, "toolCallCount", len(event.Response.ToolCalls), "inputTokens", event.Response.Usage.InputTokens, "outputTokens", event.Response.Usage.OutputTokens)
