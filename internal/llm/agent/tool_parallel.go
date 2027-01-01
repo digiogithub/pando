@@ -92,7 +92,7 @@ func isParallelSafeTool(tool tools.BaseTool) bool {
 	if tool == nil {
 		return false
 	}
-	if _, isMCP := tool.(*mcpTool); isMCP {
+	if _, isMCP := tools.UnwrapTool(tool).(*mcpTool); isMCP {
 		return false
 	}
 	_, ok := parallelSafeToolNames[tool.Info().Name]
@@ -118,10 +118,10 @@ func isParallelSafeCall(ctx context.Context, tool tools.BaseTool, call message.T
 	if tool == nil {
 		return false
 	}
-	if _, isMCP := tool.(*mcpTool); isMCP {
+	if _, isMCP := tools.UnwrapTool(tool).(*mcpTool); isMCP {
 		return false
 	}
-	pc, ok := tool.(tools.PermissionPrechecker)
+	pc, ok := tools.UnwrapTool(tool).(tools.PermissionPrechecker)
 	if !ok {
 		return false
 	}

@@ -139,7 +139,16 @@ func (g *Gateway) CallTool(ctx context.Context, toolID string, params map[string
 	}
 
 	start := time.Now()
-	result, callErr := g.callMCPTool(ctx, tool.ServerName, srv, tool.ToolName, params)
+	call := func(ctx context.Context, params map[string]any) (string, error) {
+		return g.callMCPTool(ctx, tool.ServerName, srv, tool.ToolName, params)
+	}
+	var result string
+	var callErr error
+	if policy := callPolicy.Load(); policy != nil {
+		result, callErr = (*policy)(ctx, tool.ServerName, tool.ToolName, params, call)
+	} else {
+		result, callErr = call(ctx, params)
+	}
 	durationMs := time.Since(start).Milliseconds()
 
 	success := callErr == nil

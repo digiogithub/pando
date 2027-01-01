@@ -306,7 +306,7 @@ func (o *openaiClient) buildResponsesBodyFormat(msgs []message.Message, tls []to
 	if ws := o.nativeWebSearchTool(); ws != nil {
 		list, _ := body["tools"].([]map[string]any)
 		body["tools"] = append(list, ws)
-		if n := config.NativeServerToolsForAgent(config.AgentName(o.providerOptions.agent)); n.MaxUses > 0 {
+		if n := nativeServerTools(config.AgentName(o.providerOptions.agent)); n.MaxUses > 0 {
 			// max_tool_calls is shared by every built-in tool of the request.
 			body["max_tool_calls"] = n.MaxUses
 		}
@@ -348,7 +348,7 @@ func (o *openaiClient) buildResponsesBodyFormat(msgs []message.Message, tls []to
 // has no equivalent for regular models, so it is only offered here. web_fetch
 // has no OpenAI counterpart.
 func (o *openaiClient) nativeWebSearchTool() map[string]any {
-	return nativeOpenAIWebSearchTool(config.NativeServerToolsForAgent(config.AgentName(o.providerOptions.agent)))
+	return nativeOpenAIWebSearchTool(nativeServerTools(config.AgentName(o.providerOptions.agent)))
 }
 
 // nativeWebSearchActive reports whether this client's next request carries

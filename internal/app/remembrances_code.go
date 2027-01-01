@@ -224,6 +224,14 @@ func (app *App) runStartupProjectIndex(ctx context.Context, svc *rag.Remembrance
 	}
 
 	if alreadyIndexed {
+		unfinished, err := svc.Code.HasUnfinishedFiles(ctx, projectID, rootPath)
+		if err != nil {
+			return err
+		}
+		alreadyIndexed = !unfinished
+	}
+
+	if alreadyIndexed {
 		logging.Info("remembrances code: startup incremental indexing ready",
 			"project_id", projectID,
 			"path", rootPath,

@@ -24,32 +24,36 @@ type Tool struct {
 	InputSchema map[string]interface{} `json:"inputSchema"`
 }
 
+// nativeHandler runs a Pando tool as an MCP tool.
+func nativeHandler(name string, tool llmtools.BaseTool) func(context.Context, json.RawMessage) (interface{}, error) {
+	return func(ctx context.Context, params json.RawMessage) (interface{}, error) {
+		callID := fmt.Sprintf("mcp-%d", time.Now().UnixNano())
+		response, err := tool.Run(ctx, llmtools.ToolCall{
+			ID:    callID,
+			Name:  name,
+			Input: string(params),
+		})
+		if err != nil {
+			return nil, err
+		}
+		if cache := llmtools.GetSessionCache(ctx); cache != nil {
+			response = llmtools.InterceptToolResponse(cache, callID, name, response)
+		}
+		return nativeToolResult{
+			Content:  response.Content,
+			Metadata: response.Metadata,
+			IsError:  response.IsError,
+		}, nil
+	}
+}
+
 func (s *Server) registerTools() {
 	// A given set is authoritative even when it is empty: extension policy may
 	// have removed every tool, and the set below must not replace it.
 	if s.pandoTools != nil {
 		for _, tool := range s.validPandoTools() {
 			name := tool.Info().Name
-			toolInstance := tool
-			s.tools[name] = func(ctx context.Context, params json.RawMessage) (interface{}, error) {
-				callID := fmt.Sprintf("mcp-%d", time.Now().UnixNano())
-				response, err := toolInstance.Run(ctx, llmtools.ToolCall{
-					ID:    callID,
-					Name:  name,
-					Input: string(params),
-				})
-				if err != nil {
-					return nil, err
-				}
-				if cache := llmtools.GetSessionCache(ctx); cache != nil {
-					response = llmtools.InterceptToolResponse(cache, callID, name, response)
-				}
-				return nativeToolResult{
-					Content:  response.Content,
-					Metadata: response.Metadata,
-					IsError:  response.IsError,
-				}, nil
-			}
+			s.tools[name] = nativeHandler(name, tool)
 		}
 		return
 	}
@@ -71,26 +75,8 @@ func (s *Server) registerTools() {
 	if s.remembrances != nil {
 		for _, tool := range buildRemembrancesLLMTools(s.remembrances) {
 			name := tool.Info().Name
-			toolInstance := tool
-			s.tools[name] = func(ctx context.Context, params json.RawMessage) (interface{}, error) {
-				callID := fmt.Sprintf("mcp-%d", time.Now().UnixNano())
-				response, err := toolInstance.Run(ctx, llmtools.ToolCall{
-					ID:    callID,
-					Name:  name,
-					Input: string(params),
-				})
-				if err != nil {
-					return nil, err
-				}
-				if cache := llmtools.GetSessionCache(ctx); cache != nil {
-					response = llmtools.InterceptToolResponse(cache, callID, name, response)
-				}
-				return nativeToolResult{
-					Content:  response.Content,
-					Metadata: response.Metadata,
-					IsError:  response.IsError,
-				}, nil
-			}
+			s.tools[name] = nativeHandler(name, tool)
+			s.native[name] = tool
 		}
 	}
 }
@@ -159,7 +145,99 @@ func (s *Server) detectEngineForModel(modelID string) models.Engine {
 	return ""
 }
 
+// builtinTool presents one of the server's own tools as a tool, so that the
+// policy sees it.
+type builtinTool struct {
+	def Tool
+	run func(ctx context.Context, params json.RawMessage) (interface{}, error)
+}
+
+func (t builtinTool) Info() llmtools.ToolInfo {
+	info := llmtools.ToolInfo{Name: t.def.Name, Description: t.def.Description}
+	info.Parameters, _ = t.def.InputSchema["properties"].(map[string]interface{})
+	info.Required, _ = t.def.InputSchema["required"].([]string)
+	return info
+}
+
+func (t builtinTool) Run(ctx context.Context, call llmtools.ToolCall) (llmtools.ToolResponse, error) {
+	result, err := t.run(ctx, json.RawMessage(call.Input))
+	if err != nil {
+		return llmtools.ToolResponse{}, err
+	}
+	if native, ok := result.(nativeToolResult); ok {
+		return llmtools.ToolResponse{Type: llmtools.ToolResponseTypeText, Content: native.Content, Metadata: native.Metadata, IsError: native.IsError}, nil
+	}
+	return llmtools.NewTextResponse(llmtools.FormatStructuredData(result)), nil
+}
+
+// underPolicy returns what the policy leaves of the server's own tools. It is
+// asked every time: the server exists before the extensions the policy comes from.
+func (s *Server) underPolicy() []llmtools.BaseTool {
+	defs := s.baseToolDefinitions()
+	set := make([]llmtools.BaseTool, 0, len(defs))
+	for _, d := range defs {
+		if native, ok := s.native[d.Name]; ok {
+			set = append(set, native)
+		} else if run, ok := s.tools[d.Name]; ok {
+			set = append(set, builtinTool{def: d, run: run})
+		}
+	}
+	return s.toolPolicy(set)
+}
+
+// toolHandler resolves the handler of one tool call. A tool the policy leaves
+// untouched answers exactly as it does without a policy.
+func (s *Server) toolHandler(name string) (func(context.Context, json.RawMessage) (interface{}, error), bool) {
+	h, known := s.tools[name]
+	if s.toolPolicy == nil {
+		return h, known
+	}
+	for _, t := range s.underPolicy() {
+		if t.Info().Name != name {
+			continue
+		}
+		native, isNative := s.native[name]
+		if _, untouched := t.(builtinTool); untouched || (isNative && t == native) {
+			return h, true
+		}
+		if isNative {
+			return nativeHandler(name, t), true
+		}
+		return func(ctx context.Context, params json.RawMessage) (interface{}, error) {
+			// Not cached, as the server's own tools never are: it has no tool to
+			// read the rest with.
+			resp, err := t.Run(ctx, llmtools.ToolCall{ID: fmt.Sprintf("mcp-%d", time.Now().UnixNano()), Name: name, Input: string(params)})
+			if err != nil {
+				return nil, err
+			}
+			return nativeToolResult{Content: resp.Content, Metadata: resp.Metadata, IsError: resp.IsError}, nil
+		}, true
+	}
+	return nil, false
+}
+
 func (s *Server) getToolDefinitions() []Tool {
+	if s.toolPolicy == nil {
+		return s.baseToolDefinitions()
+	}
+	schemas := map[string]map[string]interface{}{}
+	for _, d := range s.baseToolDefinitions() {
+		schemas[d.Name] = d.InputSchema
+	}
+	set := s.underPolicy()
+	defs := make([]Tool, 0, len(set))
+	for _, t := range set {
+		info := t.Info()
+		schema, ok := schemas[info.Name]
+		if !ok {
+			schema = toolInputSchema(info)
+		}
+		defs = append(defs, Tool{Name: info.Name, Description: info.Description, InputSchema: schema})
+	}
+	return defs
+}
+
+func (s *Server) baseToolDefinitions() []Tool {
 	if s.pandoTools != nil {
 		nativeTools := s.validPandoTools()
 		tools := make([]Tool, 0, len(nativeTools))

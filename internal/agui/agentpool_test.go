@@ -12,6 +12,7 @@ import (
 	"github.com/digiogithub/pando/internal/llm/agent"
 	"github.com/digiogithub/pando/internal/llm/tools"
 	"github.com/digiogithub/pando/internal/mcpgateway"
+	"github.com/digiogithub/pando/internal/rag/kb"
 )
 
 // fakeAGUITool is a minimal tools.BaseTool stand-in for filter tests: only
@@ -505,9 +506,14 @@ func TestFilterAGUITools_LegacyMemoryNamesScopeUnifiedTools(t *testing.T) {
 	}
 	// A legacy name in the allow-list reaches the unified tool (scoping of
 	// real memory tools is covered by tools.TestScopeUnifiedMemoryTool*).
-	got = filterAGUITools([]tools.BaseTool{fakeAGUITool{"memory_search"}, fakeAGUITool{"bash"}}, []string{"kb_search_documents"}, nil, true)
-	if len(got) != 1 || got[0].Info().Name != "memory_search" {
-		t.Fatalf("legacy allow-list should keep memory_search only, got %v", got)
+	got = filterAGUITools([]tools.BaseTool{tools.NewMemoryWriteTool(&kb.KBStore{}, true, 30), fakeAGUITool{"bash"}}, []string{"kb_add_document"}, nil, true)
+	if len(got) != 1 || got[0].Info().Name != "memory_write" {
+		t.Fatalf("legacy allow-list should keep memory_write only, got %v", got)
+	}
+	// A unified tool that cannot be narrowed is dropped rather than kept whole.
+	got = filterAGUITools([]tools.BaseTool{fakeAGUITool{"memory_search"}}, []string{"kb_search_documents"}, nil, true)
+	if len(got) != 0 {
+		t.Fatalf("an opaque memory_search was kept whole: %v", got)
 	}
 	// Denying it by name drops it.
 	got = filterAGUITools([]tools.BaseTool{fakeAGUITool{"memory_search"}}, nil, []string{"memory_*"}, true)

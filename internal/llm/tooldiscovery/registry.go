@@ -147,6 +147,28 @@ func (r *Registry) registerLocked(entry *Entry) error {
 	return nil
 }
 
+// Remove forgets a tool, so that it can be neither found nor executed.
+func (r *Registry) Remove(name string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.byName[name]; !ok {
+		return
+	}
+	delete(r.byName, name)
+	for alias, target := range r.aliases {
+		if target == name {
+			delete(r.aliases, alias)
+		}
+	}
+	kept := make([]*Entry, 0, len(r.entries))
+	for _, e := range r.entries {
+		if e.Metadata.CanonicalName != name {
+			kept = append(kept, e)
+		}
+	}
+	r.entries = kept
+}
+
 // SetRemoteExecutor wires the executor used for catalog-only entries.
 func (r *Registry) SetRemoteExecutor(fn RemoteToolExecutor) {
 	r.mu.Lock()

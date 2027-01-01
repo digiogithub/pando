@@ -17,8 +17,18 @@ var legacySearchSources = map[string][]string{
 // reads the KB only, never the events or code a wider tool would add.
 //
 // It returns the scoped tool and true when some capability survives, nil and
-// false when none does, and t unchanged and true for any other tool.
+// false when none does, and t unchanged and true for any other tool. A unified
+// tool it cannot look into is kept only when nothing would be narrowed.
 func ScopeUnifiedMemoryTool(t BaseTool, keep func(legacy string) bool) (BaseTool, bool) {
+	if w, ok := t.(ToolWrapper); ok {
+		if inner := w.UnwrapTool(); inner != nil {
+			scoped, kept := ScopeUnifiedMemoryTool(inner, keep)
+			if !kept {
+				return nil, false
+			}
+			return w.RewrapTool(scoped), true
+		}
+	}
 	switch u := t.(type) {
 	case *MemorySearchTool:
 		scoped := &MemorySearchTool{legs: map[string]memoryLeg{}, legacy: map[string]BaseTool{}}
@@ -51,6 +61,11 @@ func ScopeUnifiedMemoryTool(t BaseTool, keep func(legacy string) bool) (BaseTool
 			return nil, false
 		}
 		return scoped, true
+	}
+	for _, legacy := range SupersededTools(t.Info().Name) {
+		if !keep(legacy) {
+			return nil, false
+		}
 	}
 	return t, true
 }

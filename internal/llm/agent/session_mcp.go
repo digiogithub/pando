@@ -239,7 +239,7 @@ func (a *agent) toolsForSession(sessionID string) []tools.BaseTool {
 		if extra := nativeDeferredTools(sessionID, base); len(extra) > 0 {
 			base = append(append(make([]tools.BaseTool, 0, len(base)+len(extra)), base...), extra...)
 		}
-		return mergeSessionTools(base, SessionTools(sessionID))
+		return mergeSessionTools(base, ApplyExtensionPolicy(SessionTools(sessionID)))
 	}
 	// Tools this session surfaced through tool_search join at the end (stable
 	// prompt prefix); other sessions' discoveries stay out of this list.
@@ -258,7 +258,7 @@ func (a *agent) toolsForSession(sessionID string) []tools.BaseTool {
 			base = append(append(make([]tools.BaseTool, 0, len(base)+len(extra)), base...), extra...)
 		}
 	}
-	return mergeSessionTools(base, SessionTools(sessionID))
+	return mergeSessionTools(base, ApplyExtensionPolicy(SessionTools(sessionID)))
 }
 
 func (set *sessionMCPSet) close() {

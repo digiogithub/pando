@@ -207,6 +207,29 @@ func CommandSession(ctx context.Context) string {
 	return id
 }
 
+type toolSessionKey struct{}
+
+// WithToolSession returns ctx naming sessionID as the session a tool call
+// belongs to. The host calls it before Tool.Run. An empty sessionID leaves ctx
+// unchanged.
+func WithToolSession(ctx context.Context, sessionID string) context.Context {
+	if sessionID == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, toolSessionKey{}, sessionID)
+}
+
+// ToolSession returns the session whose agent made the tool call ctx belongs
+// to, or "" when the host did not name one. Tools and [ToolInterceptor]s that
+// keep per-session state must use it: several sessions can run at once.
+func ToolSession(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	id, _ := ctx.Value(toolSessionKey{}).(string)
+	return id
+}
+
 // SlashCommandProvider is implemented by extensions that add slash commands.
 // The same extension must both declare and execute them: core routes by name.
 type SlashCommandProvider interface {

@@ -170,17 +170,18 @@ func (p *agentPool) buildToolsLocked(profile *Profile, frontendTools []Tool) []t
 			if t.Info().Name != tools.AskUserQuestionToolName {
 				continue
 			}
-			agentTools[i] = &hitlQuestionTool{
+			question := agent.ApplyExtensionPolicy([]tools.BaseTool{&hitlQuestionTool{
 				inner:   t,
 				pending: p.pending,
 				timeout: defaultFrontendToolTimeout,
-			}
+			}})
+			agentTools = append(append(append([]tools.BaseTool(nil), agentTools[:i]...), question...), agentTools[i+1:]...)
 			break
 		}
 	}
 
 	if p.cfg.FrontendTools && len(frontendTools) > 0 {
-		agentTools = append(agentTools, newFrontendTools(frontendTools, reserved, p.pending)...)
+		agentTools = append(agentTools, agent.ApplyExtensionPolicy(newFrontendTools(frontendTools, reserved, p.pending))...)
 	}
 
 	return agentTools

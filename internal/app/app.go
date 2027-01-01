@@ -283,6 +283,9 @@ func findFreePort(host string, preferred int) int {
 }
 
 func New(ctx context.Context, conn *sql.DB, opts ...AppOptions) (*App, error) {
+	// warmEnricher builds the context-enrichment agent once extensions started.
+	var warmEnricher func()
+
 	opt := AppOptions{}
 	if len(opts) > 0 {
 		opt = opts[0]
@@ -510,9 +513,10 @@ func New(ctx context.Context, conn *sql.DB, opts ...AppOptions) (*App, error) {
 							cfg.Remembrances,
 						)
 						agent.SetContextEnricher(loopEnricher)
-						// Warm start: build the enrichment agent and its provider in the
-						// background so the first prompt of a session does not pay for it.
-						go loopEnricher.Warmup()
+						warmEnricher = func() {
+							loopEnricher.reset() // a run during start-up may have built it already
+							loopEnricher.Warmup()
+						}
 						enrichmentMode = "agent-loop"
 					} else {
 						agent.SetContextEnricher(enricher)
@@ -687,6 +691,9 @@ func New(ctx context.Context, conn *sql.DB, opts ...AppOptions) (*App, error) {
 		logging.Info("MCP Gateway initialized")
 	}
 
+	// startMesnadaServer starts the embedded HTTP server once extensions loaded.
+	var startMesnadaServer func()
+
 	// Initialize Mesnada orchestrator if enabled
 	cfg = config.Get()
 	if cfg != nil && cfg.Mesnada.Enabled {
@@ -817,16 +824,20 @@ func New(ctx context.Context, conn *sql.DB, opts ...AppOptions) (*App, error) {
 					AppConfig:    mesnadaCfg.AppConfig,
 					ACPHandler:   acpHandler,
 					Remembrances: app.Remembrances,
+					ToolPolicy:   agent.ApplyExtensionPolicy,
 				})
 				app.MesnadaServer = srv
 
-				// Start HTTP server in background
-				go func() {
-					if err := srv.Start(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-						logging.Error("Mesnada server error", "error", err)
-					}
-				}()
-				logging.Info("Mesnada orchestrator started", "addr", addr)
+				// It serves tools, so it waits for the extensions whose policy
+				// decides about them.
+				startMesnadaServer = func() {
+					go func() {
+						if err := srv.Start(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+							logging.Error("Mesnada server error", "error", err)
+						}
+					}()
+					logging.Info("Mesnada orchestrator started", "addr", addr)
+				}
 				logging.Debug("Mesnada orchestrator created", "addr", addr)
 			} else {
 				logging.Info("Mesnada orchestrator initialized without embedded HTTP server")
@@ -850,6 +861,26 @@ func New(ctx context.Context, conn *sql.DB, opts ...AppOptions) (*App, error) {
 		logging.Debug("Design Studio provider wired")
 	}
 
+	// Load the remaining compiled-in extensions before the agent exists: its
+	// tool set is built once, and a run started by anything below (the session
+	// scheduler, a delegation that finished) must already be under their policy.
+	// A broken extension is reported but never prevents startup. The manager
+	// continues the configuration phase's, reconfigured from the overlaid
+	// configuration, so a pushed Extensions.Entries or Disabled decides what
+	// loads here (CORE-20).
+	app.Extensions = extensions.Load(ctx, extensions.Options{Config: config.Get(), Manager: configPhase})
+	agent.SetExtensionManager(app.Extensions)
+	// Outgoing provider requests may be decorated per call. Setting nil is the
+	// same as never setting one, so this is unconditional.
+	provider.SetRequestDecorator(extensions.ProviderRequestDecorator(app.Extensions))
+	// A start-up gate closes runs and model calls until its extension reports
+	// ready. Without a gate the check is a single atomic load.
+	agent.SetGate(extensions.GateCheck)
+	provider.SetGate(extensions.GateCheck)
+	if startMesnadaServer != nil {
+		startMesnadaServer()
+	}
+
 	var err error
 	app.CoderAgent, err = agent.NewAgent(
 		config.AgentCoder,
@@ -869,6 +900,17 @@ func New(ctx context.Context, conn *sql.DB, opts ...AppOptions) (*App, error) {
 	)
 	if err != nil {
 		logging.Error("Failed to create coder agent", err)
+		// What was started above must stop before the policy it runs under goes.
+		if app.MesnadaServer != nil {
+			stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_ = app.MesnadaServer.Shutdown(stopCtx)
+			cancel()
+		}
+		if app.MesnadaOrchestrator != nil {
+			_ = app.MesnadaOrchestrator.Shutdown()
+		}
+		agent.SetExtensionManager(nil)
+		app.Extensions.Cleanup()
 		return nil, err
 	}
 	// Wire Lua manager into agent for lifecycle hooks
@@ -969,18 +1011,21 @@ func New(ctx context.Context, conn *sql.DB, opts ...AppOptions) (*App, error) {
 		}
 	}
 
-	// Load the remaining compiled-in extensions last, so they see a fully built
-	// app. A broken extension is reported but never prevents startup. The
-	// manager continues the configuration phase's, reconfigured from the
-	// overlaid configuration, so a pushed Extensions.Entries or Disabled decides
-	// what loads here (CORE-20).
-	app.Extensions = extensions.Load(ctx, extensions.Options{Config: config.Get(), Manager: configPhase})
+	// Started last, so that an extension's background work finds a fully built
+	// app.
 	if err := app.Extensions.Start(ctx); err != nil {
 		logging.Warn("Some extensions failed to start", "error", err)
 	}
-	// The agent builds its tool set lazily, per turn, so it needs the manager
-	// rather than a snapshot of the tools.
-	agent.SetExtensionManager(app.Extensions)
+	// Starting may change what an extension contributes or filters.
+	if extensions.HasToolCapability(app.Extensions) {
+		app.RefreshAgentTools()
+	}
+	// Warm start: build the enrichment agent and its provider in the background so
+	// the first prompt of a session does not pay for it. Its tools are built once,
+	// so it waits for the extensions that decide them.
+	if warmEnricher != nil {
+		go warmEnricher()
+	}
 	// Slash commands are resolved through internal/commands by every surface
 	// (ACP, WebUI, TUI, completions), so the manager is wired there too.
 	commands.SetExtensionManager(app.Extensions)
@@ -991,13 +1036,6 @@ func New(ctx context.Context, conn *sql.DB, opts ...AppOptions) (*App, error) {
 	// they read the identity. Load already installed it process-wide, so this
 	// is the same value the HTTP surface and the write path see.
 	app.UIPolicy = extensions.CurrentUIPolicy
-	// Outgoing provider requests may be decorated per call. Setting nil is the
-	// same as never setting one, so this is unconditional.
-	provider.SetRequestDecorator(extensions.ProviderRequestDecorator(app.Extensions))
-	// A start-up gate closes runs and model calls until its extension reports
-	// ready. Without a gate the check is a single atomic load.
-	agent.SetGate(extensions.GateCheck)
-	provider.SetGate(extensions.GateCheck)
 	// Skill catalogue requests and installations (CORE-9). Nil is "no hook".
 	skillcatalog.SetRequestDecorator(extensions.SkillCatalogDecorator(app.Extensions))
 	skillcatalog.SetInstallPolicy(extensions.SkillInstallPolicy(app.Extensions))
@@ -2607,19 +2645,6 @@ func (app *App) Shutdown() {
 	// Releases the shared headless browser the design tools render through.
 	design.ClosePreviewServer()
 	design.CloseDefaultProvider()
-	// Drain queued memory events before the extensions that consume them are
-	// stopped: the writes made just before the user quit are the ones a
-	// corporate sink is most likely to be missing.
-	app.MemorySink.Close()
-
-	if app.Extensions != nil {
-		stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		if err := app.Extensions.Stop(stopCtx); err != nil {
-			logging.Warn("Some extensions failed to stop", "error", err)
-		}
-		cancel()
-		app.Extensions.Cleanup()
-	}
 	if app.MesnadaServer != nil {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		if err := app.MesnadaServer.Shutdown(shutdownCtx); err != nil {
@@ -2639,6 +2664,23 @@ func (app *App) Shutdown() {
 		if err := app.MesnadaOrchestrator.Shutdown(); err != nil {
 			logging.Error("Failed to shutdown Mesnada orchestrator", "error", err)
 		}
+	}
+
+	// Extensions go after everything that runs tools on its own: once they are
+	// cleaned up their filters and interceptors no longer apply.
+	//
+	// Drain queued memory events before the extensions that consume them are
+	// stopped: the writes made just before the user quit are the ones a
+	// corporate sink is most likely to be missing.
+	app.MemorySink.Close()
+
+	if app.Extensions != nil {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if err := app.Extensions.Stop(stopCtx); err != nil {
+			logging.Warn("Some extensions failed to stop", "error", err)
+		}
+		cancel()
+		app.Extensions.Cleanup()
 	}
 
 	// Cleanup old agent-vcs data

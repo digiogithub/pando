@@ -1,6 +1,7 @@
 package mcpgateway
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"sync/atomic"
@@ -35,6 +36,22 @@ func SetHiddenToolsHook(fn func() []HiddenTool) {
 		return
 	}
 	hiddenToolsHook.Store(&fn)
+}
+
+// CallPolicy decides about one call to a registered tool: it runs next, with
+// the same parameters or others, or returns an error instead.
+type CallPolicy func(ctx context.Context, serverName, toolName string, params map[string]any, next func(context.Context, map[string]any) (string, error)) (string, error)
+
+var callPolicy atomic.Pointer[CallPolicy]
+
+// SetCallPolicy installs the policy every gateway call goes through. nil
+// removes it. The agent package owns it, as with the hidden tools.
+func SetCallPolicy(p CallPolicy) {
+	if p == nil {
+		callPolicy.Store(nil)
+		return
+	}
+	callPolicy.Store(&p)
 }
 
 // hiddenTools returns the tools currently hidden; nil without a hook.

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"sync"
 
 	"github.com/digiogithub/pando/internal/config"
 	"github.com/digiogithub/pando/internal/history"
@@ -161,6 +162,18 @@ func CoderAgentTools(
 	userInput userinput.Service,
 	sessions session.Service,
 ) []tools.BaseTool {
+	return ApplyToolDiscovery(appendLuaTools(coderAgentTools(permissions, history, lspProvider, userInput, sessions)), nil)
+}
+
+// coderAgentTools is the set CoderAgentTools builds, before extension policy and
+// tool discovery: both must run once over the final set.
+func coderAgentTools(
+	permissions permission.Service,
+	history history.Service,
+	lspProvider tools.LSPProvider,
+	userInput userinput.Service,
+	sessions session.Service,
+) []tools.BaseTool {
 	ctx := context.Background()
 	otherTools := GetMcpTools(ctx, permissions)
 	if lspProvider != nil {
@@ -234,9 +247,10 @@ func CoderAgentTools(
 	base = append(base, AgentdTools(permissions)...)
 	base = append(base, DesignTools(permissions)...)
 	base = append(base, otherTools...)
-	result := appendLuaTools(base)
-	return ApplyToolDiscovery(result, nil)
+	return base
 }
+
+var coderToolsMu sync.Mutex
 
 func CoderAgentToolsWithMesnada(
 	mesnadaOrchestrator *orchestrator.Orchestrator,
@@ -248,6 +262,11 @@ func CoderAgentToolsWithMesnada(
 	userInput userinput.Service,
 	sessions session.Service,
 ) []tools.BaseTool {
+	// Building the set and syncing it into the shared discovery registry is one
+	// step: an older build finishing last would bring back what a newer one removed.
+	coderToolsMu.Lock()
+	defer coderToolsMu.Unlock()
+
 	ctx := context.Background()
 
 	var baseTools []tools.BaseTool
@@ -292,7 +311,7 @@ func CoderAgentToolsWithMesnada(
 	} else {
 		// CoderAgentTools already includes MCP server tools and internal tools
 		// (web_search/Context7/Browser), so we skip adding them again below.
-		baseTools = CoderAgentTools(
+		baseTools = coderAgentTools(
 			permissions,
 			history,
 			lspProvider,
@@ -465,7 +484,7 @@ func ContextEnricherAgentTools(remembrances *rag.RemembrancesService, lspProvide
 			base = append(base, tools.NewKBRelatedDocumentsTool(remembrances.KB))
 		}
 	}
-	return base
+	return ApplyExtensionPolicy(base)
 }
 
 func TaskAgentTools(lspProvider tools.LSPProvider) []tools.BaseTool {

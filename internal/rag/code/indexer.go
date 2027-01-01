@@ -601,6 +601,29 @@ func (c *CodeIndexer) HasProject(ctx context.Context, projectID, rootPath string
 	return c.projectRootMatches(ctx, projectID, rootPath)
 }
 
+// HasUnfinishedFiles reports whether some file of the project was left without
+// its vectors because the embedding backend refused (see embedFileSymbols).
+// Indexing the project again picks up only those and what changed.
+// Files that no longer exist under rootPath do not count.
+func (c *CodeIndexer) HasUnfinishedFiles(ctx context.Context, projectID, rootPath string) (bool, error) {
+	rows, err := c.db.QueryContext(ctx,
+		`SELECT file_path FROM code_files WHERE project_id = ? AND file_hash = ''`, projectID)
+	if err != nil {
+		return false, fmt.Errorf("code: list unfinished files: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return false, fmt.Errorf("code: scan unfinished file: %w", err)
+		}
+		if _, err := os.Stat(filepath.Join(rootPath, path)); err == nil {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
 // ListIndexedFiles returns up to limit indexed file paths (relative to the
 // project root) for the project whose root_path matches rootPath. When query is
 // non-empty it is used as a substring pre-filter (SQL LIKE) to keep the result

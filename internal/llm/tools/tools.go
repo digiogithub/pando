@@ -86,6 +86,27 @@ type BaseTool interface {
 	Run(ctx context.Context, params ToolCall) (ToolResponse, error)
 }
 
+// ToolWrapper is implemented by a tool that only surrounds another one, as the
+// extension interceptors do. Code that needs the concrete type of a tool looks
+// through it with UnwrapTool.
+type ToolWrapper interface {
+	BaseTool
+	// UnwrapTool returns the tool inside, or nil when it is not one of Pando's.
+	UnwrapTool() BaseTool
+	// RewrapTool puts the same wrapping around another tool.
+	RewrapTool(BaseTool) BaseTool
+}
+
+// UnwrapTool returns the tool inside t's wrapper, or t itself.
+func UnwrapTool(t BaseTool) BaseTool {
+	if w, ok := t.(ToolWrapper); ok {
+		if inner := w.UnwrapTool(); inner != nil {
+			return inner
+		}
+	}
+	return t
+}
+
 // PermissionPrechecker is implemented by tools that ask for permission on
 // every call but can tell, without prompting, whether that permission would
 // be granted automatically right now (auto-approve, yolo, an "allow for

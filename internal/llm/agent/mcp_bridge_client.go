@@ -133,7 +133,7 @@ func sessionHasXcodeBridge(sessionID string) bool {
 func withoutGlobalXcodeBridgeTools(base []tools.BaseTool) []tools.BaseTool {
 	filtered := make([]tools.BaseTool, 0, len(base))
 	for _, t := range base {
-		if mt, ok := t.(*mcpTool); ok && mt.mcpConfig.IsXcodeMCPBridge() {
+		if mt, ok := tools.UnwrapTool(t).(*mcpTool); ok && mt.mcpConfig.IsXcodeMCPBridge() {
 			continue
 		}
 		filtered = append(filtered, t)

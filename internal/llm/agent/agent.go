@@ -459,8 +459,7 @@ func NewAgent(
 	agentTools []tools.BaseTool,
 	skillManager *skills.SkillManager,
 ) (Service, error) {
-	agentTools = withSkillTool(agentName, agentTools, skillManager)
-	agentTools = withSkillProposeTool(agentName, agentTools, skillManager)
+	agentTools = withSkillTools(agentName, agentTools, skillManager)
 	agentProvider, err := createAgentProvider(context.Background(), agentName, agentTools, skillManager, nil)
 	if err != nil {
 		// If the model is not yet available (e.g. dynamic models not fetched yet),
@@ -569,6 +568,8 @@ type ToolsSetter interface {
 // (or removed) MCP tools without a restart. Runs already in flight keep the
 // snapshot they started with; the next run sees the new set.
 func (a *agent) SetTools(newTools []tools.BaseTool) {
+	// The skill tools are the agent's own: the builders do not know them.
+	newTools = withSkillTools(a.agentName, newTools, a.skillManager)
 	a.toolsMu.Lock()
 	a.tools = newTools
 	a.toolsMu.Unlock()

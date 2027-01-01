@@ -78,7 +78,12 @@ type ToolProvider interface {
 //
 // Middleware sees *every* tool, core tools included, not just the tools
 // contributed by extensions. That is the point: an enterprise policy module
-// exists to constrain what the model can reach.
+// exists to constrain what the model can reach. Three things are outside it:
+// tool_search itself (the tools it finds and runs are not), what a third-party
+// agent does with its own tools, including the terminals and files it asks Pando
+// for over ACP, and the calls of a model provider's own search and fetch, which
+// run on the provider's side. A filter that drops web_search or fetch also turns
+// the provider's own off.
 type ToolMiddleware interface {
 	Extension
 	// Priority orders middleware. Lower runs closer to the tool: filters with a

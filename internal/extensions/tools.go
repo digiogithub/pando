@@ -46,12 +46,48 @@ func (t coreTool) Run(ctx context.Context, params tools.ToolCall) (resp tools.To
 			err = nil
 		}
 	}()
+	// The context key the session travels under is internal, so the contract
+	// has its own.
+	sessionID, _ := tools.GetContextValues(ctx)
+	image := &imageResult{}
+	ctx = context.WithValue(extension.WithToolSession(ctx, sessionID), imageResultKey{}, image)
 	out, err := t.inner.Run(ctx, extension.ToolCall{ID: params.ID, Name: params.Name, Input: params.Input})
 	if err != nil {
 		return tools.ToolResponse{}, err
 	}
-	return toCoreResponse(out), nil
+	resp = toCoreResponse(out)
+	if image.content != "" && resp.Content == image.content && !resp.IsError {
+		resp.Type = tools.ToolResponseTypeImage
+	}
+	return resp, nil
 }
+
+// UnwrapTool returns the core tool under the interceptors, nil when the tool
+// comes from an extension.
+func (t coreTool) UnwrapTool() tools.BaseTool {
+	if it, ok := t.inner.(interceptedTool); ok {
+		if et, ok := it.inner.(extTool); ok {
+			return et.inner
+		}
+	}
+	return nil
+}
+
+// RewrapTool puts the same interceptors around another tool.
+func (t coreTool) RewrapTool(other tools.BaseTool) tools.BaseTool {
+	it, ok := t.inner.(interceptedTool)
+	if !ok {
+		return other
+	}
+	return coreTool{inner: wrapInterceptors(asExtensionTool(other), it.interceptors)}
+}
+
+// imageResult remembers that the core tool under an interceptor chain answered
+// with an image. The contract has no response type, so without this an image
+// that no interceptor changed would reach the model as base64 text.
+type imageResult struct{ content string }
+
+type imageResultKey struct{}
 
 // extTool presents a tools.BaseTool as an extension.Tool.
 type extTool struct {
@@ -73,6 +109,9 @@ func (t extTool) Run(ctx context.Context, call extension.ToolCall) (extension.To
 	if err != nil {
 		return extension.ToolResponse{}, err
 	}
+	if image, ok := ctx.Value(imageResultKey{}).(*imageResult); ok && resp.Type == tools.ToolResponseTypeImage {
+		image.content = resp.Content
+	}
 	return extension.ToolResponse{
 		Content:  resp.Content,
 		Metadata: resp.Metadata,
@@ -82,8 +121,8 @@ func (t extTool) Run(ctx context.Context, call extension.ToolCall) (extension.To
 
 // toCoreResponse converts a contract response, preserving the response type
 // core assigns. The contract has no Type field on purpose (it would pin an
-// internal enum into the public API), so a converted response is always text;
-// image results stay an internal-only capability.
+// internal enum into the public API), so a converted response is text; coreTool
+// restores the type of a core tool's image.
 func toCoreResponse(resp extension.ToolResponse) tools.ToolResponse {
 	out := tools.NewTextResponse(resp.Content)
 	out.Metadata = resp.Metadata
@@ -134,8 +173,28 @@ func ApplyTools(mgr *extension.Manager, coreTools []tools.BaseTool) []tools.Base
 	if mgr == nil {
 		return coreTools
 	}
+	return applyTools(mgr, coreTools, extension.Capability[extension.ToolProvider](mgr))
+}
 
-	providers := extension.Capability[extension.ToolProvider](mgr)
+// HasToolCapability reports whether any loaded extension contributes, filters or
+// intercepts tools.
+func HasToolCapability(mgr *extension.Manager) bool {
+	return mgr != nil && (len(extension.Capability[extension.ToolProvider](mgr)) > 0 ||
+		len(extension.Capability[extension.ToolFilter](mgr)) > 0 ||
+		len(extension.Capability[extension.ToolInterceptor](mgr)) > 0)
+}
+
+// ApplyToolPolicy runs the filters and interceptors over tools that join a set
+// ApplyTools already built (a session's own MCP tools, for example), without
+// adding the contributed tools a second time.
+func ApplyToolPolicy(mgr *extension.Manager, coreTools []tools.BaseTool) []tools.BaseTool {
+	if mgr == nil || len(coreTools) == 0 {
+		return coreTools
+	}
+	return applyTools(mgr, coreTools, nil)
+}
+
+func applyTools(mgr *extension.Manager, coreTools []tools.BaseTool, providers []extension.ToolProvider) []tools.BaseTool {
 	filters := middlewareOrder(extension.Capability[extension.ToolFilter](mgr))
 	interceptors := middlewareOrder(extension.Capability[extension.ToolInterceptor](mgr))
 	if len(providers) == 0 && len(filters) == 0 && len(interceptors) == 0 {
@@ -221,8 +280,9 @@ func safeFilter(f extension.ToolFilter, in []extension.Tool) (out []extension.To
 
 // interceptedTool applies an interceptor chain around a single tool.
 type interceptedTool struct {
-	inner extension.Tool
-	chain extension.ToolFunc
+	inner        extension.Tool
+	interceptors []extension.ToolInterceptor
+	chain        extension.ToolFunc
 }
 
 func (t interceptedTool) Info() extension.ToolInfo { return t.inner.Info() }
@@ -239,7 +299,7 @@ func wrapInterceptors(t extension.Tool, interceptors []extension.ToolInterceptor
 	for _, ic := range interceptors {
 		next = chainLink(ic, next)
 	}
-	return interceptedTool{inner: t, chain: next}
+	return interceptedTool{inner: t, interceptors: interceptors, chain: next}
 }
 
 // chainLink captures one interceptor and its successor. It is a function rather

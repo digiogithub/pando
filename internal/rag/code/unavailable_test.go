@@ -51,11 +51,28 @@ func TestAFileIndexedWithoutItsVectorsIsNotSkipped(t *testing.T) {
 	if n := vectors(); n != 0 {
 		t.Fatalf("%d vectors with no backend", n)
 	}
+	unfinished := func(root string) bool {
+		t.Helper()
+		got, err := idx.HasUnfinishedFiles(context.Background(), "proj", root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if !unfinished(root) {
+		t.Error("the next start would not index the file again")
+	}
+	if unfinished(t.TempDir()) {
+		t.Error("a file that is gone asks for another pass")
+	}
 	emb.down = false
 	if err := idx.indexFile(context.Background(), "proj", root, path); err != nil {
 		t.Fatal(err)
 	}
 	if vectors() == 0 {
 		t.Fatal("the file was skipped and keeps no vectors")
+	}
+	if unfinished(root) {
+		t.Error("a finished file asks for another pass")
 	}
 }

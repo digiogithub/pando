@@ -35,14 +35,16 @@ const (
 
 // Server is the MCP HTTP Streamable and stdio server.
 type Server struct {
-	orchestrator   *orchestrator.Orchestrator
-	addr           string
-	version        string
-	commit         string
-	httpServer     *http.Server
-	sessions       map[string]*Session
-	sessionMu      sync.RWMutex
-	tools          map[string]ToolHandler
+	orchestrator *orchestrator.Orchestrator
+	addr         string
+	version      string
+	commit       string
+	httpServer   *http.Server
+	sessions     map[string]*Session
+	sessionMu    sync.RWMutex
+	tools        map[string]ToolHandler
+	// native holds the remembrances tools behind tools, before caching.
+	native         map[string]llmtools.BaseTool
 	useStdio       bool
 	config         *config.Config
 	token          string
@@ -58,6 +60,7 @@ type Server struct {
 	// Remembrances support (optional)
 	remembrances *rag.RemembrancesService
 	pandoTools   []llmtools.BaseTool
+	toolPolicy   func([]llmtools.BaseTool) []llmtools.BaseTool
 
 	// binder ties MCP sessions to Pando sessions (nil: tools see the MCP
 	// session id, the embedded-server behaviour).
@@ -123,7 +126,11 @@ type Config struct {
 	AppConfig    *config.Config
 	ACPHandler   *ACPHandler              // Optional ACP handler for remote connections
 	Remembrances *rag.RemembrancesService // Optional remembrances service
-	PandoTools   []llmtools.BaseTool      // Optional native Pando tools exposed as MCP tools
+	// ToolPolicy, when set, decides which of the server's tools are listed and
+	// run, and may wrap or add some. PandoTools are expected to be under it
+	// already.
+	ToolPolicy func([]llmtools.BaseTool) []llmtools.BaseTool
+	PandoTools []llmtools.BaseTool // Optional native Pando tools exposed as MCP tools
 
 	// SessionBinder, when set, binds every MCP session to a Pando session
 	// and records its tool calls there (pando mcp-server sets it).
@@ -164,11 +171,13 @@ func New(cfg Config) *Server {
 		commit:         cfg.Commit,
 		sessions:       make(map[string]*Session),
 		tools:          make(map[string]ToolHandler),
+		native:         make(map[string]llmtools.BaseTool),
 		useStdio:       cfg.UseStdio,
 		config:         cfg.AppConfig,
 		acpHandler:     cfg.ACPHandler,
 		remembrances:   cfg.Remembrances,
 		pandoTools:     cfg.PandoTools,
+		toolPolicy:     cfg.ToolPolicy,
 		token:          cfg.Token,
 		allowedOrigins: cfg.AllowedOrigins,
 		binder:         cfg.SessionBinder,
@@ -789,7 +798,7 @@ func (s *Server) handleToolsCall(ctx context.Context, session *Session, req *JSO
 		params.Name, params.Arguments = name, args
 	}
 
-	handler, exists := s.tools[params.Name]
+	handler, exists := s.toolHandler(params.Name)
 	if !exists {
 		return &JSONRPCResponse{
 			JSONRPC: jsonRPCVersion,

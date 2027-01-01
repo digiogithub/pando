@@ -99,6 +99,17 @@ func ApplyToolDiscoveryForSession(allTools []tools.BaseTool, gateway *mcpgateway
 
 	reg := SharedDiscoveryRegistry()
 
+	// The registry outlives a tool set. A live tool that is not in this one (policy
+	// removed it, its extension or MCP server is gone) would still be offered and
+	// run by tool_search. Every caller builds the same full set, so what is missing
+	// here is gone for all of them.
+	kept := toolNameSet(allTools)
+	for _, t := range reg.AllTools() {
+		if name := t.Info().Name; !kept[name] && name != "tool_search" {
+			reg.Remove(name)
+		}
+	}
+
 	// Sync every live tool into the shared registry (upsert by canonical name).
 	for _, t := range allTools {
 		name := t.Info().Name
@@ -164,13 +175,23 @@ func syncGatewayCatalog(reg *tooldiscovery.Registry, gw *mcpgateway.Gateway) {
 		logging.Debug("Tool discovery: failed to sync MCP catalog", "error", err)
 		return
 	}
+	// The names extension policy leaves available.
+	candidates := make([]tools.BaseTool, 0, len(all))
+	for _, t := range all {
+		candidates = append(candidates, catalogTool{name: gatewayToolName(t.ServerName, t.ToolName), description: t.Description})
+	}
+	allowed := toolNameSet(ApplyExtensionPolicy(candidates))
+
 	metas := make([]tooldiscovery.ToolMetadata, 0, len(all))
 	for _, t := range all {
+		if !allowed[gatewayToolName(t.ServerName, t.ToolName)] {
+			continue
+		}
 		if hideConfiguredAgentdMCPTool(t.ServerName, t.ToolName) {
 			continue // covered by the native agentd tools
 		}
 		metas = append(metas, tooldiscovery.ToolMetadata{
-			CanonicalName: fmt.Sprintf("%s_%s", t.ServerName, t.ToolName),
+			CanonicalName: gatewayToolName(t.ServerName, t.ToolName),
 			ServerName:    t.ServerName,
 			ToolName:      t.ToolName,
 			Source:        tooldiscovery.SourceMCP,

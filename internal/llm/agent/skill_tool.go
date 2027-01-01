@@ -60,6 +60,17 @@ func withSkillTool(agentName config.AgentName, agentTools []tools.BaseTool, mana
 	return append(out, tools.NewSkillTool(manager, lateSkillRecorder{}))
 }
 
+// withSkillTools adds the agent's skill tools to a built tool set. They join
+// after extension policy ran over it, so it runs over them here.
+func withSkillTools(agentName config.AgentName, agentTools []tools.BaseTool, manager *skills.SkillManager) []tools.BaseTool {
+	all := withSkillProposeTool(agentName, withSkillTool(agentName, agentTools, manager), manager)
+	if len(all) == len(agentTools) {
+		return agentTools
+	}
+	n := len(agentTools)
+	return append(all[:n:n], ApplyExtensionPolicy(all[n:])...)
+}
+
 // skillProposer files skill_propose proposals in the project skills store.
 type skillProposer struct {
 	manager *skills.SkillManager

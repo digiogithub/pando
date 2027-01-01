@@ -27,6 +27,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync/atomic"
 
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/packages/param"
@@ -79,6 +80,30 @@ func anthropicServerToolsSupported(model models.Model) bool {
 		models.AnthropicCapabilitiesFor(model.APIModel).WebSearchToolType != ""
 }
 
+var nativeToolFilter atomic.Pointer[func(name string) bool]
+
+// SetNativeToolFilter installs the check that keeps a provider's own search and
+// fetch tools off when the host's tool policy removes Pando's tool of that name
+// ("web_search", "fetch"). Nil removes it.
+func SetNativeToolFilter(allowed func(name string) bool) {
+	if allowed == nil {
+		nativeToolFilter.Store(nil)
+		return
+	}
+	nativeToolFilter.Store(&allowed)
+}
+
+// nativeServerTools is the configuration of the agent's native tools without
+// those the filter rejects.
+func nativeServerTools(agentName config.AgentName) config.NativeServerTools {
+	n := config.NativeServerToolsForAgent(agentName)
+	if allowed := nativeToolFilter.Load(); allowed != nil {
+		n.WebSearch = n.WebSearch && (*allowed)("web_search")
+		n.WebFetch = n.WebFetch && (*allowed)("fetch")
+	}
+	return n
+}
+
 // NativeWebSearchActive reports whether agentName's requests to model carry
 // a provider-native web search tool, in which case Pando's own web_search is
 // not advertised: two search tools make the model pick arbitrarily, double
@@ -91,7 +116,7 @@ func anthropicServerToolsSupported(model models.Model) bool {
 // NativeWebSearchActiveFor when the provider instance is known: it also
 // sees the endpoint (a custom OpenAI base URL never gets the Responses API).
 func NativeWebSearchActive(agentName string, model models.Model) bool {
-	n := config.NativeServerToolsForAgent(config.AgentName(agentName))
+	n := nativeServerTools(config.AgentName(agentName))
 	if !n.WebSearch {
 		return false
 	}
@@ -141,7 +166,7 @@ func (a *anthropicClient) nativeTools() config.NativeServerTools {
 	if a.options.useBedrock {
 		return config.NativeServerTools{}
 	}
-	n := config.NativeServerToolsForAgent(config.AgentName(a.providerOptions.agent))
+	n := nativeServerTools(config.AgentName(a.providerOptions.agent))
 	caps := models.AnthropicCapabilitiesFor(a.providerOptions.model.APIModel)
 	n.WebSearch = n.WebSearch && caps.WebSearchToolType != ""
 	n.WebFetch = n.WebFetch && caps.WebFetchToolType != ""

@@ -115,6 +115,13 @@ func (e *agentLoopEnricher) Warmup() {
 	logging.Debug("context enrichment: agent warm-started")
 }
 
+// reset forgets the built agent, so that the next use builds it again.
+func (e *agentLoopEnricher) reset() {
+	e.agentMu.Lock()
+	defer e.agentMu.Unlock()
+	e.enrich = nil
+}
+
 // ensureAgent returns the enrichment agent, building it on first use (or after a previous
 // build failed).
 func (e *agentLoopEnricher) ensureAgent() (agent.Service, error) {

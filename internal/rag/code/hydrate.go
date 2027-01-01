@@ -107,10 +107,10 @@ func (c *CodeIndexer) hydrateSource(ctx context.Context, sym *CodeSymbol, cache 
 		return
 	}
 
-	changed := false
-	if stored := c.indexedHash(ctx, cache, sym.ProjectID, sym.FilePath); stored != "" && stored != f.hash {
-		changed = true
-	}
+	// An empty hash marks a file left without its vectors: whether it changed is
+	// unknown, so its offsets are not trusted, but it is not reported as stale.
+	stored := c.indexedHash(ctx, cache, sym.ProjectID, sym.FilePath)
+	changed := stored != f.hash
 
 	if !changed && sym.EndByte > sym.StartByte && sym.EndByte <= len(f.content) {
 		sym.SourceCode = string(f.content[sym.StartByte:sym.EndByte])
@@ -119,7 +119,7 @@ func (c *CodeIndexer) hydrateSource(ctx context.Context, sym *CodeSymbol, cache 
 
 	// Fallback: line-based extraction is more robust to edits than byte offsets.
 	sym.SourceCode = extractLines(f.content, sym.StartLine, sym.EndLine)
-	sym.Stale = changed
+	sym.Stale = changed && stored != ""
 }
 
 // hydrateTree hydrates a symbol and, recursively, its children.
