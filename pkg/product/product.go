@@ -38,6 +38,11 @@ type Identity struct {
 	Name string
 	// DisplayName is the human product name. Empty means Name.
 	DisplayName string
+	// UpdateMessage tells the user how this product is updated. The update
+	// command prints it, because a product never updates itself from Pando's
+	// releases: that would replace it with plain Pando. Empty means a generic
+	// text.
+	UpdateMessage string
 	// Adopt, when set, lets the product import a layout it used before (for
 	// example the default Pando one) before the core reads anything. The core
 	// calls Adopt("") once before it loads the user-level configuration and
@@ -127,6 +132,25 @@ func DisplayName() string {
 		return registered.DisplayName
 	default:
 		return registered.Name
+	}
+}
+
+// UpdateMessage returns why this binary does not update itself from Pando's
+// releases and how it is updated, or "" when it does: plain Pando.
+func UpdateMessage() string {
+	mu.RLock()
+	defer mu.RUnlock()
+	switch {
+	case registered == nil:
+		return ""
+	case registered.UpdateMessage != "":
+		return registered.UpdateMessage
+	default:
+		name := registered.DisplayName
+		if name == "" {
+			name = registered.Name
+		}
+		return name + " is not updated from Pando releases. Install the new version the way you installed this one."
 	}
 }
 

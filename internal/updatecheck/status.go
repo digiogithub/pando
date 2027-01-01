@@ -30,8 +30,8 @@ type Status struct {
 	UpdateCommand string `json:"update_command,omitempty"`
 	// ReleaseURL links to the release notes of Latest.
 	ReleaseURL string `json:"release_url,omitempty"`
-	// Checkable is false for development builds without a semantic version,
-	// which cannot be compared against releases.
+	// Checkable is false for builds that cannot be compared against releases:
+	// development builds without a semantic version, and other products.
 	Checkable bool `json:"checkable"`
 }
 
@@ -47,7 +47,7 @@ var (
 func CurrentStatus(ctx context.Context) Status {
 	base := Status{Version: version.Canonical()}
 	current, ok := version.Semver()
-	if !ok {
+	if !ok || Disabled() != nil {
 		return base
 	}
 	base.Checkable = true

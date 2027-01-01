@@ -5,12 +5,14 @@ package updatecheck
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"runtime"
 	"strings"
 
 	"github.com/blang/semver"
+	"github.com/digiogithub/pando/pkg/product"
 	"github.com/google/go-github/v30/github"
 	"github.com/rhysd/go-github-selfupdate/selfupdate"
 )
@@ -18,9 +20,21 @@ import (
 // RepoSlug is the GitHub repository releases are published to.
 const RepoSlug = "digiogithub/pando"
 
+// Disabled returns an error with the product's own instructions when this binary
+// is not plain Pando: Pando's releases would replace it with another program.
+func Disabled() error {
+	if msg := product.UpdateMessage(); msg != "" {
+		return errors.New(msg)
+	}
+	return nil
+}
+
 // DetectLatest returns the newest stable (non-draft, non-prerelease) GitHub release that ships an asset
 // for the running platform. The lookup is abandoned when ctx is done.
 func DetectLatest(ctx context.Context) (*Result, error) {
+	if err := Disabled(); err != nil {
+		return nil, err
+	}
 	type response struct {
 		release *selfupdate.Release
 		found   bool
@@ -49,6 +63,9 @@ func DetectLatest(ctx context.Context) (*Result, error) {
 // running platform. Found is false when the tag exists but carries no asset for
 // this platform; a tag that does not exist is reported as an error.
 func DetectVersion(ctx context.Context, requested string) (*Result, error) {
+	if err := Disabled(); err != nil {
+		return nil, err
+	}
 	want, ok := parseReleaseVersion(requested)
 	if !ok {
 		return nil, fmt.Errorf("invalid release version %q", requested)
