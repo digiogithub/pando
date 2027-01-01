@@ -5,6 +5,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/digiogithub/pando/internal/hostgate"
 	"github.com/digiogithub/pando/internal/mesnada/events"
 	"github.com/digiogithub/pando/internal/mesnada/store"
 	"github.com/digiogithub/pando/pkg/mesnada/models"
@@ -61,6 +62,10 @@ func (o *Orchestrator) dispatchLoop() {
 // dispatchTick runs one reclaim-then-drain cycle.
 func (o *Orchestrator) dispatchTick() {
 	o.reclaimExpiredClaims()
+	// While the start-up gate is closed the tasks stay pending.
+	if hostgate.Check(o.ctx) != nil {
+		return
+	}
 	o.drainDispatchable()
 }
 
@@ -184,7 +189,7 @@ func (o *Orchestrator) tryDispatch(task *models.Task) bool {
 // it separate from the goroutine launch is what makes the decision testable and
 // keeps "may this run?" auditable independently of "run it".
 func (o *Orchestrator) admitAndClaim(task *models.Task) bool {
-	if task == nil {
+	if task == nil || hostgate.Check(o.ctx) != nil {
 		return false
 	}
 	if reason, ok := o.admit(task); !ok {

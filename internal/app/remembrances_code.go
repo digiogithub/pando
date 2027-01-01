@@ -11,6 +11,7 @@ import (
 
 	"github.com/digiogithub/pando/internal/config"
 	"github.com/digiogithub/pando/internal/fswatch"
+	"github.com/digiogithub/pando/internal/hostgate"
 	"github.com/digiogithub/pando/internal/logging"
 	rag "github.com/digiogithub/pando/internal/rag"
 )
@@ -209,6 +210,12 @@ func runWithCodeWatchLock(ctx context.Context, rootPath string, interval time.Du
 func (app *App) runStartupProjectIndex(ctx context.Context, svc *rag.RemembrancesService, projectID, rootPath, startupMode string) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
+	}
+
+	// A closed start-up gate refuses the embedder, and a project indexed without
+	// its vectors is not indexed again on the next start.
+	if err := hostgate.WaitOpen(ctx); err != nil {
+		return err
 	}
 
 	alreadyIndexed, err := svc.Code.HasProject(ctx, projectID, rootPath)

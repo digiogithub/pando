@@ -598,6 +598,13 @@ type activeRun struct {
 	background bool
 }
 
+// stop cancels this run and no other: a later run of the same session keeps
+// going.
+func (r *activeRun) stop() {
+	r.cancelled.Store(true)
+	r.cancel()
+}
+
 func (r *activeRun) markDone() { r.doneOnce.Do(func() { close(r.done) }) }
 
 // acquireRun atomically registers a new run under key. If a cancelled run is
@@ -1229,8 +1236,8 @@ func (a *agent) runInternal(ctx context.Context, sessionID string, content strin
 		return nil, err
 	}
 	a.runs.Add(1)
-	// A gate that closes mid-run ends the run like a user's cancel.
-	releaseGate := hostgate.OnClose(func() { a.Cancel(sessionID) })
+	// A gate that closes mid-run ends this run like a user's cancel.
+	releaseGate := hostgate.OnClose(run.stop)
 	go func() {
 		// Registered first so it runs last: waiters on a cancelled run are only
 		// released once its entry is removed and every other cleanup is done.
@@ -2726,7 +2733,7 @@ func (a *agent) SummarizeStream(ctx context.Context, sessionID string) (<-chan A
 	}
 
 	events := make(chan AgentEvent, 16)
-	releaseGate := hostgate.OnClose(func() { a.Cancel(sessionID) })
+	releaseGate := hostgate.OnClose(run.stop)
 	go func() {
 		defer run.markDone()
 		defer releaseGate()

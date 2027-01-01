@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/digiogithub/pando/internal/config"
+	"github.com/digiogithub/pando/internal/hostgate"
 	"github.com/digiogithub/pando/internal/llm/agent"
 	"github.com/digiogithub/pando/internal/llm/models"
 	"github.com/digiogithub/pando/internal/logging"
@@ -61,7 +62,12 @@ func (r *Runtime) Register(mux *http.ServeMux) {
 func (r *Runtime) Handler() http.Handler {
 	mux := http.NewServeMux()
 	r.Register(mux)
-	return mux
+	// Mounted on the main API this surface sits behind that API's own guard; on
+	// its own listener it needs one.
+	health := strings.TrimSuffix(r.cfg.Path, "/") + "/healthz"
+	return hostgate.Middleware(func(req *http.Request) bool {
+		return req.Method != http.MethodOptions && req.URL.Path != health
+	}, mux)
 }
 
 // ---------------------------------------------------------------- middleware

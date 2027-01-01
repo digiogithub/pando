@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/digiogithub/pando/internal/extensions"
+	"github.com/digiogithub/pando/internal/hostgate"
 	"github.com/digiogithub/pando/pkg/extension"
 )
 
@@ -52,6 +53,11 @@ func (s *Server) gateMiddleware(next http.Handler) http.Handler {
 				writeJSON(w, http.StatusForbidden, gateRefusal{Error: "startup_gate_closed", GateState: st})
 				return
 			}
+			// What is already open ends when the gate closes: streams, commands
+			// and terminals.
+			ctx, release := hostgate.Context(r.Context())
+			defer release()
+			r = r.WithContext(ctx)
 		}
 		next.ServeHTTP(w, r)
 	})

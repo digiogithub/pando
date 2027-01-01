@@ -199,6 +199,13 @@ func (app *App) initRemembrancesKBSync(ctx context.Context, svc *rag.Remembrance
 				return
 			}
 			stats, err := svc.KB.SyncDirectoryWithStats(importCtx, kbPath, true)
+			for err != nil && hostgate.Check(importCtx) != nil {
+				// The gate closed during the import: the rest waits for it too.
+				if hostgate.WaitOpen(importCtx) != nil {
+					return
+				}
+				stats, err = svc.KB.SyncDirectoryWithStats(importCtx, kbPath, true)
+			}
 			if err != nil {
 				logging.ErrorPersist("KB import/index failed", "path", kbPath, "error", err)
 				logging.Error("remembrances kb: initial import failed", "path", kbPath, "error", err)

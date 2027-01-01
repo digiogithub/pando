@@ -16,8 +16,15 @@ import (
 // embedder, to serve the API routes that open sessions, run tools or reach
 // files, to run a tool for an MCP client, to start a delegated or scheduled
 // task and to serve the model routes of the LLM proxy. It answers with a
-// machine-readable reason a frontend can show. A gate that closes again cancels
-// the runs, tasks and proxy requests in flight.
+// machine-readable reason a frontend can show.
+//
+// A gate that closes again ends what is in flight within about a second: runs,
+// tasks, tool calls, API requests and streams, terminals and proxy requests.
+// Tasks still waiting for their turn stay pending and start when it opens.
+//
+// Out of its scope are the surfaces that only show what is already on this
+// machine: loading an old session over ACP, and the session and message lists of
+// the inter-process socket.
 //
 // What the gate is: a policy for this process. It stops the surfaces of this
 // host (the HTTP API, the agent loop, the model providers) from doing work
@@ -73,6 +80,9 @@ type GateAction struct {
 // That is the opposite of the optional capabilities, where a failing extension
 // is ignored, and it is why a gate is declared by implementing this interface
 // rather than by configuration.
+//
+// Load the extension in PhaseConfig. One that loads later is asked only from
+// then on, after the host has started its background work.
 //
 // With several providers the host is open only when every one is Ready; the
 // first closed one, in load order, supplies the reason shown. A host with no

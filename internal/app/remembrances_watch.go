@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/digiogithub/pando/internal/fswatch"
+	"github.com/digiogithub/pando/internal/hostgate"
 	"github.com/digiogithub/pando/internal/logging"
 	"github.com/digiogithub/pando/internal/rag"
 	"github.com/digiogithub/pando/internal/rag/treesitter"
@@ -158,6 +159,10 @@ func (app *App) handleIndexedProjectEvent(ctx context.Context, svc *rag.Remembra
 		return
 	}
 
+	// A change made while the start-up gate is closed is indexed when it opens.
+	if hostgate.WaitOpen(ctx) != nil {
+		return
+	}
 	if err := svc.Code.ReindexFile(ctx, projectID, relPath); err != nil {
 		logging.Warn("remembrances code: reindex file failed",
 			"project_id", projectID,

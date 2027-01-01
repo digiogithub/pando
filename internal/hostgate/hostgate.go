@@ -11,6 +11,9 @@ package hostgate
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -62,12 +65,16 @@ type watch struct {
 	// fired is true once onClose ran for the current closure. It is only
 	// touched by the poller.
 	fired bool
+	// since is the poll count when the watch was registered: a sample taken
+	// before that says nothing about it.
+	since uint64
 }
 
 var (
 	watchMu  sync.Mutex
 	watches  = map[*watch]struct{}{}
 	watching bool
+	samples  uint64
 )
 
 // OnClose runs fn in its own goroutine when the gate closes, once per closure,
@@ -76,8 +83,8 @@ var (
 // not wait for an fn that is already running. It may be called before the gate
 // is installed; with none installed nothing is polled.
 func OnClose(fn func()) (release func()) {
-	w := &watch{onClose: fn}
 	watchMu.Lock()
+	w := &watch{onClose: fn, since: samples}
 	watches[w] = struct{}{}
 	startPollLocked()
 	watchMu.Unlock()
@@ -86,6 +93,64 @@ func OnClose(fn func()) (release func()) {
 		delete(watches, w)
 		watchMu.Unlock()
 	}
+}
+
+// closedError is the cancellation cause of a context a closing gate ended.
+type closedError struct{ refusal error }
+
+func (e *closedError) Error() string { return e.refusal.Error() }
+func (e *closedError) Unwrap() error { return e.refusal }
+
+// Context returns a context that ends when the gate closes, for work in flight.
+// Refusal tells that end apart from any other. Call release when the work ends.
+func Context(parent context.Context) (ctx context.Context, release func()) {
+	ctx, cancel := context.WithCancelCause(parent)
+	stop := OnClose(func() {
+		// The gate may have opened again since: the work is cut all the same,
+		// because it ran while the gate was closed.
+		err := Check(context.Background())
+		if err == nil {
+			err = errClosedMeanwhile
+		}
+		cancel(&closedError{refusal: err})
+	})
+	return ctx, func() {
+		stop()
+		cancel(nil)
+	}
+}
+
+var errClosedMeanwhile = errors.New("the installation stopped being available while this was running")
+
+// Refusal returns the gate's refusal when a closing gate is what ended ctx, and
+// nil otherwise.
+func Refusal(ctx context.Context) error {
+	var ce *closedError
+	if errors.As(context.Cause(ctx), &ce) {
+		return ce.refusal
+	}
+	return nil
+}
+
+// Middleware refuses the requests that guarded selects while the gate is
+// closed, and ends the ones in flight when it closes. The status is 403: a 401
+// would make a client ask for other credentials, and a 5xx would make it retry.
+func Middleware(guarded func(*http.Request) bool, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !guarded(r) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if err := Check(r.Context()); err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+			return
+		}
+		ctx, release := Context(r.Context())
+		defer release()
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
 }
 
 // startPollLocked starts the poller when there is a gate and something to tell.
@@ -102,6 +167,10 @@ func poll() {
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
 	for range ticker.C {
+		watchMu.Lock()
+		samples++
+		current := samples
+		watchMu.Unlock()
 		closed := Check(context.Background()) != nil
 		watchMu.Lock()
 		if len(watches) == 0 || check.Load() == nil {
@@ -110,6 +179,9 @@ func poll() {
 			return
 		}
 		for w := range watches {
+			if w.since >= current {
+				continue // registered after this sample was taken
+			}
 			if closed && !w.fired {
 				go w.onClose()
 			}

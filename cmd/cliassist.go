@@ -8,6 +8,7 @@ import (
 
 	"github.com/digiogithub/pando/internal/cliassist"
 	"github.com/digiogithub/pando/internal/config"
+	"github.com/digiogithub/pando/internal/extensions"
 	"github.com/digiogithub/pando/internal/llm/models"
 	"github.com/digiogithub/pando/internal/logging"
 	"github.com/spf13/cobra"
@@ -62,6 +63,11 @@ single quoted string.`,
 			return err
 		}
 		logging.Debug("Config loaded for cli-assist", "workingDir", cwd)
+
+		// Before the model override: an extension's overlay replaces the config.
+		stopExtensions := extensions.LoadStandalone(context.Background())
+		defer stopExtensions()
+		cfg = config.Get()
 
 		if strings.TrimSpace(modelOverride) != "" {
 			if err := config.OverrideAgentModel(config.AgentCLIAssist, models.ModelID(strings.TrimSpace(modelOverride))); err != nil {

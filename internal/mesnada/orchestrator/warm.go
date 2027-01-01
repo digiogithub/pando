@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/digiogithub/pando/internal/hostgate"
 	"github.com/digiogithub/pando/internal/mesnada/depth"
 	"github.com/digiogithub/pando/pkg/mesnada/models"
 )
@@ -196,7 +197,11 @@ func (o *Orchestrator) tryStartWarm(task *models.Task) bool {
 	// The warm instance runs many sessions in one process, so the task's nesting
 	// level cannot ride on an env var: it travels in the context and the resolver
 	// forwards it over the wire (ACP _meta / IPC params) to that session.
-	runCtx := depth.WithContext(o.ctx, task.Depth)
+	// The run ends with the start-up gate: no process of this orchestrator exists
+	// for it, so cancelling the task would not reach it.
+	gateCtx, releaseGate := hostgate.Context(o.ctx)
+	defer releaseGate()
+	runCtx := depth.WithContext(gateCtx, task.Depth)
 	res, err := o.warmResolver.RunWarm(runCtx, task.ProjectID, task.ProjectPath, task.Prompt, task.CorrelationID)
 	if errors.Is(err, ErrNoWarmTarget) {
 		// No warm target — leave the task untouched for the cold path. Revert the

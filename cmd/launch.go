@@ -23,6 +23,7 @@ import (
 
 	"github.com/digiogithub/pando/internal/config"
 	"github.com/digiogithub/pando/internal/extensions"
+	"github.com/digiogithub/pando/internal/hostgate"
 	"github.com/digiogithub/pando/internal/llm/models"
 	"github.com/digiogithub/pando/internal/llm/provider"
 	"github.com/digiogithub/pando/internal/llmproxy"
@@ -218,6 +219,11 @@ func launchWith(agent launchAgent, cmd *cobra.Command, args []string) error {
 		stopExtensions = extensions.LoadStandalone(context.Background())
 		defer func() { stopExtensions() }()
 		cfg = config.Get()
+		// The proxy would refuse its model calls, but the agent has tools of its
+		// own and may have its own credentials.
+		if err := hostgate.Check(context.Background()); err != nil {
+			return err
+		}
 	}
 
 	warmCtx, cancelWarm := context.WithTimeout(context.Background(), 15*time.Second)

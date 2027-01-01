@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"github.com/digiogithub/pando/internal/hostgate"
 	"github.com/digiogithub/pando/internal/logging"
 )
 
@@ -115,6 +117,15 @@ func (s *Server) handleTerminalPTY(w http.ResponseWriter, r *http.Request) {
 		logging.Error("terminal.pty: upgrade failed", "error", err)
 		return
 	}
+
+	// Dropping the connection is enough to stop further input: reattaching asks
+	// the start-up gate again, and the shell is kept so that no work is lost.
+	stopWatch := context.AfterFunc(r.Context(), func() {
+		if hostgate.Refusal(r.Context()) != nil {
+			_ = conn.Close()
+		}
+	})
+	defer stopWatch()
 
 	replay, sub, unsubscribe := session.subscribe()
 	defer unsubscribe()

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/digiogithub/pando/internal/config"
+	"github.com/digiogithub/pando/internal/extensions"
 	"github.com/digiogithub/pando/internal/llm/modelrouter"
 	"github.com/digiogithub/pando/internal/llm/models"
 	"github.com/digiogithub/pando/internal/llm/systemone"
@@ -40,6 +41,10 @@ Examples:
 		if err != nil {
 			return fmt.Errorf("load config: %w", err)
 		}
+		// The decision model probe calls a provider.
+		stopExtensions := extensions.LoadStandalone(context.Background())
+		defer stopExtensions()
+		cfg = config.Get()
 		ctx := cmd.Context()
 		if ctx == nil {
 			ctx = context.Background()

@@ -503,7 +503,22 @@ func (c *CodeIndexer) indexFile(ctx context.Context, projectID, rootPath, filePa
 	fileID = txFileID
 
 	// Generate embeddings for symbols (outside transaction)
-	return c.embedSymbols(ctx, projectID, fileID, symbols)
+	return c.embedFileSymbols(ctx, projectID, fileID, hash, symbols)
+}
+
+// embedFileSymbols embeds the symbols of a file just stored. The stored hash
+// says that the file needs no more work; when the backend cannot serve the
+// request it does, so the hash is cleared and the next pass does not skip it.
+func (c *CodeIndexer) embedFileSymbols(ctx context.Context, projectID string, fileID int64, hash string, symbols []*treesitter.CodeSymbol) error {
+	err := c.embedSymbols(ctx, projectID, fileID, symbols)
+	if err == nil || !embeddings.IsBackendUnavailable(err) {
+		return err
+	}
+	if _, dbErr := c.db.ExecContext(context.WithoutCancel(ctx),
+		`UPDATE code_files SET file_hash='' WHERE id=? AND file_hash=?`, fileID, hash); dbErr != nil {
+		logging.Warn("code: file not marked for another embedding pass", "file_id", fileID, "error", dbErr)
+	}
+	return err
 }
 
 // embedSymbols generates and stores embeddings for all symbols in a file.
@@ -1873,5 +1888,5 @@ func (c *CodeIndexer) IndexFileDirect(ctx context.Context, projectID, filePath, 
 	}
 	fileID = txFileID
 
-	return c.embedSymbols(ctx, projectID, fileID, symbols)
+	return c.embedFileSymbols(ctx, projectID, fileID, fileHash, symbols)
 }

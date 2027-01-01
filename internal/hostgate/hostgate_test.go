@@ -3,6 +3,8 @@ package hostgate
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -112,5 +114,46 @@ func TestWaitOpen(t *testing.T) {
 	closed.Store(false)
 	if err := WaitOpen(context.Background()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestContextEndsWithTheRefusal(t *testing.T) {
+	state := installSwitch(t, false)
+	ctx, release := Context(context.Background())
+	defer release()
+	if Refusal(ctx) != nil {
+		t.Fatal("refused while open")
+	}
+	state.Store(true)
+	select {
+	case <-ctx.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the context outlived the gate")
+	}
+	if !errors.Is(Refusal(ctx), errClosed) {
+		t.Fatalf("Refusal = %v", Refusal(ctx))
+	}
+
+	parent, cancel := context.WithCancel(context.Background())
+	state.Store(false)
+	other, releaseOther := Context(parent)
+	defer releaseOther()
+	cancel()
+	<-other.Done()
+	if err := Refusal(other); err != nil {
+		t.Fatalf("a plain cancellation reads as a refusal: %v", err)
+	}
+}
+
+func TestMiddlewareRefusesOnlyWhatIsGuarded(t *testing.T) {
+	installSwitch(t, true)
+	h := Middleware(func(r *http.Request) bool { return r.URL.Path != "/health" },
+		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	for path, want := range map[string]int{"/health": http.StatusNoContent, "/tasks": http.StatusForbidden} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != want {
+			t.Errorf("%s = %d, want %d", path, rec.Code, want)
+		}
 	}
 }

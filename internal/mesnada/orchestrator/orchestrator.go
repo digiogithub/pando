@@ -925,8 +925,8 @@ func (o *Orchestrator) startTask(task *models.Task) {
 
 	// A task accepted while the start-up gate was open may only get its turn
 	// after it closed (a dependency or a concurrency cap held it back).
-	if err := hostgate.Check(o.ctx); err != nil {
-		o.failStart(task, err)
+	if hostgate.Check(o.ctx) != nil {
+		o.holdForGate(task)
 		return
 	}
 
@@ -949,6 +949,11 @@ func (o *Orchestrator) startTask(task *models.Task) {
 	if o.tryStartWarm(task) {
 		return
 	}
+	// The warm attempt can block for a long time, so the gate is asked again.
+	if hostgate.Check(o.ctx) != nil {
+		o.holdForGate(task)
+		return
+	}
 
 	// Record what the cold run is launched with (item E2). Set before Spawn so a
 	// spawner that resolves the model itself (pando-cli) can refine it, and so no
@@ -960,6 +965,22 @@ func (o *Orchestrator) startTask(task *models.Task) {
 		return
 	}
 	o.store.Save(task)
+	// A gate that closed between the check and here looked for running tasks
+	// before this one was listed as such.
+	if hostgate.Check(o.ctx) != nil {
+		o.cancelForGate(task.ID)
+	}
+}
+
+// holdForGate leaves a task pending because the start-up gate is closed. It is
+// not a failure: it does not count towards the circuit breaker and its parent is
+// told nothing. The dispatch loop starts it once the gate opens.
+func (o *Orchestrator) holdForGate(task *models.Task) {
+	log.Printf("task_event=held task_id=%s reason=startup_gate_closed", task.ID)
+	task.Status = models.TaskStatusPending
+	task.StartedAt = nil
+	o.store.Save(task)
+	o.releaseClaim(task.ID)
 }
 
 // failStart ends a task that could not be started. It is a terminal outcome like
@@ -987,10 +1008,16 @@ func (o *Orchestrator) cancelRunningForGate() {
 		log.Printf("mesnada: start-up gate closed, running tasks not listed: %v", err)
 		return
 	}
+	// In parallel: an ACP task can take seconds to stop, and the others must not
+	// keep running meanwhile.
 	for _, task := range tasks {
-		if err := o.Cancel(task.ID); err != nil {
-			log.Printf("mesnada: start-up gate closed, task %s not cancelled: %v", task.ID, err)
-		}
+		go o.cancelForGate(task.ID)
+	}
+}
+
+func (o *Orchestrator) cancelForGate(taskID string) {
+	if err := o.Cancel(taskID); err != nil {
+		log.Printf("mesnada: start-up gate closed, task %s not cancelled: %v", taskID, err)
 	}
 }
 
@@ -1639,6 +1666,10 @@ type RelaunchOptions struct {
 // Optional fields in opts override the stored task configuration; zero values keep
 // the original values.
 func (o *Orchestrator) Relaunch(ctx context.Context, taskID string, opts RelaunchOptions) (*models.Task, error) {
+	// Asked before anything is touched: a relaunch discards the previous output.
+	if err := hostgate.Check(ctx); err != nil {
+		return nil, err
+	}
 	task, err := o.store.Get(taskID)
 	if err != nil {
 		return nil, err
@@ -1748,6 +1779,9 @@ type RetryOptions struct {
 // with the original prompt plus a retry notice.
 // For pending tasks, it checks dependencies and starts the task if ready.
 func (o *Orchestrator) Retry(ctx context.Context, taskID string, opts RetryOptions) (*models.Task, error) {
+	if err := hostgate.Check(ctx); err != nil {
+		return nil, err
+	}
 	prev, err := o.store.Get(taskID)
 	if err != nil {
 		return nil, err

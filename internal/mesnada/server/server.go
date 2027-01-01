@@ -197,13 +197,26 @@ func New(cfg Config) *Server {
 			// preflight is never subject to the bearer check, matching how
 			// browsers never attach credentials to a preflight. bearerMiddleware
 			// still gates every actual GET/POST/DELETE that reaches the mux.
-			Handler:      s.corsMiddleware(s.bearerMiddleware(mux)),
+			Handler:      s.corsMiddleware(s.bearerMiddleware(hostgate.Middleware(gateGuards, mux))),
 			ReadTimeout:  30 * time.Second,
 			WriteTimeout: 0,
 		}
 	}
 
 	return s
+}
+
+// gateGuards selects the routes a closed start-up gate refuses. It is an
+// allowlist of what stays open, so a route added later is guarded: the health
+// checks, the UI's own files and the MCP endpoint, which refuses each tool call
+// itself so that a client can connect and learn why.
+func gateGuards(r *http.Request) bool {
+	switch p := r.URL.Path; p {
+	case "/", "/ui", "/ui/", "/health", "/mcp", "/mcp/sse", "/mesnada/acp/health", "/api/version":
+		return false
+	default:
+		return !strings.HasPrefix(p, "/ui/assets/")
+	}
 }
 
 // corsMiddleware answers browser CORS according to s.allowedOrigins.
@@ -804,8 +817,14 @@ func (s *Server) handleToolsCall(ctx context.Context, session *Session, req *JSO
 	}
 
 	started := time.Now()
+	// A gate that closes ends the call.
+	ctx, releaseGate := hostgate.Context(ctx)
+	defer releaseGate()
 	toolCtx := s.withToolContext(ctx, session, req.ID)
 	result, err := handler(toolCtx, params.Arguments)
+	if refusal := hostgate.Refusal(ctx); refusal != nil {
+		result, err = nil, refusal
+	}
 	s.recordToolCall(toolCtx, session, req.ID, params.Name, params.Arguments, started, result, err)
 	if err != nil {
 		return toolErrorResponse(req.ID, err)

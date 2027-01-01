@@ -18,6 +18,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/digiogithub/pando/internal/hostgate"
 )
 
 const (
@@ -275,6 +277,9 @@ func checkAnswers(req Request, resp *Response) error {
 // do performs one HTTP call and returns the body and status. Transport
 // failures are mapped to ErrTimeout / ErrUnreachable.
 func (c *Client) do(ctx context.Context, method, path string, body []byte) ([]byte, int, error) {
+	if err := hostgate.Check(ctx); err != nil {
+		return nil, 0, err
+	}
 	var rdr io.Reader
 	if body != nil {
 		rdr = bytes.NewReader(body)

@@ -3,6 +3,7 @@ package llmproxy
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -73,5 +74,67 @@ func TestAGateThatClosesCutsTheRequestInFlight(t *testing.T) {
 	case <-ended:
 	case <-time.After(10 * time.Second):
 		t.Fatal("the request outlived the gate")
+	}
+}
+
+// TestACutRequestDoesNotLookLikeASuccess: the client is still there, so it gets
+// the refusal before the headers, an error event inside a stream and a broken
+// connection inside a plain body.
+func TestACutRequestDoesNotLookLikeASuccess(t *testing.T) {
+	cases := []struct {
+		name, path string
+		before     func(w http.ResponseWriter)
+		after      func(w http.ResponseWriter)
+		status     int
+		body       string
+		broken     bool
+	}{
+		{name: "before the headers", path: "/v1/messages", status: 403, body: "permission_error"},
+		{name: "handler answers 502", path: "/v1/embeddings", status: 403, body: "closed",
+			after: func(w http.ResponseWriter) { http.Error(w, "upstream gone", http.StatusBadGateway) }},
+		{name: "anthropic stream", path: "/v1/messages", status: 200, body: "event: error\ndata: {",
+			before: func(w http.ResponseWriter) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = w.Write([]byte("event: ping\ndata: {}\n\n"))
+				w.(http.Flusher).Flush()
+			},
+			after: func(w http.ResponseWriter) { _, _ = w.Write([]byte("event: message_stop\ndata: {}\n\n")) }},
+		{name: "plain body", path: "/v1/chat/completions", status: 200, broken: true,
+			before: func(w http.ResponseWriter) { _, _ = w.Write([]byte("{")); w.(http.Flusher).Flush() }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var closed atomic.Bool
+			hostgate.Set(func(context.Context) error {
+				if closed.Load() {
+					return errors.New("closed")
+				}
+				return nil
+			})
+			defer hostgate.Set(nil)
+			srv := httptest.NewServer(gateMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.before != nil {
+					tc.before(w)
+				}
+				closed.Store(true)
+				<-r.Context().Done()
+				if tc.after != nil {
+					tc.after(w)
+				}
+			})))
+			defer srv.Close()
+			resp, err := http.Post(srv.URL+tc.path, "application/json", strings.NewReader("{}"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			raw, readErr := io.ReadAll(resp.Body)
+			if resp.StatusCode != tc.status || !strings.Contains(string(raw), tc.body) || (readErr != nil) != tc.broken {
+				t.Fatalf("%d %q (read error %v)", resp.StatusCode, raw, readErr)
+			}
+			if strings.Contains(string(raw), "message_stop") || strings.Contains(string(raw), "upstream gone") {
+				t.Fatalf("the handler's own ending reached the client: %q", raw)
+			}
+		})
 	}
 }

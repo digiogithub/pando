@@ -12,24 +12,35 @@ at all, so they ignored the gate, the configuration overlay and the request deco
 
 ## What changed
 
-- `internal/hostgate` (new leaf package): `Check`, `OnClose`, `WaitOpen`. `extensions.RegisterStartupGate`
-  installs the check. `OnClose` asks the gate once per second, only while a gate exists and something
-  is registered.
-- MCP: `mesnada/server.handleToolsCall` refuses every tool before a session is bound; listing stays open.
-- LLM proxy: `gateMiddleware` answers 403 on POST routes and cancels a request in flight.
-  `extensions.LoadStandalone` loads the extensions in `llm-proxy` and `launch` (not with `--print-env`).
-- Mesnada: `Orchestrator.Spawn` refuses (cron jobs go through it), `startTask` fails a task whose turn
-  comes after the gate closed, and running tasks are cancelled when it closes.
-- Embedders: `NewEmbedder` returns a gated embedder. The refusal also matches `ErrBackendUnavailable`,
-  so indexers pause. The one-off start-up KB import waits for the gate to open.
-- Agent: runs and summaries in flight are cancelled when the gate closes.
+- `internal/hostgate` (new leaf package): `Check`, `OnClose`, `WaitOpen`, `Context` (a context a closing gate
+  ends, with `Refusal` to recognise it) and `Middleware` for HTTP listeners. `extensions.RegisterStartupGate`
+  installs the check. The gate is asked once per second, only while one exists and something is registered.
+- MCP: `mesnada/server.handleToolsCall` refuses every tool before a session is bound and ends a call in flight;
+  listing stays open. The embedded Mesnada listener and the dedicated AG-UI listener refuse everything but
+  health, the UI's own files and the MCP endpoint.
+- HTTP API: requests, streams and terminals already open end too. A terminal's shell is kept.
+- LLM proxy: `internal/llmproxy/gate.go` answers 403 on POST routes. A request it cuts gets the 403, an error
+  event inside a stream, or a broken connection inside a plain body, never an empty 200.
+- CLI: `extensions.LoadStandalone` loads the extensions in `llm-proxy`, `launch`, `cli-assist`, `doctor` and
+  `evaluate --judge`. `launch` does not start the agent behind a closed gate. `cmd/gate_commands_test.go` makes
+  a new command that loads the configuration decide about it. The decision-model client checks the gate.
+- Mesnada: `Spawn`, `Relaunch` and `Retry` refuse. A task whose turn comes while the gate is closed stays
+  pending and starts when it opens. Running tasks and warm delegations end when it closes.
+- Embedders: `NewEmbedder` returns a gated embedder whose refusal matches `ErrBackendUnavailable`. The start-up
+  KB import, the code index and the code watcher wait for the gate. A file stored without its vectors because
+  the backend was unavailable loses its stored hash, so the next pass embeds it.
+- Agent: the run or summary in flight is cancelled, and never a later run of the same session.
+- A gate whose extension was unloaded (shutdown) stays closed.
 
 ## Limits
 
 - A closure is noticed within about a second.
-- A warm ACP delegation is not cancelled by the orchestrator; the target instance has its own gate.
-- `llm-proxy` and `launch` have no sign-in screen: the step that opens the gate runs elsewhere.
-- Extensions now also start in the proxy processes, with their background work.
+- Out of scope, because they only show what is already on the machine: loading an old session over ACP and the
+  session and message lists of the inter-process socket. `session/new` over ACP still starts the client's MCP
+  servers.
+- `llm-proxy` and the other commands have no sign-in screen: the step that opens the gate runs elsewhere.
+- Extensions now also start in those processes, with their background work.
+- Declare the gate in `PhaseConfig`: one that loads later is not asked during the start-up before it.
 
 ## Verification
 

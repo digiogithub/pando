@@ -41,4 +41,11 @@ func TestLoadStandaloneInstallsTheGate(t *testing.T) {
 	if err := hostgate.Check(context.Background()); err != nil {
 		t.Fatalf("open gate: %v", err)
 	}
+
+	// At shutdown the extension goes first, and what is still running must not
+	// find the host open.
+	stop()
+	if err := hostgate.Check(context.Background()); !errors.Is(err, extension.ErrGateClosed) {
+		t.Fatalf("after unloading: %v, want the gate closed", err)
+	}
 }

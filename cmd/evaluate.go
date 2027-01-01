@@ -10,6 +10,7 @@ import (
 	"github.com/digiogithub/pando/internal/config"
 	"github.com/digiogithub/pando/internal/db"
 	"github.com/digiogithub/pando/internal/evaluator"
+	"github.com/digiogithub/pando/internal/extensions"
 	"github.com/digiogithub/pando/internal/message"
 )
 
@@ -44,6 +45,11 @@ Examples:
 		}
 		if _, err := config.Load(cwd, false, ""); err != nil {
 			return fmt.Errorf("load config: %w", err)
+		}
+		// Only the judge calls a model.
+		if evaluateJudge {
+			stopExtensions := extensions.LoadStandalone(context.Background())
+			defer stopExtensions()
 		}
 
 		conn, err := db.Connect()

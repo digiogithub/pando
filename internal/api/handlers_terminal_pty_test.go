@@ -1,14 +1,21 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/gorilla/websocket"
+
+	"github.com/digiogithub/pando/internal/hostgate"
+	"github.com/digiogithub/pando/pkg/extension"
 )
 
 // newPTYTestServer spins up the real websocket handler. handleTerminalPTY only
@@ -238,5 +245,45 @@ func TestAppendReplayIsBounded(t *testing.T) {
 	}
 	if !strings.HasSuffix(string(replay), "tail") {
 		t.Fatal("replay buffer must keep the most recent bytes")
+	}
+}
+
+// TestAGateThatClosesDropsAnOpenTerminal: a connection opened before does not
+// keep running commands, and the shell is kept for when the gate opens.
+func TestAGateThatClosesDropsAnOpenTerminal(t *testing.T) {
+	var closed atomic.Bool
+	hostgate.Set(func(context.Context) error {
+		if closed.Load() {
+			return errors.New("closed")
+		}
+		return nil
+	})
+	t.Cleanup(func() { hostgate.Set(nil) })
+	srv := &Server{config: ServerConfig{CWD: t.TempDir()}}
+	srv.gateState = func() extension.GateState { return extension.GateState{Ready: !closed.Load()} }
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/terminal/pty", srv.handleTerminalPTY)
+	httpSrv := httptest.NewServer(srv.gateMiddleware(mux))
+	t.Cleanup(httpSrv.Close)
+	wsURL := "ws" + strings.TrimPrefix(httpSrv.URL, "http")
+
+	conn := dialPTY(t, wsURL, "cols=80&rows=24")
+	id := readReady(t, conn).SessionID
+	t.Cleanup(func() { ptySessions.remove(id) })
+	closed.Store(true)
+	for {
+		if _, _, err := conn.ReadMessage(); err != nil {
+			var netErr net.Error
+			if errors.As(err, &netErr) && netErr.Timeout() {
+				t.Fatal("the terminal outlived the gate")
+			}
+			break
+		}
+	}
+	if _, resp, err := websocket.DefaultDialer.Dial(wsURL+"/api/v1/terminal/pty?session_id="+id, nil); err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("reattaching behind a closed gate: %v", err)
+	}
+	if _, ok := ptySessions.get(id); !ok {
+		t.Fatal("the shell was lost")
 	}
 }

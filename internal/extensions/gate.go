@@ -15,13 +15,19 @@ import (
 )
 
 // gateManager is the manager whose StartupGateProviders are asked on every
-// guarded call. Nil means no gate was ever registered, which is a plain host.
+// guarded call. It stays set after the extensions are unloaded. Nil means no gate was ever registered, which is a plain host.
 var gateManager atomic.Pointer[extension.Manager]
 
 // gateCallTimeout bounds one StartupGate call. The method answers from memory
 // by contract, so a call that is still running after this is wedged, and a
 // wedged gate is closed.
 var gateCallTimeout = 2 * time.Second
+
+// gateUnavailable is the state of a gate that cannot answer.
+var gateUnavailable = extension.GateState{
+	Reason:  "gate_unavailable",
+	Message: "The installation cannot confirm that it may be used right now.",
+}
 
 // RegisterStartupGate makes the host consult the loaded StartupGateProviders.
 // It is safe to call after each load phase: providers are looked up per call,
@@ -40,13 +46,19 @@ func RegisterStartupGate(mgr *extension.Manager) {
 // CurrentGate returns the merged state of every StartupGateProvider: open only
 // when all of them are Ready, otherwise the first closed one in load order. A
 // provider that panics or does not answer in time is closed with the reason
-// "gate_unavailable". With no provider it is open.
+// "gate_unavailable". A host where no provider was ever loaded is open.
 func CurrentGate() extension.GateState {
 	mgr := gateManager.Load()
 	if mgr == nil {
 		return extension.GateState{Ready: true}
 	}
-	for _, p := range extension.Capability[extension.StartupGateProvider](mgr) {
+	providers := extension.Capability[extension.StartupGateProvider](mgr)
+	if len(providers) == 0 {
+		// A gate was registered and its extension is gone, which happens at
+		// shutdown: what is still running must not find the host open.
+		return gateUnavailable
+	}
+	for _, p := range providers {
 		if st := askGate(p); !st.Ready {
 			return st
 		}
@@ -67,15 +79,11 @@ func GateCheck(context.Context) error {
 // askGate calls one provider with panic containment and a deadline, failing
 // closed in both cases.
 func askGate(p extension.StartupGateProvider) extension.GateState {
-	unavailable := extension.GateState{
-		Reason:  "gate_unavailable",
-		Message: "The installation cannot confirm that it may be used right now.",
-	}
 	done := make(chan extension.GateState, 1)
 	go func() {
 		st, ok := guardValue("StartupGate", p.ExtensionInfo().ID, p.StartupGate)
 		if !ok {
-			st = unavailable
+			st = gateUnavailable
 		}
 		done <- st
 	}()
@@ -95,7 +103,7 @@ func askGate(p extension.StartupGateProvider) extension.GateState {
 	case <-time.After(gateCallTimeout):
 		logging.Error("Extension StartupGate did not answer in time; treating the gate as closed",
 			"extension", ownerName(p.ExtensionInfo().ID))
-		return unavailable
+		return gateUnavailable
 	}
 }
 

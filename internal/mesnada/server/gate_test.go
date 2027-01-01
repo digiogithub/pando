@@ -2,8 +2,12 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -36,5 +40,41 @@ func TestAClosedGateRefusesEveryTool(t *testing.T) {
 			list := rpc(t, srv, nil, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
 			require.NotEmpty(t, list["result"].(map[string]any)["tools"])
 		})
+	}
+}
+
+// TestAGateThatClosesEndsAToolCall already running, with the gate's reason.
+func TestAGateThatClosesEndsAToolCall(t *testing.T) {
+	var closed atomic.Bool
+	hostgate.Set(func(context.Context) error {
+		if closed.Load() {
+			return errors.New("sign in first")
+		}
+		return nil
+	})
+	t.Cleanup(func() { hostgate.Set(nil) })
+	srv := New(Config{PandoTools: manyTools(1), SessionBinder: &fakeBinder{known: map[string]bool{}}})
+	srv.tools["tool_00"] = func(ctx context.Context, _ json.RawMessage) (interface{}, error) {
+		closed.Store(true)
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(10 * time.Second):
+			return "ran to completion", nil
+		}
+	}
+	out := rpc(t, srv, nil, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"tool_00","arguments":{"path":"a"}}}`)
+	require.Equal(t, "Error: sign in first", resultText(t, out))
+}
+
+// TestAClosedGateGuardsTheListener: what shows or changes tasks is refused; the
+// health checks, the UI's own files and the MCP endpoint answer.
+func TestAClosedGateGuardsTheListener(t *testing.T) {
+	for path, guarded := range map[string]bool{
+		"/health": false, "/mcp": false, "/mcp/sse": false, "/ui": false, "/ui/assets/x.png": false, "/mesnada/acp/health": false,
+		"/api/tasks": true, "/api/tasks/1/log": true, "/ui/purge": true, "/ui/partials/tasks": true,
+		"/mesnada/acp": true, "/mesnada/acp/events": true, "/something/new": true,
+	} {
+		require.Equal(t, guarded, gateGuards(httptest.NewRequest("GET", path, nil)), path)
 	}
 }

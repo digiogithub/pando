@@ -85,18 +85,87 @@ func TestAClosedGateRefusesASpawn(t *testing.T) {
 	}
 }
 
-// TestATaskWhoseTurnComesAfterTheGateClosedFails: it was accepted earlier, so it
-// ends as failed with the reason instead of starting.
-func TestATaskWhoseTurnComesAfterTheGateClosedFails(t *testing.T) {
+// TestATaskWhoseTurnComesAfterTheGateClosedWaits: it was accepted earlier, so it
+// stays pending, is not counted as a failure and starts once the gate opens.
+func TestATaskWhoseTurnComesAfterTheGateClosedWaits(t *testing.T) {
 	o, closed, ran := gatedOrchestrator(t)
 	task := &models.Task{ID: "task-late", Prompt: "p", WorkDir: t.TempDir(), Engine: models.EngineClaude, Status: models.TaskStatusPending, CreatedAt: time.Now()}
 	closed.Store(true)
 	o.startTask(task)
-	if task.Status != models.TaskStatusFailed || task.Error != errGateClosed.Error() {
-		t.Fatalf("task = %s %q, want failed with the gate refusal", task.Status, task.Error)
+	o.dispatchTick()
+	if task.Status != models.TaskStatusPending || task.ConsecutiveFailures != 0 || task.Error != "" {
+		t.Fatalf("task = %s %q, %d failures, want it pending", task.Status, task.Error, task.ConsecutiveFailures)
 	}
 	if _, err := os.Stat(ran); err == nil {
 		t.Fatal("the engine ran behind a closed gate")
+	}
+	closed.Store(false)
+	o.dispatchTick()
+	waitUntil(t, "the engine to start", func() bool { _, err := os.Stat(ran); return err == nil })
+}
+
+// TestAClosedGateRefusesARelaunch before the previous output is discarded.
+func TestAClosedGateRefusesARelaunch(t *testing.T) {
+	o, closed, _ := gatedOrchestrator(t)
+	task := &models.Task{ID: "task-done", Prompt: "p", WorkDir: t.TempDir(), Engine: models.EngineClaude, Status: models.TaskStatusCompleted, Output: "kept", CreatedAt: time.Now()}
+	if err := o.store.Save(task); err != nil {
+		t.Fatal(err)
+	}
+	closed.Store(true)
+	if _, err := o.Relaunch(context.Background(), task.ID, RelaunchOptions{Force: true}); !errors.Is(err, errGateClosed) {
+		t.Fatalf("Relaunch error = %v, want the gate refusal", err)
+	}
+	if _, err := o.Retry(context.Background(), task.ID, RetryOptions{}); !errors.Is(err, errGateClosed) {
+		t.Fatalf("Retry error = %v, want the gate refusal", err)
+	}
+	if got, _ := o.store.Get(task.ID); got.Status != models.TaskStatusCompleted || got.Output != "kept" {
+		t.Fatalf("a refused relaunch changed the task: %s %q", got.Status, got.Output)
+	}
+}
+
+// blockingWarm has no warm target to offer, and says so only when told to or
+// when its context ends.
+type blockingWarm struct{ entered, leave, ended chan struct{} }
+
+func (b *blockingWarm) RunWarm(ctx context.Context, _, _, _, _ string) (*WarmRunResult, error) {
+	close(b.entered)
+	<-b.leave
+	select {
+	case <-ctx.Done():
+		close(b.ended)
+	case <-time.After(10 * time.Second):
+	}
+	return nil, ErrNoWarmTarget
+}
+
+// TestAGateThatClosesDuringAWarmAttempt ends the attempt, and the cold engine
+// does not start after it.
+func TestAGateThatClosesDuringAWarmAttempt(t *testing.T) {
+	o, closed, ran := gatedOrchestrator(t)
+	warm := &blockingWarm{entered: make(chan struct{}), leave: make(chan struct{}), ended: make(chan struct{})}
+	// Only the attempt's own watch is under test. The one that lists the running
+	// tasks reads the pointers this goroutine writes to.
+	o.releaseGate()
+	o.warmResolver = warm
+	o.delegation.Enabled = true
+	o.delegation.ReuseWarmInstances = true
+	task := &models.Task{ID: "task-warm", Prompt: "p", ProjectPath: t.TempDir(), WorkDir: t.TempDir(), Engine: models.EnginePando, Status: models.TaskStatusPending, CreatedAt: time.Now()}
+	done := make(chan struct{})
+	go func() { o.startTask(task); close(done) }()
+	<-warm.entered
+	closed.Store(true)
+	close(warm.leave)
+	select {
+	case <-warm.ended:
+	case <-time.After(8 * time.Second):
+		t.Fatal("the warm run outlived the gate")
+	}
+	<-done
+	if task.Status != models.TaskStatusPending {
+		t.Fatalf("task = %s %q, want it pending", task.Status, task.Error)
+	}
+	if _, err := os.Stat(ran); err == nil {
+		t.Fatal("the cold engine started behind a closed gate")
 	}
 }
 
