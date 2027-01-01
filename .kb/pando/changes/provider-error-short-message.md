@@ -15,3 +15,8 @@ Not covered: title generation, compaction and the `fetch` summary, which report 
 Test: `internal/llm/provider/error_message_test.go`, with both SDK clients against a local server.
 
 `/compact` and automatic compaction failures show the same short message (`emitCompactionError`, `SummarizeStream`).
+
+## Follow-up, 2027-01-02
+
+An independent review found that `PresentError` dropped what Pando adds around the provider's answer: how to log in
+again, why it does not retry, the models it tried. Now only the SDK's own text is replaced, also in joined errors.

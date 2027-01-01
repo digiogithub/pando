@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -54,6 +55,10 @@ func TestPresentError(t *testing.T) {
 				}
 				if again := PresentError(err); again.Error() != tc.want {
 					t.Errorf("%s: a second call gives %q", sdk, again)
+				}
+				wrapped := fmt.Errorf("first: %w; then: %w. Log in again", fmt.Errorf("a: %w", err), err)
+				if w := PresentError(wrapped); w.Error() != "first: a: "+tc.want+"; then: "+tc.want+". Log in again" {
+					t.Errorf("%s: what surrounds the answer is lost: %q", sdk, w)
 				}
 				if !errors.Is(got, err) || ClassifyError(got) != ClassifyError(err) {
 					t.Errorf("%s: the original error is lost", sdk)

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 
@@ -63,10 +64,31 @@ func TestTitleAndSummaryUseTheCurrentKey(t *testing.T) {
 		t.Fatal("the agent started without its providers")
 	}
 
+	// Nothing changed: nothing is rebuilt.
+	if a.freshProvider("title", config.AgentTitle, nil) != a.titleProvider ||
+		a.freshProvider("summary-fallback", config.AgentCoder, nil) != a.summarizeFallbackProvider {
+		t.Error("a provider was rebuilt without a change")
+	}
+	before := a.provider
+	if a.ensureProviders(); a.provider != before {
+		t.Error("the turn's provider was rebuilt without a change")
+	}
+
 	use("new")
 	mu.Lock()
 	valid = "new"
 	mu.Unlock()
+
+	// The turn itself, which without skills or persona reuses one provider.
+	a.ensureProviders()
+	turn, err := a.prepareProvider(context.Background(), "hi", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hi := []message.Message{{Role: message.User, Parts: []message.ContentPart{message.TextContent{Text: "hi"}}}}
+	if _, err := turn.SendMessages(context.Background(), hi, nil); err != nil {
+		t.Errorf("turn: %v", err)
+	}
 
 	if err := a.generateTitle(context.Background(), "s", "hello there"); err != nil {
 		t.Errorf("title: %v", err)
@@ -100,7 +122,13 @@ func TestTitleAndSummaryUseTheCurrentKey(t *testing.T) {
 			shown = ev.Error
 		}
 	}
-	if shown == nil || shown.Error() != "expired key (401 Unauthorized)" {
+	if shown == nil || !strings.Contains(shown.Error(), "expired key (401 Unauthorized)") || strings.Contains(shown.Error(), srv.URL) {
 		t.Errorf("summary error shown: %v", shown)
+	}
+
+	// A disabled account is not used, not even with the provider built before.
+	config.Get().ProviderAccounts[0].Disabled = true
+	if a.freshProvider("title", config.AgentTitle, a.titleProvider) != nil {
+		t.Error("a disabled account is still used")
 	}
 }

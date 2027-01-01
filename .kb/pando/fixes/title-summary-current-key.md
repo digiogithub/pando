@@ -13,3 +13,12 @@ Also changes: a title or summary model chosen in Settings applies at once, and t
 model instead of the one it started with.
 
 Test: `internal/llm/agent/account_key_test.go`, which fails on v1.30.3.
+
+## Follow-up, 2027-01-02
+
+- `internal/llm/agent/provider_source.go`: a provider is rebuilt only when its model or account changed, not on every
+  title and summary. On Copilot each build asked the server for its models first.
+- The turn itself also picks up a renewed key when it reuses one provider (no skills, persona or session model).
+- A disabled account is no longer used for titles and summaries.
+- Known, older than this change: when Copilot cannot be reached while a provider is built, `copilot.go` marks it
+  disabled in the shared configuration without a lock.

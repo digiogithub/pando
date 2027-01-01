@@ -389,6 +389,12 @@ type agent struct {
 	// providerRebuildMu serialises ensureProviders, so two sessions starting a
 	// turn together build the new provider once.
 	providerRebuildMu sync.Mutex
+	// providerSource is what provider was built from (see providerSource);
+	// guarded by providerRebuildMu.
+	providerSource string
+	// built holds the providers of auxiliary requests (see freshProvider).
+	builtMu sync.Mutex
+	built   map[string]builtProvider
 
 	titleProvider             provider.Provider
 	summarizeProvider         provider.Provider
@@ -460,6 +466,10 @@ func NewAgent(
 	skillManager *skills.SkillManager,
 ) (Service, error) {
 	agentTools = withSkillTools(agentName, agentTools, skillManager)
+	// Read before building: a key renewed meanwhile counts as a change.
+	source, _ := providerSource(agentName)
+	titleSource, _ := providerSource(config.AgentTitle)
+	summarySource, _ := providerSource(config.AgentSummarizer)
 	agentProvider, err := createAgentProvider(context.Background(), agentName, agentTools, skillManager, nil)
 	if err != nil {
 		// If the model is not yet available (e.g. dynamic models not fetched yet),
@@ -512,7 +522,11 @@ func NewAgent(
 		runStatusMessages:         make(map[string][]string),
 		steeringQueue:             make(map[string][]steeringMessage),
 		resurrectCount:            make(map[string]int),
+		providerSource:            source,
 	}
+	agent.rememberProvider("title", titleSource, titleProvider)
+	agent.rememberProvider("summary", summarySource, summarizeProvider)
+	agent.rememberProvider("summary-fallback", source, agentProvider)
 
 	// Let the read-before-edit guard recover reads from persisted history
 	// (e.g. after a restart). Same source for every agent/surface.
@@ -1050,7 +1064,7 @@ func (a *agent) generateTitle(ctx context.Context, sessionID string, content str
 	if strings.HasPrefix(sess.Title, "delegated: ") {
 		return nil
 	}
-	titleProvider := a.freshProvider(config.AgentTitle, a.titleProvider)
+	titleProvider := a.freshProvider("title", config.AgentTitle, a.titleProvider)
 	if titleProvider == nil {
 		return nil
 	}
@@ -2627,12 +2641,15 @@ func (a *agent) Update(agentName config.AgentName, modelID models.ModelID) (mode
 		return models.Model{}, fmt.Errorf("failed to update config: %w", err)
 	}
 
+	source, _ := providerSource(agentName)
 	provider, err := createAgentProvider(context.Background(), agentName, a.currentTools(), a.skillManager, nil)
 	if err != nil {
 		return models.Model{}, fmt.Errorf("failed to create provider for model %s: %w", modelID, err)
 	}
 
-	a.provider = provider
+	a.providerRebuildMu.Lock()
+	a.provider, a.providerSource = provider, source
+	a.providerRebuildMu.Unlock()
 	if a.skillManager != nil && (agentName == config.AgentCoder || agentName == config.AgentTask) {
 		a.contextManager = skills.NewContextManager(a.skillManager, effectiveMaxTokens(agentName, provider.Model()))
 	}
@@ -2663,12 +2680,12 @@ func (a *agent) ensureProviders() {
 		return
 	}
 	want, _ := models.ResolveModelID(agentCfg.Model)
-	if a.provider != nil && a.provider.Model().ID == want {
-		return
-	}
 	a.providerRebuildMu.Lock()
 	defer a.providerRebuildMu.Unlock()
-	if a.provider != nil && a.provider.Model().ID == want {
+	source, _ := providerSource(a.agentName)
+	// The account's key may have been renewed since the provider was built.
+	renewed := source != "" && a.providerSource != "" && source != a.providerSource
+	if a.provider != nil && a.provider.Model().ID == want && !renewed {
 		return
 	}
 	p, err := createAgentProvider(context.Background(), a.agentName, a.currentTools(), a.skillManager, nil)
@@ -2677,7 +2694,7 @@ func (a *agent) ensureProviders() {
 		return
 	}
 	logging.Info("Agent provider rebuilt for the configured model", "agent", a.agentName, "model", p.Model().ID)
-	a.provider = p
+	a.provider, a.providerSource = p, source
 	if a.skillManager != nil && (a.agentName == config.AgentCoder || a.agentName == config.AgentTask) {
 		a.contextManager = skills.NewContextManager(a.skillManager, effectiveMaxTokens(a.agentName, p.Model()))
 	}
@@ -2998,27 +3015,11 @@ func (a *agent) contextWindowTokens() int64 {
 	return a.provider.Model().ContextWindow
 }
 
-// freshProvider builds the provider of an auxiliary request (title, summary) from
-// the current configuration. A provider keeps the account's key it was built
-// with, so one kept since start-up fails once that key is replaced. current is
-// the one built at start-up, used when a new one cannot be built.
-func (a *agent) freshProvider(name config.AgentName, current provider.Provider) provider.Provider {
-	if config.Get() == nil {
-		return current
-	}
-	p, err := createAgentProvider(context.Background(), name, nil, nil, nil)
-	if err != nil {
-		logging.Debug("Keeping the provider built earlier", "agent", name, "error", err)
-		return current
-	}
-	return p
-}
-
 func (a *agent) sendSummaryRequest(ctx context.Context, sessionID string, msgs []message.Message, mode summaryMode, lean bool) (*provider.ProviderResponse, provider.Provider, bool, error) {
-	configured := a.freshProvider(config.AgentSummarizer, a.summarizeProvider)
+	configured := a.freshProvider("summary", config.AgentSummarizer, a.summarizeProvider)
 	fallback := a.summarizeFallbackProvider
 	if fallback != nil {
-		fallback = a.freshProvider(a.agentName, fallback)
+		fallback = a.freshProvider("summary-fallback", a.agentName, fallback)
 	}
 	providerToUse := configured
 	if providerToUse == nil {

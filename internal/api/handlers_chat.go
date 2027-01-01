@@ -257,6 +257,7 @@ func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
 	}
 	if submitErr != nil {
 		writeSSEEvent(w, flusher, "error", map[string]string{"error": submitErr.Error()})
+		writeSSEEvent(w, flusher, "done", map[string]string{})
 		return
 	}
 
@@ -457,7 +458,6 @@ func (s *Server) streamSessionEvents(
 			if !open {
 				if err := s.writeCurrentGoalState(w, flusher, sessionID); err != nil {
 					writeSSEEvent(w, flusher, "error", map[string]string{"error": err.Error()})
-					return
 				}
 				writeSSEEvent(w, flusher, "done", map[string]string{})
 				return
