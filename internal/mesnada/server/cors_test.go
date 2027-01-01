@@ -26,6 +26,7 @@ func TestCORS_EmptyAllowListEmitsNoHeadersOnNormalRequest(t *testing.T) {
 	srv := newCORSTestServer(t, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/health", nil)
+	req.Host = "127.0.0.1"
 	req.Header.Set("Origin", "https://evil.example.com")
 	rec := httptest.NewRecorder()
 	srv.httpServer.Handler.ServeHTTP(rec, req)
@@ -34,7 +35,7 @@ func TestCORS_EmptyAllowListEmitsNoHeadersOnNormalRequest(t *testing.T) {
 	require.Empty(t, rec.Header().Get("Access-Control-Allow-Methods"))
 	require.Empty(t, rec.Header().Get("Access-Control-Allow-Headers"))
 	require.Empty(t, rec.Header().Get("Vary"))
-	require.Equal(t, http.StatusOK, rec.Code, "the request itself still succeeds; CORS is a browser-side gate, not a server-side block on GET/POST")
+	require.Equal(t, http.StatusOK, rec.Code, "the liveness probe answers; browserGuard refuses every other path")
 }
 
 func TestCORS_EmptyAllowListRefusesPreflight(t *testing.T) {

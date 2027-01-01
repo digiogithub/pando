@@ -196,7 +196,7 @@ func New(cfg Config) *Server {
 			// preflight is never subject to the bearer check, matching how
 			// browsers never attach credentials to a preflight. bearerMiddleware
 			// still gates every actual GET/POST/DELETE that reaches the mux.
-			Handler:      s.corsMiddleware(s.bearerMiddleware(mux)),
+			Handler:      s.corsMiddleware(s.browserGuard(s.bearerMiddleware(mux))),
 			ReadTimeout:  30 * time.Second,
 			WriteTimeout: 0,
 		}

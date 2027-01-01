@@ -799,7 +799,13 @@ func New(ctx context.Context, conn *sql.DB, opts ...AppOptions) (*App, error) {
 
 			if !opt.SkipMesnadaServer {
 				// Find a free port for the mesnada server; fall back if preferred is busy.
-				mesnadaPort := findFreePort(cfg.Mesnada.Server.Host, cfg.Mesnada.Server.Port)
+				// An empty host, which saved configuration files carry, would listen on
+				// every network interface, and this listener has no token.
+				mesnadaHost := strings.TrimSpace(cfg.Mesnada.Server.Host)
+				if mesnadaHost == "" {
+					mesnadaHost = "127.0.0.1"
+				}
+				mesnadaPort := findFreePort(mesnadaHost, cfg.Mesnada.Server.Port)
 				if mesnadaPort != cfg.Mesnada.Server.Port {
 					logging.Warn("Mesnada preferred port unavailable, using alternative",
 						"preferred", cfg.Mesnada.Server.Port, "actual", mesnadaPort)
@@ -808,7 +814,7 @@ func New(ctx context.Context, conn *sql.DB, opts ...AppOptions) (*App, error) {
 						mesnadaCfg.AppConfig.Server.Port = mesnadaPort
 					}
 				}
-				addr := fmt.Sprintf("%s:%d", cfg.Mesnada.Server.Host, mesnadaPort)
+				addr := fmt.Sprintf("%s:%d", mesnadaHost, mesnadaPort)
 				srv := mesnadaServer.New(mesnadaServer.Config{
 					Addr:         addr,
 					Orchestrator: orch,
