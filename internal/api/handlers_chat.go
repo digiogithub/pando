@@ -999,6 +999,16 @@ func humanizeBytes(n int64) string {
 
 // handleSlashCommandStream processes a slash command and writes results as SSE events.
 func (s *Server) handleSlashCommandStream(w http.ResponseWriter, flusher http.Flusher, ctx context.Context, sessionID, cmdName, cmdArgs string) {
+	// Every stream ends with "done": without it a client takes the end for a
+	// dropped connection, attaches again and replays the previous run over the
+	// command's own output. A run the command starts sends its own.
+	ranStream := false
+	defer func() {
+		if !ranStream {
+			writeSSEEvent(w, flusher, "done", map[string]string{})
+		}
+	}()
+
 	switch cmdName {
 	case "compact", "summarize":
 		// SummarizeStream returns a channel that stays open until the (asynchronous)
@@ -1138,6 +1148,7 @@ func (s *Server) handleSlashCommandStream(w http.ResponseWriter, flusher http.Fl
 			return
 		}
 		eventChan, unsubFn, _ := s.bgRunner.Subscribe(sessionID)
+		ranStream = true
 		s.streamSessionEvents(w, flusher, ctx, sessionID, unsubFn, eventChan)
 		return
 	case "learning":
@@ -1162,6 +1173,7 @@ func (s *Server) handleSlashCommandStream(w http.ResponseWriter, flusher http.Fl
 			return
 		}
 		eventChan, unsubFn, _ := s.bgRunner.Subscribe(sessionID)
+		ranStream = true
 		s.streamSessionEvents(w, flusher, ctx, sessionID, unsubFn, eventChan)
 		return
 	case "improve-agents-md":
@@ -1175,6 +1187,7 @@ func (s *Server) handleSlashCommandStream(w http.ResponseWriter, flusher http.Fl
 			return
 		}
 		eventChan, unsubFn, _ := s.bgRunner.Subscribe(sessionID)
+		ranStream = true
 		s.streamSessionEvents(w, flusher, ctx, sessionID, unsubFn, eventChan)
 		return
 	case "vulnhunt", "vulnhunter-fix", "vulnhunt-fix-verify":
@@ -1197,6 +1210,7 @@ func (s *Server) handleSlashCommandStream(w http.ResponseWriter, flusher http.Fl
 			return
 		}
 		eventChan, unsubFn, _ := s.bgRunner.Subscribe(sessionID)
+		ranStream = true
 		s.streamSessionEvents(w, flusher, ctx, sessionID, unsubFn, eventChan)
 		return
 	case "loop", "crons":
@@ -1227,6 +1241,7 @@ func (s *Server) handleSlashCommandStream(w http.ResponseWriter, flusher http.Fl
 			return
 		}
 		eventChan, unsubFn, _ := s.bgRunner.Subscribe(sessionID)
+		ranStream = true
 		s.streamSessionEvents(w, flusher, ctx, sessionID, unsubFn, eventChan)
 		return
 	case "goal", "autopilot":
@@ -1249,6 +1264,7 @@ func (s *Server) handleSlashCommandStream(w http.ResponseWriter, flusher http.Fl
 				return
 			}
 			eventChan, unsubFn, _ := s.bgRunner.Subscribe(sessionID)
+			ranStream = true
 			s.streamSessionEvents(w, flusher, ctx, sessionID, unsubFn, eventChan)
 			return
 		}
@@ -1294,6 +1310,7 @@ func (s *Server) handleSlashCommandStream(w http.ResponseWriter, flusher http.Fl
 				return
 			}
 			eventChan, unsubFn, _ := s.bgRunner.Subscribe(sessionID)
+			ranStream = true
 			s.streamSessionEvents(w, flusher, ctx, sessionID, unsubFn, eventChan)
 			return
 		}
@@ -1308,6 +1325,7 @@ func (s *Server) handleSlashCommandStream(w http.ResponseWriter, flusher http.Fl
 			return
 		}
 		eventChan, unsubFn, _ := s.bgRunner.Subscribe(sessionID)
+		ranStream = true
 		s.streamSessionEvents(w, flusher, ctx, sessionID, unsubFn, eventChan)
 		return
 	}

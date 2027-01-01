@@ -1050,12 +1050,13 @@ func (a *agent) generateTitle(ctx context.Context, sessionID string, content str
 	if strings.HasPrefix(sess.Title, "delegated: ") {
 		return nil
 	}
-	if a.titleProvider == nil {
+	titleProvider := a.freshProvider(config.AgentTitle, a.titleProvider)
+	if titleProvider == nil {
 		return nil
 	}
 	ctx = context.WithValue(ctx, tools.SessionIDContextKey, sessionID)
 	parts := []message.ContentPart{message.TextContent{Text: content}}
-	response, err := a.titleProvider.SendMessages(
+	response, err := titleProvider.SendMessages(
 		ctx,
 		[]message.Message{
 			{
@@ -1692,6 +1693,9 @@ func (a *agent) processGeneration(ctx context.Context, sessionID, content string
 				if autoErr != nil {
 					err = autoErr
 				}
+			}
+			if short := provider.PresentError(err); short != err {
+				return a.err(short)
 			}
 			return a.err(fmt.Errorf("failed to process events: %w", err))
 		}
@@ -2439,7 +2443,9 @@ func (a *agent) processEvent(
 			logging.InfoPersist(fmt.Sprintf("Event processing canceled for session: %s", sessionID))
 			return context.Canceled
 		}
-		logging.ErrorPersist(event.Error.Error())
+		// The log keeps the whole answer; the status bar gets the short text.
+		logging.Error("Provider request failed", "sessionID", sessionID, "error", event.Error)
+		logging.ErrorPersist(provider.PresentError(event.Error).Error())
 		return event.Error
 	case provider.EventComplete:
 		logging.Debug("Event: Complete", "sessionID", sessionID, "finishReason", event.Response.FinishReason, "toolCallCount", len(event.Response.ToolCalls), "inputTokens", event.Response.Usage.InputTokens, "outputTokens", event.Response.Usage.OutputTokens)
@@ -2990,10 +2996,31 @@ func (a *agent) contextWindowTokens() int64 {
 	return a.provider.Model().ContextWindow
 }
 
+// freshProvider builds the provider of an auxiliary request (title, summary) from
+// the current configuration. A provider keeps the account's key it was built
+// with, so one kept since start-up fails once that key is replaced. current is
+// the one built at start-up, used when a new one cannot be built.
+func (a *agent) freshProvider(name config.AgentName, current provider.Provider) provider.Provider {
+	if config.Get() == nil {
+		return current
+	}
+	p, err := createAgentProvider(context.Background(), name, nil, nil, nil)
+	if err != nil {
+		logging.Debug("Keeping the provider built earlier", "agent", name, "error", err)
+		return current
+	}
+	return p
+}
+
 func (a *agent) sendSummaryRequest(ctx context.Context, sessionID string, msgs []message.Message, mode summaryMode, lean bool) (*provider.ProviderResponse, provider.Provider, bool, error) {
-	providerToUse := a.summarizeProvider
+	configured := a.freshProvider(config.AgentSummarizer, a.summarizeProvider)
+	fallback := a.summarizeFallbackProvider
+	if fallback != nil {
+		fallback = a.freshProvider(a.agentName, fallback)
+	}
+	providerToUse := configured
 	if providerToUse == nil {
-		providerToUse = a.summarizeFallbackProvider
+		providerToUse = fallback
 	}
 	if providerToUse == nil {
 		return nil, nil, false, fmt.Errorf("no summarizer provider available")
@@ -3012,8 +3039,7 @@ func (a *agent) sendSummaryRequest(ctx context.Context, sessionID string, msgs [
 		return response, providerToUse, false, nil
 	}
 
-	if a.summarizeProvider != nil && a.summarizeFallbackProvider != nil && providerToUse == a.summarizeProvider {
-		fallback := a.summarizeFallbackProvider
+	if configured != nil && fallback != nil {
 		logging.WarnPersist("Configured summary model failed, retrying with coder (fallback) model",
 			"error", err, "fallbackModel", fallback.Model().ID)
 		a.addRunStatusMessage(sessionID, fmt.Sprintf("Compaction summary model failed; retrying with fallback model %s", fallback.Model().ID))

@@ -1,7 +1,7 @@
 # Start-up gate covers every entry point (ALCH-T-0127, formerly ALCH-T-0101)
 
 Date: 2027-01-01. Status: implemented on `alchemai-team/startup-gate-entries`, pending owner review.
-Generic core change (label `enterprise-hook`): a build with no gate extension behaves as before.
+Generic core change: a build with no gate extension behaves as before.
 
 ## Problem
 
@@ -45,7 +45,7 @@ at all, so they ignored the gate, the configuration overlay and the request deco
 ## Verification
 
 - New tests per entry, run with `-race`; full `go test ./...` with a clean HOME passed.
-- Alchemai Agent composed with this branch, `requireSignIn` on and no session: proxy `/v1/messages` and
+- A product composed with this branch, `requireSignIn` on and no session: proxy `/v1/messages` and
   `/v1/embeddings` answer 403 and an MCP `tools/call` is refused. With v1.30.2 all three were served.
 - Not run: a real Control, a gate closing mid-run in the composed binary, Windows and macOS.
 
