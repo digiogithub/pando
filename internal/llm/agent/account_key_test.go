@@ -81,4 +81,26 @@ func TestTitleAndSummaryUseTheCurrentKey(t *testing.T) {
 	if _, _, _, err := a.sendSummaryRequest(context.Background(), "s", msgs, summaryModeManual, false); err != nil {
 		t.Errorf("summary with the agent's provider: %v", err)
 	}
+
+	// A refused /compact shows the provider's message, not the URL and the body.
+	mu.Lock()
+	valid = "none"
+	mu.Unlock()
+	if _, err := a.messages.Create(context.Background(), "s", message.CreateMessageParams{
+		Role: message.User, Parts: []message.ContentPart{message.TextContent{Text: "hi"}}}); err != nil {
+		t.Fatal(err)
+	}
+	events, err := a.SummarizeStream(context.Background(), "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shown error
+	for ev := range events {
+		if ev.Type == AgentEventTypeError {
+			shown = ev.Error
+		}
+	}
+	if shown == nil || shown.Error() != "expired key (401 Unauthorized)" {
+		t.Errorf("summary error shown: %v", shown)
+	}
 }

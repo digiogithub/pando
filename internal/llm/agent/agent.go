@@ -1156,7 +1156,7 @@ func (a *agent) emitCompactionError(sessionID string, err error, eventCh chan<- 
 		return
 	}
 	logging.WarnPersist("Context compaction failed", "sessionID", sessionID, "error", err)
-	event := AgentEvent{Type: AgentEventTypeError, SessionID: sessionID, Error: err}
+	event := AgentEvent{Type: AgentEventTypeError, SessionID: sessionID, Error: provider.PresentError(err)}
 	a.publishEvent(event)
 	select {
 	case eventCh <- event:
@@ -2765,7 +2765,9 @@ func (a *agent) SummarizeStream(ctx context.Context, sessionID string) (<-chan A
 
 		result, err := a.generateAndPersistSummary(summarizeCtx, sessionID, summaryModeManual)
 		if err != nil {
-			emit(AgentEvent{Type: AgentEventTypeError, Error: err, Done: true})
+			// The log keeps the whole answer; the chat gets the short text.
+			logging.Error("Summary failed", "sessionID", sessionID, "error", err)
+			emit(AgentEvent{Type: AgentEventTypeError, Error: provider.PresentError(err), Done: true})
 			return
 		}
 

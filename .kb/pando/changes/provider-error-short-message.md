@@ -13,3 +13,5 @@ When a provider answered 4xx/5xx, the chat showed the SDK's text: method, reques
 Not covered: title generation, compaction and the `fetch` summary, which report their errors on their own.
 
 Test: `internal/llm/provider/error_message_test.go`, with both SDK clients against a local server.
+
+`/compact` and automatic compaction failures show the same short message (`emitCompactionError`, `SummarizeStream`).
