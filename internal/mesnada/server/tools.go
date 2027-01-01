@@ -25,8 +25,10 @@ type Tool struct {
 }
 
 func (s *Server) registerTools() {
-	if nativeTools := s.validPandoTools(); len(nativeTools) > 0 {
-		for _, tool := range nativeTools {
+	// A given set is authoritative even when it is empty: extension policy may
+	// have removed every tool, and the set below must not replace it.
+	if s.pandoTools != nil {
+		for _, tool := range s.validPandoTools() {
 			name := tool.Info().Name
 			toolInstance := tool
 			s.tools[name] = func(ctx context.Context, params json.RawMessage) (interface{}, error) {
@@ -158,7 +160,8 @@ func (s *Server) detectEngineForModel(modelID string) models.Engine {
 }
 
 func (s *Server) getToolDefinitions() []Tool {
-	if nativeTools := s.validPandoTools(); len(nativeTools) > 0 {
+	if s.pandoTools != nil {
+		nativeTools := s.validPandoTools()
 		tools := make([]Tool, 0, len(nativeTools))
 		for _, tool := range nativeTools {
 			info := tool.Info()

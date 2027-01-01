@@ -11,6 +11,7 @@ import (
 	"github.com/digiogithub/pando/internal/auth"
 	"github.com/digiogithub/pando/internal/config"
 	"github.com/digiogithub/pando/internal/llm/models"
+	"github.com/digiogithub/pando/internal/llm/provider"
 )
 
 // openAIEmbeddingRequest represents an OpenAI-compatible embeddings request.
@@ -83,6 +84,8 @@ func (s *LLMProxyServer) handleEmbeddings(w http.ResponseWriter, r *http.Request
 	if apiKey != "" {
 		upstreamReq.Header.Set("Authorization", "Bearer "+apiKey)
 	}
+
+	provider.DecorateRequest(upstreamReq, provider.RequestInfo{Provider: string(providerType), Model: upstreamModel})
 
 	resp, err := http.DefaultClient.Do(upstreamReq)
 	if err != nil {

@@ -623,11 +623,18 @@ func buildMCPTools(ctx context.Context, appSvc *app.App, withLSP bool) []llmtool
 		logging.Info("MCP server: Lua tools exposed", "count", len(luaTools))
 	}
 
+	// Extension policy covers the whole set, as it does for Pando's own agents:
+	// contributed tools join it, and filters and interceptors see every tool.
+	tools = agent.ApplyExtensionTools(tools)
+
 	profile := ""
 	if cfg != nil {
 		profile = cfg.MCPServer.Profile
 	}
-	return filterMCPToolsByProfile(tools, profile)
+	if tools = filterMCPToolsByProfile(tools, profile); tools == nil {
+		tools = []llmtools.BaseTool{} // nil would mean "no set given" to the server
+	}
+	return tools
 }
 
 // ensureMCPHTTPToken decides the bearer token the MCP HTTP transport will

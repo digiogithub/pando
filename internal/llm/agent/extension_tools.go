@@ -46,3 +46,9 @@ func applyExtensionTools(allTools []tools.BaseTool) []tools.BaseTool {
 	}
 	return extensions.ApplyTools(mgr, allTools)
 }
+
+// ApplyExtensionTools is applyExtensionTools for the tool sets Pando serves to
+// other programs, which are built outside the agent.
+func ApplyExtensionTools(allTools []tools.BaseTool) []tools.BaseTool {
+	return applyExtensionTools(allTools)
+}

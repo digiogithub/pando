@@ -104,6 +104,7 @@ func (u *AnthropicUpstream) NewRequest(ctx context.Context, path string, body []
 	for k, v := range u.Headers(ctx, hints) {
 		req.Header.Set(k, v)
 	}
+	applyDecoratedHeaders(req, RequestInfo{Provider: string(u.Kind), Model: u.APIModel})
 	return req, nil
 }
 

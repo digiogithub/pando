@@ -146,6 +146,38 @@ func decoratorMiddleware(info RequestInfo) func(*http.Request, func(*http.Reques
 	}
 }
 
+// DecorateRequest applies the installed decorator to a provider request built
+// outside this package, before it is sent. Like every decorated request it
+// keeps the credentials and framing headers the host set.
+func DecorateRequest(req *http.Request, info RequestInfo) {
+	applyDecoratedHeaders(req, info)
+}
+
+// decoratingTransport applies the decorator for SDKs with no request
+// middleware. The transport contract forbids changing the caller's request, so
+// it sends a copy.
+type decoratingTransport struct {
+	next http.RoundTripper
+	info RequestInfo
+}
+
+func (t decoratingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if currentRequestDecorator() != nil {
+		req = req.Clone(req.Context())
+		applyDecoratedHeaders(req, t.info)
+	}
+	next := t.next
+	if next == nil {
+		next = http.DefaultTransport
+	}
+	return next.RoundTrip(req)
+}
+
+// requestInfo describes the requests a client built with opts makes.
+func (opts providerClientOptions) requestInfo() RequestInfo {
+	return RequestInfo{Provider: string(opts.model.Provider), Model: opts.model.APIModel, Agent: opts.agent}
+}
+
 // gate is the process-wide start-up gate: consulted before every model call.
 var gate atomic.Pointer[func(ctx context.Context) error]
 

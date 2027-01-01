@@ -17,6 +17,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime/document"
 	brtypes "github.com/aws/aws-sdk-go-v2/service/bedrockruntime/types"
 	"github.com/aws/smithy-go"
+	smithymiddleware "github.com/aws/smithy-go/middleware"
+	smithyhttp "github.com/aws/smithy-go/transport/http"
 
 	"github.com/digiogithub/pando/internal/config"
 	"github.com/digiogithub/pando/internal/llm/models"
@@ -102,12 +104,27 @@ func newBedrockConverseClient(opts providerClientOptions, bopts bedrockOptions, 
 		if bopts.httpClient != nil {
 			o.HTTPClient = bopts.httpClient
 		}
+		o.APIOptions = append(o.APIOptions, decorateBedrockStack(opts.requestInfo()))
 		// Retries are ours (shouldRetry): they honour the client's retry
 		// budget and never replay a stream that already emitted deltas.
 		o.Retryer = aws.NopRetryer{}
 	})
 	c.api = bedrockSDKRuntime{client: client}
 	return c, nil
+}
+
+// decorateBedrockStack applies the request decorator in the build step, so the
+// added headers are part of what SigV4 signs.
+func decorateBedrockStack(info RequestInfo) func(*smithymiddleware.Stack) error {
+	return func(stack *smithymiddleware.Stack) error {
+		return stack.Build.Add(smithymiddleware.BuildMiddlewareFunc("PandoRequestDecorator",
+			func(ctx context.Context, in smithymiddleware.BuildInput, next smithymiddleware.BuildHandler) (smithymiddleware.BuildOutput, smithymiddleware.Metadata, error) {
+				if req, ok := in.Request.(*smithyhttp.Request); ok {
+					applyDecoratedHeaders(req.Request.WithContext(ctx), info)
+				}
+				return next.HandleBuild(ctx, in)
+			}), smithymiddleware.After)
+	}
 }
 
 // ---------------------------------------------------------------------------

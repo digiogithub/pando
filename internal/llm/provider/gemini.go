@@ -134,6 +134,7 @@ func newGeminiClient(opts providerClientOptions) GeminiClient {
 	if cfg := config.Get(); cfg != nil && cfg.Debug {
 		logging.Debug("Creating Gemini client", "model", opts.model.APIModel)
 	}
+	decorateGenaiClient(client, opts)
 	return &geminiClient{
 		providerOptions: opts,
 		options:         geminiOpts,

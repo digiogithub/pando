@@ -132,6 +132,8 @@ func (u *AnthropicUpstream) newBedrockRequest(ctx context.Context, body []byte, 
 	} else {
 		req.Header.Set("Accept", "application/json")
 	}
+	// Before signing: SigV4 covers the headers present now.
+	applyDecoratedHeaders(req, RequestInfo{Provider: string(u.Kind), Model: u.APIModel})
 	if u.bedrock.apiKey != "" {
 		req.Header.Set("Authorization", "Bearer "+u.bedrock.apiKey)
 		return req, nil

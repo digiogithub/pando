@@ -81,10 +81,20 @@ func newVertexAIClient(opts providerClientOptions) VertexAIClient {
 		return nil
 	}
 
+	decorateGenaiClient(client, opts)
 	return &geminiClient{
 		providerOptions: opts,
 		options:         geminiOpts,
 		client:          client,
+	}
+}
+
+// decorateGenaiClient makes the client apply the request decorator. It wraps the
+// HTTP client the SDK settled on instead of passing one in: given one, the SDK
+// does not add the Vertex AI credentials. The SDK never shares that client.
+func decorateGenaiClient(client *genai.Client, opts providerClientOptions) {
+	if hc := client.ClientConfig().HTTPClient; hc != nil {
+		hc.Transport = decoratingTransport{next: hc.Transport, info: opts.requestInfo()}
 	}
 }
 
