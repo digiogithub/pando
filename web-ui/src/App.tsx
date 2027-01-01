@@ -199,8 +199,10 @@ function App() {
   const loadExtensionPanels = useExtensionPanelsStore((s) => s.load)
   useEffect(() => {
     installPandoUI()
+    // Asked again when the host is ready and when its gate opens: an earlier
+    // attempt may have been refused.
     void loadExtensionPanels()
-  }, [loadExtensionPanels])
+  }, [loadExtensionPanels, splashStatus, gateClosed])
 
   // Connect to the notifications SSE stream once the app is ready.
   useEffect(() => {

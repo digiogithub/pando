@@ -45,6 +45,9 @@ version such as v0.311.0; installing a specific version works from any build.`,
   `,
 	Args: cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if err := updatecheck.Disabled(); err != nil {
+			return err
+		}
 		checkOnly, _ := cmd.Flags().GetBool("check")
 		currentDisplay := version.Canonical()
 
@@ -217,7 +220,7 @@ func extractBinaryFromZip(data []byte) ([]byte, error) {
 
 func startBackgroundUpdateCheck(ctx context.Context) {
 	current, ok := version.Semver()
-	if !ok {
+	if !ok || updatecheck.Disabled() != nil {
 		return
 	}
 

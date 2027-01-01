@@ -197,7 +197,7 @@ Enabled = true
 
 # Internal gRPC/HTTP server used by agents to communicate with the orchestrator.
 [Mesnada.Server]
-Host = ''     # Leave empty to bind to localhost
+Host = '127.0.0.1' # This server has no token: do not expose it to a network you do not trust
 Port = 5005
 
 [Mesnada.Orchestrator]

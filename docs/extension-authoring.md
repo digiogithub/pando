@@ -405,6 +405,7 @@ func init() {
 	product.Register(product.Identity{
 		Name:        "acme",
 		DisplayName: "Acme",
+		UpdateMessage: "Ask your administrator for the new version of Acme.", // optional
 		Adopt:       importLegacyLayout, // optional
 	})
 }
@@ -424,6 +425,9 @@ Rules:
   once per working directory (absolute path) before project config discovery, so
   the product can import a layout it used before. It must not fail the start: log
   and return. A panic inside it is recovered and logged.
+- A registered product is never updated from Pando's releases, which would replace
+  it with plain Pando: `update` refuses with `UpdateMessage` (or a generic text)
+  and no surface announces new versions.
 - Product names in the UI (theme names, the `pando` engine, CLI help) are not
   locations and do not change.
 

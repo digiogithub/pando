@@ -297,7 +297,7 @@ Enabled = true
 # Timeout = '10m'
 
 [Mesnada.Server]
-Host = ''
+Host = '127.0.0.1'
 Port = 5005
 
 [Mesnada.Orchestrator]
