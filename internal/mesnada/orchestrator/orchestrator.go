@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/digiogithub/pando/internal/hostgate"
 	"github.com/digiogithub/pando/internal/mesnada/agent"
 	"github.com/digiogithub/pando/internal/mesnada/breaker"
 	"github.com/digiogithub/pando/internal/mesnada/conclusion"
@@ -84,6 +85,8 @@ type Orchestrator struct {
 	wg               sync.WaitGroup
 	ctx              context.Context
 	cancel           context.CancelFunc
+	// releaseGate stops watching the start-up gate.
+	releaseGate func()
 }
 
 // DelegationConfig mirrors the conclusion-relevant subset of the application's
@@ -314,6 +317,8 @@ func New(cfg Config) (*Orchestrator, error) {
 	// concurrency cap. Started last so it never observes a half-built instance.
 	o.wg.Add(1)
 	go o.dispatchLoop()
+
+	o.releaseGate = hostgate.OnClose(o.cancelRunningForGate)
 
 	return o, nil
 }
@@ -918,6 +923,13 @@ func (o *Orchestrator) startTask(task *models.Task) {
 		return
 	}
 
+	// A task accepted while the start-up gate was open may only get its turn
+	// after it closed (a dependency or a concurrency cap held it back).
+	if err := hostgate.Check(o.ctx); err != nil {
+		o.failStart(task, err)
+		return
+	}
+
 	// Inject swarm coordination context (P1 blackboard pointer + shared facts, P2
 	// dependency conclusions) right before spawning — deps are guaranteed complete
 	// at start time, unlike Spawn. Gated on delegation (Conclusions are only
@@ -944,21 +956,42 @@ func (o *Orchestrator) startTask(task *models.Task) {
 	setColdEffectiveRuntime(task, o.effectiveEngine(task))
 
 	if err := o.manager.Spawn(o.ctx, task); err != nil {
-		task.EffectiveModel = ""
-		task.EffectivePersona = ""
-		task.Status = models.TaskStatusFailed
-		task.Error = err.Error()
-		now := time.Now()
-		task.CompletedAt = &now
-		// A spawn failure is a terminal outcome like any other, so it goes through
-		// the normal completion path: without it the task would end failed while
-		// emitting no signal at all — no durable event, no broadcast — and a parent
-		// waiting on it would never learn that it is never coming back.
-		o.store.Save(task)
-		o.onTaskComplete(task)
+		o.failStart(task, err)
 		return
 	}
 	o.store.Save(task)
+}
+
+// failStart ends a task that could not be started. It is a terminal outcome like
+// any other, so it goes through the normal completion path: without it the task
+// would end failed while emitting no signal at all — no durable event, no
+// broadcast — and a parent waiting on it would never learn that it is never
+// coming back.
+func (o *Orchestrator) failStart(task *models.Task, err error) {
+	task.EffectiveModel = ""
+	task.EffectivePersona = ""
+	task.Status = models.TaskStatusFailed
+	task.Error = err.Error()
+	now := time.Now()
+	task.CompletedAt = &now
+	o.store.Save(task)
+	o.onTaskComplete(task)
+}
+
+// cancelRunningForGate cancels the running tasks when the start-up gate closes.
+// Cancel refuses a task this process does not run, so a store shared with
+// another instance is safe.
+func (o *Orchestrator) cancelRunningForGate() {
+	tasks, err := o.ListTasks(models.ListRequest{Status: []models.TaskStatus{models.TaskStatusRunning}})
+	if err != nil {
+		log.Printf("mesnada: start-up gate closed, running tasks not listed: %v", err)
+		return
+	}
+	for _, task := range tasks {
+		if err := o.Cancel(task.ID); err != nil {
+			log.Printf("mesnada: start-up gate closed, task %s not cancelled: %v", task.ID, err)
+		}
+	}
 }
 
 // setColdEffectiveRuntime records the model and persona a cold-spawned task is
@@ -1146,6 +1179,11 @@ func (o *Orchestrator) buildSwarmContext(task *models.Task) string {
 
 // Spawn creates and optionally starts a new agent task.
 func (o *Orchestrator) Spawn(ctx context.Context, req models.SpawnRequest) (*models.Task, error) {
+	// Every engine is a process or a remote agent that calls models on its own,
+	// so a closed start-up gate refuses the task here (cron jobs included).
+	if err := hostgate.Check(ctx); err != nil {
+		return nil, err
+	}
 	// Validate work directory
 	workDir := req.WorkDir
 	if workDir == "" {
@@ -1975,6 +2013,9 @@ type Stats struct {
 
 // Shutdown gracefully shuts down the orchestrator.
 func (o *Orchestrator) Shutdown() error {
+	if o.releaseGate != nil {
+		o.releaseGate()
+	}
 	o.cancel()
 	// Wait for the dispatch loop before closing the store: a tick that outlived
 	// Close would write to a store that is already flushed and shut down.

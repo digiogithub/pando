@@ -19,6 +19,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/digiogithub/pando/internal/hostgate"
 	llmtools "github.com/digiogithub/pando/internal/llm/tools"
 	config "github.com/digiogithub/pando/internal/mesnada/config"
 	"github.com/digiogithub/pando/internal/mesnada/depth"
@@ -732,6 +733,23 @@ func (s *Server) handleToolsList(req *JSONRPCRequest) *JSONRPCResponse {
 	}
 }
 
+// toolErrorResponse is a tool result that reports err to the client's model.
+func toolErrorResponse(id interface{}, err error) *JSONRPCResponse {
+	return &JSONRPCResponse{
+		JSONRPC: jsonRPCVersion,
+		ID:      id,
+		Result: map[string]interface{}{
+			"content": []map[string]interface{}{
+				{
+					"type": "text",
+					"text": fmt.Sprintf("Error: %s", err.Error()),
+				},
+			},
+			"isError": true,
+		},
+	}
+}
+
 func (s *Server) handleToolsCall(ctx context.Context, session *Session, req *JSONRPCRequest) *JSONRPCResponse {
 	var params struct {
 		Name      string          `json:"name"`
@@ -770,6 +788,12 @@ func (s *Server) handleToolsCall(ctx context.Context, session *Session, req *JSO
 		}
 	}
 
+	// A closed start-up gate refuses every tool, before a session is created.
+	// Listing stays available so a client can connect and learn why.
+	if err := hostgate.Check(ctx); err != nil {
+		return toolErrorResponse(req.ID, err)
+	}
+
 	// A client that skipped initialize on this session still gets one.
 	if err := s.bindSession(ctx, session, ""); err != nil {
 		return &JSONRPCResponse{
@@ -784,19 +808,7 @@ func (s *Server) handleToolsCall(ctx context.Context, session *Session, req *JSO
 	result, err := handler(toolCtx, params.Arguments)
 	s.recordToolCall(toolCtx, session, req.ID, params.Name, params.Arguments, started, result, err)
 	if err != nil {
-		return &JSONRPCResponse{
-			JSONRPC: jsonRPCVersion,
-			ID:      req.ID,
-			Result: map[string]interface{}{
-				"content": []map[string]interface{}{
-					{
-						"type": "text",
-						"text": fmt.Sprintf("Error: %s", err.Error()),
-					},
-				},
-				"isError": true,
-			},
-		}
+		return toolErrorResponse(req.ID, err)
 	}
 
 	if toolResult, ok := result.(nativeToolResult); ok {

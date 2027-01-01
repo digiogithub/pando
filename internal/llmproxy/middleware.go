@@ -1,8 +1,11 @@
 package llmproxy
 
 import (
+	"context"
 	"net/http"
 	"strings"
+
+	"github.com/digiogithub/pando/internal/hostgate"
 )
 
 // corsMiddleware sets CORS headers to allow all origins, methods, and headers.
@@ -56,5 +59,36 @@ func authMiddleware(apiKey string, next http.Handler) http.Handler {
 		}
 
 		next.ServeHTTP(w, r)
+	})
+}
+
+// gateMiddleware refuses the routes that reach a provider while the host's
+// start-up gate is closed, and cuts a request in flight when it closes. They
+// are the POST routes; health, info and the model list stay available. It sits
+// in front of the handlers because passthrough and embeddings call upstream
+// without going through Pando's provider layer, which has its own check.
+//
+// The status is 403 with the gate's own message: clients retry a 5xx, and a 401
+// would make them ask for another key.
+func gateMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if err := hostgate.Check(r.Context()); err != nil {
+			if strings.HasPrefix(r.URL.Path, "/v1/messages") {
+				writeAnthropicErrorType(w, http.StatusForbidden, "permission_error", err.Error())
+				return
+			}
+			writeJSON(w, http.StatusForbidden, map[string]any{
+				"error": map[string]string{"message": err.Error(), "type": "permission_error"},
+			})
+			return
+		}
+		ctx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		defer hostgate.OnClose(cancel)()
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }

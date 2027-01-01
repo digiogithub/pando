@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/digiogithub/pando/internal/hostgate"
 	"github.com/digiogithub/pando/internal/logging"
 	"github.com/digiogithub/pando/pkg/extension"
 )
@@ -31,6 +32,8 @@ func RegisterStartupGate(mgr *extension.Manager) {
 		return
 	}
 	gateManager.Store(mgr)
+	// The subsystems that work outside the agent loop and the HTTP API.
+	hostgate.Set(GateCheck)
 	logging.Info("Extensions keep the host closed until they report ready")
 }
 

@@ -11,6 +11,7 @@ import (
 
 	"github.com/digiogithub/pando/internal/app"
 	"github.com/digiogithub/pando/internal/config"
+	"github.com/digiogithub/pando/internal/extensions"
 	"github.com/digiogithub/pando/internal/instanceregistry"
 	"github.com/digiogithub/pando/internal/llmproxy"
 	"github.com/digiogithub/pando/internal/logging"
@@ -58,6 +59,7 @@ Anthropic Messages clients such as Claude Code (see "pando launch claude").`,
 		if err != nil {
 			return err
 		}
+		defer extensions.LoadStandalone(context.Background())()
 
 		instanceID := uuid.New().String()
 		_ = instanceregistry.Announce(&instanceregistry.Entry{

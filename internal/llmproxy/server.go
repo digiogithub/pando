@@ -25,8 +25,8 @@ func NewServer(cfg ProxyConfig) *LLMProxyServer {
 	mux := http.NewServeMux()
 	s.registerRoutes(mux)
 
-	// Build middleware chain: CORS -> optional auth -> mux
-	var handler http.Handler = mux
+	// Build middleware chain: CORS -> optional auth -> start-up gate -> mux
+	var handler http.Handler = gateMiddleware(mux)
 	handler = authMiddleware(cfg.APIKey, handler)
 	handler = corsMiddleware(handler)
 

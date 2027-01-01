@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/digiogithub/pando/internal/config"
+	"github.com/digiogithub/pando/internal/extensions"
 	"github.com/digiogithub/pando/internal/llm/models"
 	"github.com/digiogithub/pando/internal/llm/provider"
 	"github.com/digiogithub/pando/internal/llmproxy"
@@ -211,6 +212,14 @@ func launchWith(agent launchAgent, cmd *cobra.Command, args []string) error {
 		}
 	}
 
+	// --print-env only prints settings for a proxy that runs elsewhere.
+	stopExtensions := func() {}
+	if !printEnv {
+		stopExtensions = extensions.LoadStandalone(context.Background())
+		defer func() { stopExtensions() }()
+		cfg = config.Get()
+	}
+
 	warmCtx, cancelWarm := context.WithTimeout(context.Background(), 15*time.Second)
 	llmproxy.WarmModels(warmCtx)
 	cancelWarm()
@@ -325,6 +334,7 @@ func launchWith(agent launchAgent, cmd *cobra.Command, args []string) error {
 			_ = server.Shutdown(ctx)
 			cancel()
 		}
+		stopExtensions() // os.Exit skips the deferred call
 		os.Exit(exitErr.ExitCode())
 	}
 	return waitErr

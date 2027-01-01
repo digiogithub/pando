@@ -12,9 +12,12 @@ import (
 // happened: a person has signed in to an identity service, a licence has been
 // verified, an administrator has approved the device. An extension that owns
 // that step can declare the host closed until it is done. While the gate is
-// closed the host refuses to start a model run, to call a model provider and
-// to serve the API routes that open sessions, run tools or reach files, and it
-// answers with a machine-readable reason a frontend can show.
+// closed the host refuses to start a model run, to call a model provider or an
+// embedder, to serve the API routes that open sessions, run tools or reach
+// files, to run a tool for an MCP client, to start a delegated or scheduled
+// task and to serve the model routes of the LLM proxy. It answers with a
+// machine-readable reason a frontend can show. A gate that closes again cancels
+// the runs, tasks and proxy requests in flight.
 //
 // What the gate is: a policy for this process. It stops the surfaces of this
 // host (the HTTP API, the agent loop, the model providers) from doing work

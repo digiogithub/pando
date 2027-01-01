@@ -19,6 +19,7 @@ import (
 	"github.com/digiogithub/pando/internal/caveman"
 	"github.com/digiogithub/pando/internal/config"
 	"github.com/digiogithub/pando/internal/extevents"
+	"github.com/digiogithub/pando/internal/hostgate"
 	"github.com/digiogithub/pando/internal/imageopt"
 	"github.com/digiogithub/pando/internal/learning"
 	"github.com/digiogithub/pando/internal/llm/modelrouter"
@@ -1228,10 +1229,13 @@ func (a *agent) runInternal(ctx context.Context, sessionID string, content strin
 		return nil, err
 	}
 	a.runs.Add(1)
+	// A gate that closes mid-run ends the run like a user's cancel.
+	releaseGate := hostgate.OnClose(func() { a.Cancel(sessionID) })
 	go func() {
 		// Registered first so it runs last: waiters on a cancelled run are only
 		// released once its entry is removed and every other cleanup is done.
 		defer run.markDone()
+		defer releaseGate()
 		// Runs right before markDone: the run is only counted as finished once
 		// every other deferred cleanup (including the panic recovery) is done.
 		defer a.runs.Done()
@@ -2722,8 +2726,10 @@ func (a *agent) SummarizeStream(ctx context.Context, sessionID string) (<-chan A
 	}
 
 	events := make(chan AgentEvent, 16)
+	releaseGate := hostgate.OnClose(func() { a.Cancel(sessionID) })
 	go func() {
 		defer run.markDone()
+		defer releaseGate()
 		defer close(events)
 		defer a.unregisterRun(sessionID+"-summarize", run)
 		defer cancel()

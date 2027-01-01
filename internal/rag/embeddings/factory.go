@@ -14,8 +14,18 @@ import (
 //   - apiKey: API key (not needed for Ollama)
 //   - baseURL: Base URL for the API (optional, uses defaults if empty)
 //
-// Returns an Embedder instance or an error if the provider is unsupported.
+// Returns an Embedder instance or an error if the provider is unsupported. The
+// returned embedder refuses to call its backend while the host's start-up gate
+// is closed (see gated.go).
 func NewEmbedder(provider, model, apiKey, baseURL string) (Embedder, error) {
+	e, err := newEmbedder(provider, model, apiKey, baseURL)
+	if err != nil {
+		return nil, err
+	}
+	return gatedEmbedder{e}, nil
+}
+
+func newEmbedder(provider, model, apiKey, baseURL string) (Embedder, error) {
 	provider = strings.ToLower(strings.TrimSpace(provider))
 
 	switch provider {

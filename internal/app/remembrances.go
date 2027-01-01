@@ -9,6 +9,7 @@ import (
 
 	"github.com/digiogithub/pando/internal/config"
 	"github.com/digiogithub/pando/internal/convert"
+	"github.com/digiogithub/pando/internal/hostgate"
 	"github.com/digiogithub/pando/internal/logging"
 	rag "github.com/digiogithub/pando/internal/rag"
 )
@@ -192,6 +193,11 @@ func (app *App) initRemembrancesKBSync(ctx context.Context, svc *rag.Remembrance
 		app.watcherWG.Add(1)
 		go func() {
 			defer app.watcherWG.Done()
+			// A closed start-up gate refuses the embedder; this import runs once,
+			// so it waits instead of failing until the next restart.
+			if err := hostgate.WaitOpen(importCtx); err != nil {
+				return
+			}
 			stats, err := svc.KB.SyncDirectoryWithStats(importCtx, kbPath, true)
 			if err != nil {
 				logging.ErrorPersist("KB import/index failed", "path", kbPath, "error", err)

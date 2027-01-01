@@ -3,8 +3,10 @@ package agent
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 
+	"github.com/digiogithub/pando/internal/hostgate"
 	"github.com/digiogithub/pando/pkg/extension"
 )
 
@@ -46,4 +48,30 @@ func TestAnOpenGateLetsRunsThrough(t *testing.T) {
 	if errors.Is(err, extension.ErrGateClosed) {
 		t.Fatalf("Run error = %v, want no gate refusal while the gate is open", err)
 	}
+}
+
+// TestAGateThatClosesCancelsTheRunInFlight: the run ends as if the user had
+// cancelled it, and the session is free again.
+func TestAGateThatClosesCancelsTheRunInFlight(t *testing.T) {
+	var closed atomic.Bool
+	hostgate.Set(func(context.Context) error {
+		if closed.Load() {
+			return errors.New("closed")
+		}
+		return nil
+	})
+	t.Cleanup(func() { hostgate.Set(nil) })
+
+	g := newGatedMessages()
+	g.calls.Store(1) // List blocks until the run's context ends.
+	a := newResumeTestAgent(t)
+	a.messages = g
+	events, err := a.Run(context.Background(), "s-gate", "hello")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitEntered(t, g)
+	closed.Store(true)
+	drainEvents(t, events)
+	waitIdle(t, a, "s-gate")
 }
