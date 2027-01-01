@@ -75,6 +75,19 @@ func Frontend(mgr *extension.Manager, core fs.FS) fs.FS {
 	}
 }
 
+// Assets returns only the extension asset subtrees, for a server that has no
+// WebUI of its own but still announces the panels to shells that load them from
+// it. It returns nil when no loaded extension ships assets.
+func Assets(mgr *extension.Manager) fs.FS {
+	if mgr == nil {
+		return nil
+	}
+	if layers := assetSubtrees(mgr); len(layers) > 0 {
+		return unionFS(layers)
+	}
+	return nil
+}
+
 // replacement resolves the FrontendReplacer, if exactly one is active.
 func replacement(mgr *extension.Manager, core fs.FS) fs.FS {
 	type candidate struct {
