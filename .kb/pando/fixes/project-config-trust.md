@@ -1,6 +1,6 @@
 # A project config is ignored where it could do harm until the user trusts it
 
-**Not public.** Keep local until the fix and its advisory are published together.
+Security fix of v1.31.1. Its advisory has the affected versions and the severity.
 
 ## Problem
 `.pando.toml` / `.pando.json` comes with the folder. Opening a folder started its stdio MCP servers, Lua script,

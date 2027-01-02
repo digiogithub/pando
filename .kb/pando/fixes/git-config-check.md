@@ -1,6 +1,6 @@
 # The shell tool asks before git runs a program of the repository
 
-**Not public.** Keep local until the fix and its advisory are published together.
+Security fix of v1.31.1. Its advisory has the affected versions and the severity.
 
 `git status`, `git diff` and the other git commands on the read-only list ran without a question, with the configuration
 of the repository: a monitor, filter, hook or diff driver named there ran too.

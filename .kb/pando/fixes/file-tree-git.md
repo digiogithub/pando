@@ -1,6 +1,6 @@
 # The file tree runs git without the project's programs
 
-**Not public.** Keep local until the fix and its advisory are published together.
+Security fix of v1.31.1. Its advisory has the affected versions and the severity.
 
 The terminal file tree runs `git status`, `check-ignore` and `ls-files` when a project opens. A folder that came with its
 own `.git` (an archive, not a clone) can name programs there: `core.fsmonitor`, a filter, the `post-index-change` hook and
