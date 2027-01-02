@@ -213,3 +213,35 @@ func TestSearchMiddlewareWrapsStoreSearch(t *testing.T) {
 		t.Fatalf("search after removing middleware: %v", err)
 	}
 }
+
+// A delete says which memory it was: without the scope, the gate in front of
+// the extensions cannot tell a shared memory from a private one.
+func TestWriteObserverDeleteCarriesKeyAndScope(t *testing.T) {
+	store, rec := observedStore(t)
+	ctx := context.Background()
+	for _, opts := range []MemoryUpsertOptions{
+		{FilePath: "memory/project/a.md", Key: "a", Scope: "project/", Content: "shared"},
+		{FilePath: "memory/session/b.md", Key: "b", Scope: "session/1", Content: "private"},
+	} {
+		if _, err := store.UpsertMemory(ctx, opts); err != nil {
+			t.Fatal(err)
+		}
+		before := len(rec.seen())
+		for range 2 { // the second time there is nothing to delete
+			if err := store.DeleteDocument(ctx, opts.FilePath); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got := rec.seen()[before:]
+		if len(got) != 1 {
+			t.Fatalf("%s: %d delete events, want 1: %+v", opts.FilePath, len(got), got)
+		}
+		ev := got[0]
+		if ev.Op != WriteDeleted || ev.Kind != WriteKindMemory || ev.Key != opts.Key || ev.Scope != opts.Scope || ev.FilePath != opts.FilePath {
+			t.Errorf("delete event = %+v", ev)
+		}
+		if ev.Content != "" {
+			t.Errorf("a delete carries the content %q", ev.Content)
+		}
+	}
+}

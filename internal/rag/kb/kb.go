@@ -410,28 +410,34 @@ func (s *KBStore) listDocumentMetadata(ctx context.Context, limit, offset int) (
 }
 
 // DeleteDocument removes a document and all its chunks from the knowledge base.
+// The write observer gets the key and the scope that the document had, and
+// nothing when there was no such document.
 func (s *KBStore) DeleteDocument(ctx context.Context, filePath string) error {
-	if err := s.deleteDocument(ctx, filePath); err != nil {
+	deleted, err := s.deleteDocument(ctx, filePath)
+	if err != nil || deleted == nil {
 		return err
 	}
-	s.publishWrite(ctx, WriteEvent{
-		Kind:     WriteKindDocument,
-		Op:       WriteDeleted,
-		FilePath: filePath,
-	})
+	s.publishWrite(ctx, *deleted)
 	return nil
 }
 
-func (s *KBStore) deleteDocument(ctx context.Context, filePath string) error {
-	return db.RunTx(ctx, s.db, func(tx *sql.Tx) error {
+func (s *KBStore) deleteDocument(ctx context.Context, filePath string) (deleted *WriteEvent, err error) {
+	err = db.RunTx(ctx, s.db, func(tx *sql.Tx) error {
 		// Get document ID
 		var docID int64
-		err := tx.QueryRowContext(ctx, `SELECT id FROM kb_documents WHERE file_path = ?`, filePath).Scan(&docID)
+		var key, scope string
+		err := tx.QueryRowContext(ctx, `SELECT id, COALESCE(memory_key, ''), COALESCE(memory_scope, '')
+			FROM kb_documents WHERE file_path = ?`, filePath).Scan(&docID, &key, &scope)
 		if err != nil {
 			if err == sql.ErrNoRows {
 				return nil // Already deleted
 			}
 			return fmt.Errorf("kb: find document: %w", err)
+		}
+		// Kept if the closure runs again after a lost commit and finds nothing.
+		deleted = &WriteEvent{Kind: WriteKindDocument, Op: WriteDeleted, FilePath: filePath, Key: key, Scope: scope}
+		if key != "" {
+			deleted.Kind = WriteKindMemory
 		}
 
 		if err := deleteDocumentChunksTx(ctx, tx, docID); err != nil {
@@ -450,6 +456,7 @@ func (s *KBStore) deleteDocument(ctx context.Context, filePath string) error {
 
 		return nil
 	})
+	return deleted, err
 }
 
 // UpdateDocument updates an existing document's content and metadata.
