@@ -6,7 +6,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -252,7 +251,7 @@ func findChildByName(parent *FileNode, name, path string) *FileNode {
 // fails: git status is decoration, so a directory that is not a repository, a
 // missing git binary or any other git failure just means no status colors.
 func loadGitStatuses(projectPath string) map[string]GitFileStatus {
-	cmd := exec.Command("git", "-C", projectPath, "status", "--porcelain=v1", "--untracked-files=all")
+	cmd := gitCommand(projectPath, "status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=dirty")
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return map[string]GitFileStatus{}
@@ -329,7 +328,7 @@ func ignoredPaths(projectPath string, candidates []loadCandidate) map[string]boo
 		}
 	}
 
-	cmd := exec.Command("git", "-C", projectPath, "check-ignore", "--stdin")
+	cmd := gitCommand(projectPath, "check-ignore", "--stdin")
 	cmd.Stdin = strings.NewReader(strings.Join(input, "\n") + "\n")
 	var stdout bytes.Buffer
 	cmd.Stdout = &stdout
@@ -366,7 +365,7 @@ func listSearchableFiles(projectPath string, opts LoadOptions) ([]string, error)
 }
 
 func gitTrackedAndUntrackedFiles(projectPath string, opts LoadOptions) ([]string, error) {
-	cmd := exec.Command("git", "-C", projectPath, "ls-files", "--cached", "--others", "--exclude-standard")
+	cmd := gitCommand(projectPath, "ls-files", "--cached", "--others", "--exclude-standard")
 	output, err := cmd.Output()
 	if err != nil {
 		return nil, err
