@@ -33,6 +33,11 @@ HumanInTheLoop = true             # approvals and questions are asked in the bro
 AutoApprove    = false            # adapter-local only; never touches the desktop surfaces
 ```
 
+With `RequireToken = false`, requests from the same machine need no token and all others still do, including those from
+a container or to this machine's network address. `serve` and `app` create a new token at every start, so for clients
+elsewhere use `pando agui-serve` with a fixed one (`--token-file` or `PANDO_AGUI_TOKEN`), or `--no-token` if the network
+is trusted. A reverse proxy or a tunnel on the same machine counts as the same machine: keep the token on with one.
+
 ## Profiles
 
 `[AGUI.Profiles.<name>]` declares a named assistant served at `{path}/<name>`, so one
