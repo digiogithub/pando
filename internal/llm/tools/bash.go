@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path"
+	"reflect"
 	"strings"
 	"time"
 
@@ -884,6 +885,10 @@ func (b *bashTool) Run(ctx context.Context, call ToolCall) (ToolResponse, error)
 	// the auto-approval below is based on the confinement of the very shell
 	// that will run the command.
 	cfg := config.Get()
+	if cfg == nil {
+		return ToolResponse{}, fmt.Errorf("config not loaded")
+	}
+	container := cfg.Container
 	var hostShell *shell.PersistentShell
 	var sbx shell.SandboxInfo
 	if usesHostShell(cfg) {
@@ -936,9 +941,13 @@ func (b *bashTool) Run(ctx context.Context, call ToolCall) (ToolResponse, error)
 			return ToolResponse{}, permission.ErrorPermissionDenied
 		}
 	}
+	// Where it runs is part of what was approved, and the answer can take a while.
+	if now := config.Get(); now == nil || !reflect.DeepEqual(now.Container, container) {
+		return NewTextErrorResponse("The command did not run: the setting of where commands run changed in the meantime. Call bash again to run it there."), nil
+	}
 	logging.Debug("bash executing", "command", params.Command, "isSafeReadOnly", isSafeReadOnly, "approvedBySandbox", approvedBySandbox)
 	startTime := time.Now()
-	stdout, stderr, exitCode, interrupted, err := b.executeCommand(ctx, sessionID, params, hostShell)
+	stdout, stderr, exitCode, interrupted, err := b.executeCommand(ctx, sessionID, params, hostShell, container)
 	if err != nil {
 		return ToolResponse{}, fmt.Errorf("error executing command: %w", err)
 	}
@@ -1193,18 +1202,10 @@ func sandboxDenialHint(d sandbox.Denial, sbx shell.SandboxInfo) string {
 }
 
 // executeCommand runs the command in hostShell when given (the host runtime),
-// or through the configured container runtime otherwise.
-func (b *bashTool) executeCommand(ctx context.Context, sessionID string, params BashParams, hostShell *shell.PersistentShell) (string, string, int, bool, error) {
-	cfg := config.Get()
-	if cfg == nil {
-		return "", "", 0, false, fmt.Errorf("config not loaded")
-	}
-
-	containerCfg := cfg.Container
-	if usesHostShell(cfg) {
-		if hostShell == nil {
-			hostShell = shell.GetPersistentShell(config.WorkingDirectory())
-		}
+// or through the given container runtime otherwise. The caller decided which
+// before asking for permission.
+func (b *bashTool) executeCommand(ctx context.Context, sessionID string, params BashParams, hostShell *shell.PersistentShell, containerCfg config.ContainerConfig) (string, string, int, bool, error) {
+	if hostShell != nil {
 		return hostShell.Exec(ctx, params.Command, params.Timeout)
 	}
 

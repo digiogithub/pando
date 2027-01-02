@@ -104,7 +104,7 @@ func TestRegisterConfigOverlaysAppliesTheDocument(t *testing.T) {
 	}
 
 	// The read-only view an extension holds reports the same lock list.
-	view := configView{cfg: config.Get()}
+	view := newConfigView(config.Get())
 	if got := view.LockedKeys(); len(got) != 1 || got[0] != "tui.theme" {
 		t.Fatalf("ConfigView.LockedKeys = %v, want [tui.theme]", got)
 	}
@@ -254,7 +254,7 @@ func TestLookupAcceptsTheSpellingPeopleWrite(t *testing.T) {
 	if _, err := config.Load(dir, false); err != nil {
 		t.Fatalf("load config: %v", err)
 	}
-	view := configView{cfg: config.Get()}
+	view := newConfigView(config.Get())
 
 	exact, ok := view.Lookup("tui.theme")
 	if !ok {
@@ -313,5 +313,26 @@ func TestRegisterConfigOverlaysCarriesTheAuthoritativeSubtrees(t *testing.T) {
 	}
 	if got := config.Get().TUI.Theme; got != "dark" {
 		t.Errorf("tui.theme = %q: a value outside the subtree must be kept", got)
+	}
+}
+
+// An extension keeps the Host.Config it was given at start and must read what a
+// reload brings.
+func TestHostConfigFollowsReloads(t *testing.T) {
+	dir := projectWithConfig(t, map[string]any{"tui": map[string]any{"theme": "dark"}})
+	theme := "one"
+	config.RegisterOverlayProvider(config.OverlayProviderFunc(func(context.Context) (config.Overlay, error) {
+		return config.Overlay{Values: map[string]any{"tui": map[string]any{"theme": theme}}, Locked: []string{"tui.theme"}}, nil
+	}))
+	if _, err := config.Load(dir, false); err != nil {
+		t.Fatal(err)
+	}
+	view := newConfigView(config.Get())
+	theme = "two"
+	if err := config.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := view.Lookup("tui.theme"); got != "two" {
+		t.Fatalf("tui.theme = %v after the reload, want two", got)
 	}
 }
