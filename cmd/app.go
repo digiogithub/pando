@@ -196,6 +196,7 @@ func runAppMode(cmd *cobra.Command) error {
 			fmt.Println("TLS enabled")
 		}
 	}
+	printAGUITokenNotice()
 	fmt.Println("Press Ctrl+C to stop")
 
 	go func() {

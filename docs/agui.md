@@ -27,7 +27,7 @@ Port           = 8090             # 0 mounts it on the main API server instead
 Host           = 'localhost'      # binding this elsewhere exposes the agent to the network
 Agents         = ['coder']
 AllowedOrigins = ['http://localhost:3000']   # empty = no browser may connect
-RequireToken   = true
+RequireToken   = true             # false only applies to requests from this machine
 FrontendTools  = true             # proxy the client's useCopilotAction tools to the agent
 HumanInTheLoop = true             # approvals and questions are asked in the browser
 AutoApprove    = false            # adapter-local only; never touches the desktop surfaces

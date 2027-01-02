@@ -378,6 +378,7 @@ func (s *Server) setupAGUI() {
 	}
 
 	aguiCfg := agui.ConfigFromApp(cfg.AGUI)
+	aguiCfg.NetworkToken = true
 
 	runtime, err := agui.New(agui.Deps{
 		Sessions:     s.app.Sessions,
@@ -396,6 +397,9 @@ func (s *Server) setupAGUI() {
 		return
 	}
 
+	if !aguiCfg.RequireToken {
+		logging.Warn("AG-UI accepts requests from this machine without a token, and still asks for it from the network. If you did not choose this, write RequireToken = true in the [AGUI] section of the config file: versions before v1.31.0 could turn it off when any setting was saved")
+	}
 	s.agui = runtime
 
 	// A configured port moves the adapter off this server entirely, so a browser

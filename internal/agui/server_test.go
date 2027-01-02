@@ -1061,8 +1061,17 @@ func TestMaxConcurrentRunsNoLeakAcrossRepeatedCycles(t *testing.T) {
 			t.Fatalf("iteration %d: expected a normal completion: %s", i, rec.Body.String())
 		}
 	}
-	if current, _ := r.admission.snapshot(); current != 0 {
-		t.Fatalf("leaked %d admission slots after 20 completed runs", current)
+	// The last run gives its slot back just after its response ends.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		current, _ := r.admission.snapshot()
+		if current == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("leaked %d admission slots after 20 completed runs", current)
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
 

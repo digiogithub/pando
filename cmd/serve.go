@@ -252,6 +252,7 @@ This is the backend for the Pando Desktop/Web UI.`,
 				fmt.Println("TLS enabled")
 			}
 		}
+		printAGUITokenNotice()
 		fmt.Println("Press Ctrl+C to stop")
 
 		if err := server.Start(); err != nil && err != http.ErrServerClosed {

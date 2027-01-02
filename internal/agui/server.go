@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"sort"
 	"strconv"
@@ -83,7 +84,7 @@ func (r *Runtime) authorize(w http.ResponseWriter, req *http.Request) bool {
 	}
 	r.setCORSHeaders(w, origin)
 
-	if !r.cfg.RequireToken {
+	if !r.cfg.RequireToken && (!r.cfg.NetworkToken || onLoopback(req)) {
 		return true
 	}
 	if r.deps.Token == "" {
@@ -94,10 +95,22 @@ func (r *Runtime) authorize(w http.ResponseWriter, req *http.Request) bool {
 	}
 	supplied := bearerToken(req)
 	if subtle.ConstantTimeCompare([]byte(supplied), []byte(r.deps.Token)) != 1 {
-		writeJSONError(w, http.StatusUnauthorized, "invalid or missing token")
+		msg := "invalid or missing token"
+		if !r.cfg.RequireToken {
+			msg = "RequireToken = false in [AGUI] only applies to this machine: requests from the network need the token"
+		}
+		writeJSONError(w, http.StatusUnauthorized, msg)
 		return false
 	}
 	return true
+}
+
+// onLoopback reports whether the request arrived on a loopback address. It
+// looks at the connection and not at the configured host, which can change
+// while the server runs.
+func onLoopback(req *http.Request) bool {
+	addr, ok := req.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr)
+	return ok && addr.IP.IsLoopback()
 }
 
 func bearerToken(req *http.Request) string {

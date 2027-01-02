@@ -66,10 +66,13 @@ type Config struct {
 	Agents         []config.AgentName
 	AllowedOrigins []string
 	RequireToken   bool
-	FrontendTools  bool
-	AgentPoolSize  int
-	AgentPoolTTL   time.Duration
-	AutoApprove    bool
+	// NetworkToken asks for the token, even when RequireToken is false, in
+	// requests that arrive on a non-loopback address.
+	NetworkToken  bool
+	FrontendTools bool
+	AgentPoolSize int
+	AgentPoolTTL  time.Duration
+	AutoApprove   bool
 	// HumanInTheLoop surfaces permission prompts and questions to the AG-UI
 	// client. With it off (and AutoApprove off) a run that needs approval is
 	// denied instead of asking, which is the pre-P4 behaviour.
