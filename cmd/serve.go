@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io/fs"
 	"net"
-	"net/http"
 	"os"
 	"runtime"
 	"strconv"
@@ -220,19 +219,6 @@ This is the backend for the Pando Desktop/Web UI.`,
 			})
 		}
 
-		go func() {
-			<-sigCtx.Done()
-			logging.Info("Shutdown signal received")
-			cancel()
-
-			shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer shutdownCancel()
-
-			if err := server.Shutdown(shutdownCtx); err != nil {
-				logging.Error("Server shutdown error: %v", err)
-			}
-		}()
-
 		addr := fmt.Sprintf("%s:%d", host, port)
 		logging.Info("Pando API server starting on %s", addr)
 
@@ -258,7 +244,12 @@ This is the backend for the Pando Desktop/Web UI.`,
 		printAGUITokenNotice()
 		fmt.Println("Press Ctrl+C to stop")
 
-		if err := server.Start(); err != nil && err != http.ErrServerClosed {
+		err = serveUntilShutdown(sigCtx, server.Start, func(stopCtx context.Context) error {
+			logging.Info("Shutdown signal received")
+			cancel()
+			return server.Shutdown(stopCtx)
+		})
+		if err != nil {
 			return fmt.Errorf("server error: %w", err)
 		}
 

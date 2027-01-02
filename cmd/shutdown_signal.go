@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"os"
 	"os/signal"
 	"sync"
@@ -55,6 +57,8 @@ func watchShutdown(name string, delay time.Duration, exit func(int), sigs ...os.
 			return
 		default:
 		}
+		// Stop capturing signals: a second one ends the process at once.
+		stopSignals()
 		time.Sleep(delay)
 		logging.Error(name + " shutdown watchdog: forced exit after " + delay.String())
 		exit(1)
@@ -69,4 +73,35 @@ func watchShutdown(name string, delay time.Duration, exit func(int), sigs ...os.
 		})
 	}
 	return ctx, request, release
+}
+
+// serverStopTimeout is how long a server may take to stop. It is shorter than
+// shutdownWatchdogDelay, so the command returns before the watchdog acts.
+const serverStopTimeout = 5 * time.Second
+
+// serveUntilShutdown runs start until it fails or ctx is done, and then stop.
+//
+// An HTTP server's Start returns as soon as its shutdown begins, not when it
+// ends. Returning then would end the process with the application half closed,
+// so a requested shutdown is waited for.
+func serveUntilShutdown(ctx context.Context, start func() error, stop func(context.Context) error) error {
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		<-ctx.Done()
+		stopCtx, cancel := context.WithTimeout(context.Background(), serverStopTimeout)
+		defer cancel()
+		if err := stop(stopCtx); err != nil {
+			logging.Error("Server shutdown error", "error", err)
+		}
+	}()
+
+	err := start()
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	if ctx.Err() != nil {
+		<-stopped
+	}
+	return nil
 }

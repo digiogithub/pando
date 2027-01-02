@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net"
-	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -175,18 +174,6 @@ func runAppMode(cmd *cobra.Command) error {
 
 	wireIPCRole(ctx, rt, server.PandoApp(), instanceID, cwd, "app")
 
-	go func() {
-		<-sigCtx.Done()
-		cancel()
-
-		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer shutdownCancel()
-
-		if err := server.Shutdown(shutdownCtx); err != nil {
-			logging.Error("App server shutdown error: %v", err)
-		}
-	}()
-
 	versionPrefix := ""
 	if !strings.HasPrefix(version.Normalize(), "v") {
 		versionPrefix = "v"
@@ -209,7 +196,11 @@ func runAppMode(cmd *cobra.Command) error {
 		}
 	}()
 
-	if err := server.Start(); err != nil && err != http.ErrServerClosed {
+	err = serveUntilShutdown(sigCtx, server.Start, func(stopCtx context.Context) error {
+		cancel()
+		return server.Shutdown(stopCtx)
+	})
+	if err != nil {
 		return fmt.Errorf("server error: %w", err)
 	}
 
