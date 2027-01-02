@@ -2713,6 +2713,8 @@ func Load(workingDir string, debug bool, logFile ...string) (*Config, error) {
 	// MCP server permissions: a project-local config may only tighten them.
 	globalMCPPerm := globalMCPPermissions()
 
+	globalDataDirectory := strings.TrimSpace(viper.GetString("data.directory"))
+
 	// Load and merge local config
 	mergeLocalConfig(workingDir)
 
@@ -2791,6 +2793,17 @@ func Load(workingDir string, debug bool, logFile ...string) (*Config, error) {
 	cfg.Sandbox = applySandboxProjectRule(globalSandbox, readProjectSandboxConfig(workingDir), cfg.Sandbox, workingDir)
 	cfg.MCPServer.Permissions = applyMCPPermissionsProjectRule(globalMCPPerm, cfg.MCPServer.Permissions)
 
+	// Saving any setting used to write an empty directory into a file that had
+	// none, and nothing starts without one.
+	if strings.TrimSpace(cfg.Data.Directory) == "" {
+		cfg.Data.Directory = globalDataDirectory
+		if globalDataDirectory == "" {
+			cfg.Data.Directory = defaultDataDirectory()
+		}
+		logging.Warn("The config file has an empty data directory", "using", cfg.Data.Directory)
+	}
+
+	rememberLoaded(cfg) // applyDefaultValues may save the file
 	applyDefaultValues()
 
 	// Move (or drop) the obsolete <workdir>/.pando/pando.db database before any
@@ -2897,6 +2910,8 @@ func Load(workingDir string, debug bool, logFile ...string) (*Config, error) {
 	if err := Validate(); err != nil {
 		return cfg, fmt.Errorf("config validation failed: %w", err)
 	}
+
+	rememberLoaded(cfg)
 
 	if cfg.Agents == nil {
 		cfg.Agents = make(map[AgentName]Agent)
@@ -4875,6 +4890,9 @@ func updateGlobalCfgFile(updateCfg func(config *Config)) error {
 // updateConfigFileAt is the shared read/mutate/encrypt/write path behind
 // updateCfgFile and updateGlobalCfgFile; resolvePath is the only thing that
 // differs between the two.
+//
+// updateCfg runs twice, on the file's configuration and on a copy of the
+// loaded one (see omitUnsetDefaults), so it must only assign to its argument.
 func updateConfigFileAt(resolvePath func() (string, error), updateCfg func(config *Config)) error {
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
@@ -4992,6 +5010,12 @@ func updateConfigFileAt(resolvePath func() (string, error), updateCfg func(confi
 		if err != nil {
 			return fmt.Errorf("failed to marshal JSON config: %w", err)
 		}
+	}
+
+	if trimmed, err := omitUnsetDefaults(updatedData, configData, updateCfg, format); err != nil {
+		logging.Warn("Saved the config file without leaving out empty values", "error", err)
+	} else {
+		updatedData = trimmed
 	}
 
 	if !isGlobal {
@@ -5204,6 +5228,7 @@ func Get() *Config {
 // SetForTests replaces the global configuration for package-external tests.
 func SetForTests(c *Config) {
 	cfg = c
+	loadedConfig.Store(nil)
 }
 
 // ResetForTests clears every piece of process-wide configuration state: the
@@ -5212,6 +5237,7 @@ func SetForTests(c *Config) {
 // that calls Load has to start from a known state or it inherits whatever the
 // previous test left behind.
 func ResetForTests() {
+	loadedConfig.Store(nil)
 	cfg = nil
 	viper.Reset()
 	ClearOverlayProviders()
