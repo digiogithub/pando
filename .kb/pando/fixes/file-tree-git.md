@@ -12,4 +12,4 @@ files can show as modified in the tree.
 
 Tests: `git_test.go` for the first three, and check that plain git does run each one. The partial clone was tried by hand.
 
-Open: the shell tool approves `git status`, `git diff` and others without asking, and those run with the project's config.
+The shell tool has its own check, see `git-config-check.md`.

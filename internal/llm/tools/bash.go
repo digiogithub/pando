@@ -396,6 +396,16 @@ func safeReadOnlyArgs(safe string, rawArgs []string) bool {
 		return true
 	case "git diff", "git log", "git show", "git shortlog", "git blame":
 		return !has("--output")
+	case "git ls-remote":
+		// --upload-pack and --exec name a program to run.
+		for _, a := range args {
+			switch flagName(a) {
+			case "", "h", "t", "q", "heads", "branches", "tags", "refs", "quiet", "symref", "get-url", "sort", "exit-code":
+			default:
+				return false
+			}
+		}
+		return true
 	case "git grep":
 		return !has("--open-files-in-pager") && !anyCluster("O")
 	case "git config --get", "git config --list":
@@ -880,6 +890,18 @@ func (b *bashTool) Run(ctx context.Context, call ToolCall) (ToolResponse, error)
 		hostShell = shell.GetPersistentShell(config.WorkingDirectory())
 		sbx = hostShell.Sandbox()
 	}
+	// git runs in the folder the shell is in now, which "cd" changes.
+	gitRisk, grantKey := "", ""
+	if isSafeReadOnly && isGitCommand(params.Command) {
+		dir := config.WorkingDirectory()
+		if hostShell != nil {
+			dir = hostShell.Cwd()
+		}
+		if gitRisk, grantKey = gitRepositoryRisk(ctx, dir); gitRisk != "" {
+			isSafeReadOnly = false
+			gitRisk = " (" + gitRisk + ", which can run a program)"
+		}
+	}
 	// An escalation only means something while the shell is really confined;
 	// otherwise the command takes the regular path below.
 	if escalate && sbx.Active() {
@@ -897,7 +919,8 @@ func (b *bashTool) Run(ctx context.Context, call ToolCall) (ToolResponse, error)
 				Path:                    config.WorkingDirectory(),
 				ToolName:                BashToolName,
 				Action:                  "execute",
-				Description:             fmt.Sprintf("Execute command: %s", params.Command),
+				Description:             fmt.Sprintf("Execute command: %s%s", params.Command, gitRisk),
+				GrantKey:                grantKey,
 				RequireExplicitApproval: isDangerous,
 				// A dangerous command always asks, also in a session in
 				// auto-approve without explicit approval. Global
