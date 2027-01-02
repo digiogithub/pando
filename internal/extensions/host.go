@@ -21,22 +21,17 @@ import (
 	"github.com/digiogithub/pando/pkg/extension"
 )
 
-// configView adapts *config.Config to extension.ConfigView.
+// configView adapts *config.Config to extension.ConfigView. Without a cfg it
+// reads the configuration in effect each time, which a reload replaces.
 type configView struct {
 	cfg *config.Config
-	// live follows the configuration in effect, which a reload replaces.
-	live bool
-}
-
-func newConfigView(cfg *config.Config) configView {
-	return configView{cfg: cfg, live: cfg == config.Get()}
 }
 
 func (v configView) config() *config.Config {
-	if v.live {
-		return config.Get()
+	if v.cfg != nil {
+		return v.cfg
 	}
-	return v.cfg
+	return config.Get()
 }
 
 func (v configView) WorkingDir() string {
@@ -132,7 +127,8 @@ func (v configView) LockedKeys() []string {
 // Options overrides how the manager is built. The zero value is what
 // production code uses.
 type Options struct {
-	// Config is the configuration to read from. Defaults to config.Get().
+	// Config fixes the configuration to read from. Without it the extensions
+	// follow the one in effect, reloads included, which is what a host wants.
 	Config *config.Config
 	// Logger receives extension lifecycle messages. Defaults to the Pando
 	// structured logger.
@@ -162,7 +158,7 @@ func entriesFrom(cfg *config.Config) (map[string]extension.Entry, []string) {
 // any subsystem that reads configuration once at start-up (CORE-20).
 //
 // The caller re-reads config.Get() afterwards, because applying an overlay
-// replaces the global configuration, and passes the returned manager to Load
+// replaces the global configuration, leaves Options.Config empty, and passes the returned manager to Load
 // as Options.Manager. In a build with no PhaseConfig extension it loads
 // nothing, applies nothing, and the manager behaves exactly like a new one.
 func LoadConfigPhase(ctx context.Context, opts Options) *extension.Manager {
@@ -207,7 +203,7 @@ func NewManager(opts Options) *extension.Manager {
 		Disabled: disabled,
 		Logger:   log,
 		Host: extension.HostServices{
-			Config:         newConfigView(cfg),
+			Config:         configView{cfg: opts.Config},
 			ConfigOverlays: overlayController{},
 			// Nil unless the host registered a runner, so an extension can
 			// tell an agent-less process from one it may drive.
@@ -234,7 +230,7 @@ func Load(ctx context.Context, opts Options) *extension.Manager {
 			cfg = config.Get()
 		}
 		entries, disabled := entriesFrom(cfg)
-		mgr.Reconfigure(entries, disabled, newConfigView(cfg))
+		mgr.Reconfigure(entries, disabled, configView{cfg: opts.Config})
 	}
 	if err := mgr.Load(ctx); err != nil {
 		logging.Warn("Some extensions failed to load", "error", err)

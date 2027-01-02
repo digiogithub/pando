@@ -910,7 +910,7 @@ func (b *bashTool) Run(ctx context.Context, call ToolCall) (ToolResponse, error)
 	// An escalation only means something while the shell is really confined;
 	// otherwise the command takes the regular path below.
 	if escalate && sbx.Active() {
-		return b.runEscalated(ctx, sessionID, params, hostShell, sbx, isDangerous)
+		return b.runEscalated(ctx, sessionID, params, hostShell, container, sbx, isDangerous)
 	}
 	// An enforced sandbox replaces the prompt for ordinary commands; the
 	// floor stays: dangerous commands always ask (with explicit approval), and
@@ -942,8 +942,8 @@ func (b *bashTool) Run(ctx context.Context, call ToolCall) (ToolResponse, error)
 		}
 	}
 	// Where it runs is part of what was approved, and the answer can take a while.
-	if now := config.Get(); now == nil || !reflect.DeepEqual(now.Container, container) {
-		return NewTextErrorResponse("The command did not run: the setting of where commands run changed in the meantime. Call bash again to run it there."), nil
+	if placeChanged(container) {
+		return NewTextErrorResponse(placeChangedMessage), nil
 	}
 	logging.Debug("bash executing", "command", params.Command, "isSafeReadOnly", isSafeReadOnly, "approvedBySandbox", approvedBySandbox)
 	startTime := time.Now()
@@ -1066,7 +1066,7 @@ func (b *bashTool) buildResult(ctx context.Context, callID string, params BashPa
 // yolo, goal/autopilot, headless modes) never grant it, and an "allow for
 // session" answer is stored scoped to escalationGrantKey (the command prefix),
 // so it only covers later escalations of the same command prefix.
-func (b *bashTool) runEscalated(ctx context.Context, sessionID string, params BashParams, hostShell *shell.PersistentShell, sbx shell.SandboxInfo, isDangerous bool) (ToolResponse, error) {
+func (b *bashTool) runEscalated(ctx context.Context, sessionID string, params BashParams, hostShell *shell.PersistentShell, container config.ContainerConfig, sbx shell.SandboxInfo, isDangerous bool) (ToolResponse, error) {
 	justification := strings.TrimSpace(params.Justification)
 	if justification == "" {
 		return NewTextErrorResponse(`justification is required with sandbox_permissions "require_escalated": explain in one line why the command must run outside the sandbox`), nil
@@ -1111,6 +1111,9 @@ func (b *bashTool) runEscalated(ctx context.Context, sessionID string, params Ba
 			Command:   params.Command,
 		})
 		return ToolResponse{}, permission.ErrorPermissionDenied
+	}
+	if placeChanged(container) {
+		return NewTextErrorResponse(placeChangedMessage), nil
 	}
 	sandbox.Emit(ctx, sandbox.Event{
 		Type:      sandbox.EventEscalationGranted,
@@ -1199,6 +1202,14 @@ func sandboxDenialHint(d sandbox.Denial, sbx shell.SandboxInfo) string {
 	}
 	sb.WriteString(" If access outside the sandbox is truly needed, call bash again with sandbox_permissions: \"require_escalated\" and a one-line justification; the user will be asked to approve running the command once outside the sandbox.")
 	return sb.String()
+}
+
+const placeChangedMessage = "The command did not run: the setting of where commands run changed in the meantime. Call bash again to run it there."
+
+// placeChanged reports whether the container settings are no longer approved.
+func placeChanged(approved config.ContainerConfig) bool {
+	now := config.Get()
+	return now == nil || !reflect.DeepEqual(now.Container, approved)
 }
 
 // executeCommand runs the command in hostShell when given (the host runtime),

@@ -19,6 +19,10 @@ Rules for new code:
   each time it reads. Changed for this: the view of extensions, the browser registry, the model resolver of subagents, and
   the commands that kept the value they loaded before extensions applied their overlays.
 
+- `extensions.Options.Config` and `tools.InitBrowserRegistry` take nil to follow the configuration in effect. Only a test
+  gives them a fixed one.
+- Code that cannot read the configuration must close, not open: without one, the web server asks for the password.
+
 Not covered, and older than this: `Update*` functions still change the configuration in effect in place, so a reader can
 meet a half-done update, and an update made while a reload runs can be missing in memory until the next reload. The flags
 of `pando mcp-server` are written the same way and a reload drops them.

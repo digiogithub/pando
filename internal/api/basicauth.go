@@ -57,10 +57,10 @@ func (s *Server) basicAuthEnforced(r *http.Request) bool {
 		return false
 	}
 	cfg := config.Get()
-	if cfg == nil || !cfg.Server.BasicAuth.Enabled || len(cfg.Server.BasicAuth.Users) == 0 {
-		return false
+	if cfg == nil {
+		return true // unknown is not open
 	}
-	return true
+	return cfg.Server.BasicAuth.Enabled && len(cfg.Server.BasicAuth.Users) > 0
 }
 
 // basicAuthCredentialsValid checks user/password against every configured user
@@ -94,7 +94,7 @@ func (s *Server) basicAuthMiddleware(next http.Handler) http.Handler {
 		}
 
 		username, password, ok := r.BasicAuth()
-		if ok && basicAuthCredentialsValid(config.Get().Server.BasicAuth.Users, username, password) {
+		if cfg := config.Get(); ok && cfg != nil && basicAuthCredentialsValid(cfg.Server.BasicAuth.Users, username, password) {
 			next.ServeHTTP(w, r)
 			return
 		}

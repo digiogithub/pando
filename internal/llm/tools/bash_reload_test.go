@@ -77,3 +77,40 @@ func TestBashRulesDuringAndAfterAReload(t *testing.T) {
 		t.Fatalf("the new rule is not applied: %+v, %v", resp, err)
 	}
 }
+
+// The same when the user allows a command outside the sandbox.
+func TestBashEscalationDoesNotRunAfterThePlaceChanged(t *testing.T) {
+	cfg := setupBashSandbox(t, true)
+	perms := &recordingPermissions{Service: permission.NewPermissionService()}
+	asked := 0
+	perms.RegisterSessionHandler(bashSandboxSession, func(permission.CreatePermissionRequest) bool {
+		asked++
+		next := *cfg
+		next.Container.Runtime = "docker"
+		config.SetForTests(&next)
+		return true
+	})
+	resp, err := runBashParams(t, perms, BashParams{
+		Command: "touch ran-on-host", SandboxPermissions: SandboxPermissionsEscalated, Justification: "test",
+	})
+	if _, statErr := os.Stat(filepath.Join(cfg.WorkingDir, "ran-on-host")); statErr == nil {
+		t.Fatal("the command ran on the host")
+	}
+	if asked != 1 || err != nil || !resp.IsError {
+		t.Fatalf("asked %d, err %v, response %+v; want one question and a refusal", asked, err, resp)
+	}
+}
+
+func TestBrowserRegistryFollowsReloads(t *testing.T) {
+	prevCfg, prevLive, prev := globalBrowserRegistry.cfg, globalBrowserRegistry.live, config.Get()
+	t.Cleanup(func() {
+		globalBrowserRegistry.cfg, globalBrowserRegistry.live = prevCfg, prevLive
+		config.SetForTests(prev)
+	})
+	config.SetForTests(&config.Config{InternalTools: config.InternalToolsConfig{BrowserMaxSessions: 1}})
+	InitBrowserRegistry(nil)
+	config.SetForTests(&config.Config{InternalTools: config.InternalToolsConfig{BrowserMaxSessions: 7}})
+	if got := globalBrowserRegistry.settings().BrowserMaxSessions; got != 7 {
+		t.Fatalf("BrowserMaxSessions = %d, want 7", got)
+	}
+}

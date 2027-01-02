@@ -53,7 +53,7 @@ func TestConfigPhaseOverlayDecidesStartupSettings(t *testing.T) {
 	reg := extension.NewRegistry()
 	reg.Register(policy)
 	reg.Register(late)
-	opts := Options{Config: config.Get(), Registry: reg, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	opts := Options{Registry: reg, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 
 	ctx := context.Background()
 	mgr := LoadConfigPhase(ctx, opts)
@@ -66,7 +66,6 @@ func TestConfigPhaseOverlayDecidesStartupSettings(t *testing.T) {
 			cfg.Remembrances.Enabled, cfg.Remembrances.MemoryEnabled)
 	}
 
-	opts.Config = cfg
 	opts.Manager = mgr
 	mgr = Load(ctx, opts)
 	if !mgr.Loaded("memory.late") {

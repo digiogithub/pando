@@ -144,14 +144,16 @@ type browserRegistry struct {
 	// allowed browser_navigate to open (see browser_permissions.go).
 	approvedOrigins map[string]map[string]bool
 	cfg             *config.InternalToolsConfig
-	// live follows the configuration in effect, which a reload replaces.
+	// live reads the configuration in effect each time, instead of cfg.
 	live bool
 }
 
 // settings returns the browser settings. Callers hold mu.
 func (r *browserRegistry) settings() *config.InternalToolsConfig {
-	if c := config.Get(); r.live && c != nil {
-		return &c.InternalTools
+	if r.live {
+		if c := config.Get(); c != nil {
+			return &c.InternalTools
+		}
 	}
 	return r.cfg
 }
@@ -162,14 +164,14 @@ var globalBrowserRegistry = &browserRegistry{
 	approvedOrigins: make(map[string]map[string]bool),
 }
 
-// InitBrowserRegistry sets the config for the global browser registry.
+// InitBrowserRegistry sets the config for the global browser registry. Without
+// one it follows the configuration in effect, reloads included.
 // Must be called at app startup when BrowserEnabled=true.
 func InitBrowserRegistry(cfg *config.InternalToolsConfig) {
 	globalBrowserRegistry.mu.Lock()
 	defer globalBrowserRegistry.mu.Unlock()
 	globalBrowserRegistry.cfg = cfg
-	c := config.Get()
-	globalBrowserRegistry.live = c != nil && cfg == &c.InternalTools
+	globalBrowserRegistry.live = cfg == nil
 }
 
 // launchBrowser starts a browser for a pando session. A package variable so

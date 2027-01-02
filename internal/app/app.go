@@ -340,7 +340,7 @@ func New(ctx context.Context, conn *sql.DB, opts ...AppOptions) (*App, error) {
 	// load, the memory hooks). The prompt runner is a function pointer, so it
 	// is published now and every extension, early or not, sees it at Provision.
 	app.registerPromptRunner()
-	configPhase := extensions.LoadConfigPhase(ctx, extensions.Options{Config: config.Get()})
+	configPhase := extensions.LoadConfigPhase(ctx, extensions.Options{})
 
 	// Persist which SKILL.md skills run in which session (auto and tool loads).
 	agent.SetSkillUsageRecorder(skills.NewDBRecorder(q))
@@ -662,7 +662,7 @@ func New(ctx context.Context, conn *sql.DB, opts ...AppOptions) (*App, error) {
 	// Initialize browser registry if enabled
 	cfg = config.Get()
 	if cfg != nil && cfg.InternalTools.BrowserEnabled {
-		tools.InitBrowserRegistry(&cfg.InternalTools)
+		tools.InitBrowserRegistry(nil)
 		logging.Info("Browser registry initialized")
 	}
 
@@ -874,7 +874,7 @@ func New(ctx context.Context, conn *sql.DB, opts ...AppOptions) (*App, error) {
 	// continues the configuration phase's, reconfigured from the overlaid
 	// configuration, so a pushed Extensions.Entries or Disabled decides what
 	// loads here (CORE-20).
-	app.Extensions = extensions.Load(ctx, extensions.Options{Config: config.Get(), Manager: configPhase})
+	app.Extensions = extensions.Load(ctx, extensions.Options{Manager: configPhase})
 	agent.SetExtensionManager(app.Extensions)
 	// Outgoing provider requests may be decorated per call. Setting nil is the
 	// same as never setting one, so this is unconditional.

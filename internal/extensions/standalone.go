@@ -4,7 +4,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/digiogithub/pando/internal/config"
 	"github.com/digiogithub/pando/internal/llm/provider"
 	"github.com/digiogithub/pando/internal/logging"
 )
@@ -23,9 +22,7 @@ func LoadStandalone(ctx context.Context) (stop func()) {
 }
 
 func loadStandalone(ctx context.Context, opts Options) (stop func()) {
-	opts.Config = config.Get()
 	opts.Manager = LoadConfigPhase(ctx, opts)
-	opts.Config = config.Get()
 	mgr := Load(ctx, opts)
 	if err := mgr.Start(ctx); err != nil {
 		logging.Warn("Some extensions failed to start", "error", err)

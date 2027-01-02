@@ -104,7 +104,7 @@ func TestRegisterConfigOverlaysAppliesTheDocument(t *testing.T) {
 	}
 
 	// The read-only view an extension holds reports the same lock list.
-	view := newConfigView(config.Get())
+	view := configView{}
 	if got := view.LockedKeys(); len(got) != 1 || got[0] != "tui.theme" {
 		t.Fatalf("ConfigView.LockedKeys = %v, want [tui.theme]", got)
 	}
@@ -254,7 +254,7 @@ func TestLookupAcceptsTheSpellingPeopleWrite(t *testing.T) {
 	if _, err := config.Load(dir, false); err != nil {
 		t.Fatalf("load config: %v", err)
 	}
-	view := newConfigView(config.Get())
+	view := configView{}
 
 	exact, ok := view.Lookup("tui.theme")
 	if !ok {
@@ -316,23 +316,64 @@ func TestRegisterConfigOverlaysCarriesTheAuthoritativeSubtrees(t *testing.T) {
 	}
 }
 
-// An extension keeps the Host.Config it was given at start and must read what a
-// reload brings.
+// keepsHost keeps the Host.Config it was given, as a real extension does.
+type keepsHost struct {
+	info extension.Info
+	view extension.ConfigView
+	// reload runs while the extensions are being loaded.
+	reload func()
+}
+
+func (k *keepsHost) ExtensionInfo() extension.Info { return k.info }
+
+func (k *keepsHost) Provision(_ context.Context, host extension.HostServices) error {
+	k.view = host.Config
+	if k.reload != nil {
+		k.reload()
+	}
+	return nil
+}
+
+// An extension must read what a reload brings, one that runs during start-up
+// included.
 func TestHostConfigFollowsReloads(t *testing.T) {
 	dir := projectWithConfig(t, map[string]any{"tui": map[string]any{"theme": "dark"}})
-	theme := "one"
-	config.RegisterOverlayProvider(config.OverlayProviderFunc(func(context.Context) (config.Overlay, error) {
-		return config.Overlay{Values: map[string]any{"tui": map[string]any{"theme": theme}}, Locked: []string{"tui.theme"}}, nil
-	}))
 	if _, err := config.Load(dir, false); err != nil {
 		t.Fatal(err)
 	}
-	view := newConfigView(config.Get())
-	theme = "two"
-	if err := config.Reload(); err != nil {
-		t.Fatal(err)
+	reload := func(theme string) {
+		doc := []byte(`{"tui":{"theme":"` + theme + `"}}`)
+		if err := os.WriteFile(filepath.Join(dir, ".pando.json"), doc, 0o644); err != nil {
+			t.Error(err)
+		}
+		if err := config.Reload(); err != nil {
+			t.Error(err)
+		}
 	}
-	if got, _ := view.Lookup("tui.theme"); got != "two" {
-		t.Fatalf("tui.theme = %v after the reload, want two", got)
+	first := &keepsHost{info: extension.Info{ID: "test.first", Name: "first", Version: "1"}, reload: func() { reload("two") }}
+	second := &keepsHost{info: extension.Info{ID: "test.second", Name: "second", Version: "1"}}
+	first.info.Phase = extension.PhaseConfig
+	reg := extension.NewRegistry()
+	for _, ext := range []*keepsHost{first, second} {
+		ext.info.New = func() extension.Extension { return ext }
+		reg.Register(ext)
 	}
+	opts := Options{Registry: reg, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	opts.Manager = LoadConfigPhase(context.Background(), opts)
+	Load(context.Background(), opts)
+
+	check := func(want string) {
+		t.Helper()
+		for _, ext := range []*keepsHost{first, second} {
+			if ext.view == nil {
+				t.Fatalf("%s was not loaded", ext.info.ID)
+			}
+			if got, _ := ext.view.Lookup("tui.theme"); got != want {
+				t.Errorf("%s reads %v, want %s", ext.info.ID, got, want)
+			}
+		}
+	}
+	check("two")
+	reload("three")
+	check("three")
 }

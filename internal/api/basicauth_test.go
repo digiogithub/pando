@@ -327,3 +327,16 @@ func TestBasicAuthHoldsDuringAReload(t *testing.T) {
 		t.Fatalf("answers during the reload = %v, want one 401", codes)
 	}
 }
+
+// Without a configuration nobody knows whether a password is needed.
+func TestBasicAuthIsClosedWithoutAConfiguration(t *testing.T) {
+	s := withBasicAuth(t, "0.0.0.0", true)
+	config.SetForTests(nil)
+	req := request("/api/v1/token", "192.168.1.20:5000")
+	req.SetBasicAuth("admin", "secret")
+	rec := httptest.NewRecorder()
+	guarded(s).ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("got %d, want 401", rec.Code)
+	}
+}

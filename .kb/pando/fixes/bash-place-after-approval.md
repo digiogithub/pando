@@ -6,5 +6,6 @@ when it ran the command. If the setting changed in between, or a reload had left
 
 `bash.go` now decides once, before the question, and passes that decision to `executeCommand`. If the container settings
 changed while the question was open, nothing runs and the model is told to call the tool again.
+The same goes for a command allowed outside the sandbox.
 
 Tests: `bash_reload_test.go`; both fail with the previous code.
