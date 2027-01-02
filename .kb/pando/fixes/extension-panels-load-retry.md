@@ -1,6 +1,6 @@
 # WebUI retries the extension panel manifest
 
-Date: 2027-01-01. Branch `alchemai-team/extension-panels-retry`, pending owner review.
+Date: 2027-01-01. Released in v1.31.0.
 
 One failed `GET /api/v1/extensions/ui` left the session without extension panels until a reload, because the
 store recorded the failure as an empty, loaded list. It happened when the page opened while the host restarted

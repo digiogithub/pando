@@ -358,6 +358,7 @@ func (s *Server) handleSessionStream(w http.ResponseWriter, r *http.Request) {
 	flusher.Flush()
 	if err := s.writeCurrentGoalState(w, flusher, sessionID); err != nil {
 		writeSSEEvent(w, flusher, "error", map[string]string{"error": err.Error()})
+		writeSSEEvent(w, flusher, "done", map[string]string{})
 		return
 	}
 

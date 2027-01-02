@@ -18,9 +18,9 @@ type builtProvider struct {
 
 // providerSource identifies what a provider for the named agent would be built
 // from now: its model and the resolved account, key included. Keep it in memory
-// only. It is "" when that cannot be told; disabled reports an account that
-// must not be used.
-func providerSource(name config.AgentName) (source string, disabled bool) {
+// only. It is "" when that cannot be told; unusable reports a model whose account
+// is disabled or gone, so nothing may be sent with the key it had.
+func providerSource(name config.AgentName) (source string, unusable bool) {
 	cfg := config.Get()
 	if cfg == nil {
 		return "", false
@@ -36,10 +36,7 @@ func providerSource(name config.AgentName) (source string, disabled bool) {
 	} else {
 		acc, err = config.ResolveProviderAccountForType(model.Provider)
 	}
-	if err != nil {
-		return "", false
-	}
-	if acc.Disabled {
+	if err != nil || acc.Disabled {
 		return "", true
 	}
 	data, err := json.Marshal(acc)
@@ -67,10 +64,15 @@ func (a *agent) rememberProvider(slot, source string, p provider.Provider) {
 // for the current configuration. It builds one only when the model or the
 // account changed, so an account whose key was renewed works at once and an
 // unchanged one costs nothing. current is what to use when the configuration
-// gives no answer. It returns nil when the account was disabled.
+// gives no answer. It returns nil when the account was disabled or removed, and
+// for an agent other than the coder that was created without this provider: such
+// an agent makes no titles and summarises with its own model.
 func (a *agent) freshProvider(slot string, name config.AgentName, current provider.Provider) provider.Provider {
-	source, disabled := providerSource(name)
-	if disabled {
+	if current == nil && a.agentName != config.AgentCoder {
+		return nil
+	}
+	source, unusable := providerSource(name)
+	if unusable {
 		return nil
 	}
 	if source == "" {
@@ -85,6 +87,9 @@ func (a *agent) freshProvider(slot string, name config.AgentName, current provid
 	p, err := createAgentProvider(context.Background(), name, nil, nil, nil)
 	if err != nil {
 		logging.Debug("Keeping the provider built earlier", "agent", name, "error", err)
+		if known.provider != nil {
+			return known.provider
+		}
 		return current
 	}
 	a.rememberProvider(slot, source, p)

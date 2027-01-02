@@ -1444,8 +1444,11 @@ func (a *agent) processGeneration(ctx context.Context, sessionID, content string
 			defer logging.RecoverPanic("agent.generateTitle", func() {
 				logging.ErrorPersist("panic while generating title")
 			})
-			titleErr := a.generateTitle(context.Background(), sessionID, content)
-			if titleErr != nil {
+			// The title outlives the run, but not a gate that closes.
+			titleCtx, release := hostgate.Context(context.Background())
+			defer release()
+			titleErr := a.generateTitle(titleCtx, sessionID, content)
+			if titleErr != nil && hostgate.Refusal(titleCtx) == nil {
 				logging.ErrorPersist(fmt.Sprintf("failed to generate title: %v", titleErr))
 			}
 		}()

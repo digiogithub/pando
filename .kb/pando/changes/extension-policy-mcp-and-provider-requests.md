@@ -1,7 +1,7 @@
 # Extension policy reaches MCP tools and every provider request
 
-Date: 2027-01-01. Branch `alchemai-team/extension-policy-coverage`, on top of `alchemai-team/startup-gate-entries`.
-Local only: security fix for builds with policy extensions, not to be published before the release and advisory.
+Date: 2027-01-01.
+Released in v1.31.0. Security fix for builds with policy extensions.
 
 ## MCP tools
 

@@ -1,6 +1,6 @@
 # A composed product is not updated from Pando's releases
 
-Date: 2027-01-01. Branch `alchemai-team/product-self-update`, pending owner review.
+Date: 2027-01-01. Released in v1.31.0.
 
 `pando update` and the "update available" notices always looked at Pando's own releases, also in a binary that
 registers another identity with `pkg/product`. Updating replaced that product with plain Pando.

@@ -1,6 +1,6 @@
 # Provider errors show the provider's message, not the whole response (ALCH-T-0246)
 
-Date: 2027-01-01. Branch `alchemai-team/provider-error-message`, pending owner review.
+Date: 2027-01-01. Released in v1.31.0.
 
 When a provider answered 4xx/5xx, the chat showed the SDK's text: method, request URL and the whole JSON body.
 

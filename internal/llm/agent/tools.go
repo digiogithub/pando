@@ -498,7 +498,7 @@ func TaskAgentTools(lspProvider tools.LSPProvider) []tools.BaseTool {
 	if cfg := config.Get(); cfg != nil && cfg.InternalTools.SourcegraphEnabled {
 		base = append(base, tools.NewSourcegraphTool())
 	}
-	return appendLuaTools(base)
+	return ApplyExtensionPolicy(appendLuaTools(base))
 }
 
 // DesignTools returns the full Design Studio tool set. The Design Studio is

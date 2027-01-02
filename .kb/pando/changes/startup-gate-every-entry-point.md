@@ -1,6 +1,6 @@
 # Start-up gate covers every entry point (ALCH-T-0127, formerly ALCH-T-0101)
 
-Date: 2027-01-01. Status: implemented on `alchemai-team/startup-gate-entries`, pending owner review.
+Date: 2027-01-01. Status: Released in v1.31.0.
 Generic core change: a build with no gate extension behaves as before.
 
 ## Problem

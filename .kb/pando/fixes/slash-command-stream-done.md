@@ -1,6 +1,6 @@
 # Slash command streams end with "done"
 
-Date: 2027-01-01. Branch `alchemai-team/slash-command-done`, pending owner review.
+Date: 2027-01-01. Released in v1.31.0.
 
 `POST /api/v1/chat/stream` ended a slash command without the `done` event. The WebUI takes that for a dropped
 connection: it attached again, which cleared the command's error and replayed the previous answer under it. Seen with
