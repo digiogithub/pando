@@ -2715,8 +2715,19 @@ func Load(workingDir string, debug bool, logFile ...string) (*Config, error) {
 
 	globalDataDirectory := strings.TrimSpace(viper.GetString("data.directory"))
 
+	// Nothing is written in the project before this.
+	trustKnownProjects()
+	if err := checkProjectLinks(workingDir, globalDataDirectory); err != nil {
+		return refuseLoad(err)
+	}
+
 	// Load and merge local config
 	mergeLocalConfig(workingDir)
+	if dir := strings.TrimSpace(viper.GetString("data.directory")); dir != globalDataDirectory {
+		if err := checkProjectLinks(workingDir, dir); err != nil {
+			return refuseLoad(err)
+		}
+	}
 
 	setProviderDefaults()
 
@@ -2803,6 +2814,7 @@ func Load(workingDir string, debug bool, logFile ...string) (*Config, error) {
 		logging.Warn("The config file has an empty data directory", "using", cfg.Data.Directory)
 	}
 
+	checkProjectFolders(cfg)
 	rememberLoaded(cfg) // applyDefaultValues may save the file
 	applyDefaultValues()
 
@@ -3516,6 +3528,9 @@ func readConfig(err error) error {
 // single config at the top of a workspace can serve several projects.
 // Supports both JSON and TOML formats via Viper auto-detection.
 func mergeLocalConfig(workingDir string) {
+	trustMu.Lock()
+	untrusted = nil
+	trustMu.Unlock()
 	configFile := FindLocalConfigFile(workingDir)
 	if configFile == "" {
 		return
@@ -3533,10 +3548,11 @@ func mergeLocalConfig(workingDir string) {
 		// alongside project-scoped ones. Persistence is unaffected because
 		// updateCfgFile rewrites whichever file is being edited from its own
 		// on-disk contents, not from this merged in-memory view.
+		settings := filterProjectSettings(configFile, local.AllSettings())
 		globalAccounts := toProviderAccountMaps(viper.Get("providerAccounts"))
-		localAccounts := toProviderAccountMaps(local.Get("providerAccounts"))
+		localAccounts := toProviderAccountMaps(settings["provideraccounts"])
 
-		viper.MergeConfigMap(local.AllSettings())
+		viper.MergeConfigMap(settings)
 
 		if merged := mergeProviderAccountMaps(globalAccounts, localAccounts); merged != nil {
 			viper.Set("providerAccounts", merged)
@@ -5024,7 +5040,7 @@ func updateConfigFileAt(resolvePath func() (string, error), updateCfg func(confi
 		}
 	}
 
-	if err := os.WriteFile(configFile, updatedData, 0o644); err != nil {
+	if err := KeepProjectTrust(configFile, func() error { return os.WriteFile(configFile, updatedData, 0o644) }); err != nil {
 		return fmt.Errorf("failed to write config file: %w", err)
 	}
 

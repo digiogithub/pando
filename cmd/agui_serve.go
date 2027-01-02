@@ -97,6 +97,9 @@ func runAGUIServe(cmd *cobra.Command, _ []string) error {
 	if _, err := config.Load(cwd, debug, ""); err != nil {
 		return err
 	}
+	if err := checkProjectTrust(false); err != nil {
+		return err
+	}
 
 	cfg := config.Get()
 	if cfg == nil {

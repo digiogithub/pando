@@ -46,6 +46,7 @@ func TestLintPatterns_DoubleBackslashAndCompileError(t *testing.T) {
 }
 
 func TestDiagnose_ReportsNeverEvaluatedSessionsAndSkills(t *testing.T) {
+	t.Setenv(config.EnvTrustProject, "1")
 	conn, q := setupTestDB(t)
 	addSession(t, conn, "old-a", "", 3, 2*time.Hour)
 	addSession(t, conn, "old-b", "", 2, 3*time.Hour)

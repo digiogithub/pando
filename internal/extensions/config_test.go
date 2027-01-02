@@ -61,6 +61,7 @@ func quietManagerWith(t *testing.T, insts ...extension.Extension) *extension.Man
 func projectWithConfig(t *testing.T, doc map[string]any) string {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv(config.EnvTrustProject, "1")
 	t.Setenv("XDG_CONFIG_HOME", "")
 	config.ResetForTests()
 	t.Cleanup(config.ResetForTests)

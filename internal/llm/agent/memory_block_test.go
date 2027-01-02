@@ -169,6 +169,7 @@ func (a variantEvaluatorAdapter) ClassifyTask(string) string { return "general" 
 // prompt-cache contract to template variants: the variant frozen for a session
 // is served on every turn and by a fresh evaluator on the same database.
 func TestSystemPromptWithVariantsIsByteStableAcrossTurnsAndRestarts(t *testing.T) {
+	t.Setenv(config.EnvTrustProject, "1")
 	installCountingMemoryInjector(t)
 	wd := t.TempDir()
 	prevCfg := config.Get()

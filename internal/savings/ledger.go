@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/digiogithub/pando/internal/config"
+	"github.com/digiogithub/pando/internal/safefile"
 )
 
 // Source identifies which subsystem produced a saving.
@@ -146,7 +147,7 @@ func (r *recorder) writeOne(e Entry) {
 	if err != nil {
 		return
 	}
-	f, err := os.OpenFile(r.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	f, err := safefile.OpenFile(r.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
 		return
 	}

@@ -140,6 +140,7 @@ func TestRecallCell(t *testing.T) {
 		t.Fatalf("copy copilot login: %v", err)
 	}
 	t.Setenv("HOME", home)
+	t.Setenv(config.EnvTrustProject, "1")
 	t.Setenv("XDG_CONFIG_HOME", xdg)
 	t.Setenv("XDG_DATA_HOME", filepath.Join(home, ".local", "share"))
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))

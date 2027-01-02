@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/digiogithub/pando/internal/logging"
+	"github.com/digiogithub/pando/internal/safefile"
 )
 
 // storage manages the on-disk layout for snapshots.
@@ -286,11 +287,11 @@ func (s *storage) storeBlob(srcPath, blobPath string) error {
 	defer src.Close()
 
 	// Write to a temp file first, then rename for atomicity.
-	tmpPath := blobPath + ".tmp"
-	dst, err := os.Create(tmpPath)
+	dst, err := safefile.CreateTemp(blobPath, 0o644)
 	if err != nil {
-		return fmt.Errorf("storage: create temp blob %s: %w", tmpPath, err)
+		return fmt.Errorf("storage: create temp blob for %s: %w", blobPath, err)
 	}
+	tmpPath := dst.Name()
 
 	gw := gzip.NewWriter(dst)
 	if _, err := io.Copy(gw, src); err != nil {
@@ -330,13 +331,8 @@ func writeJSON(path string, v any) error {
 		return fmt.Errorf("marshal json for %s: %w", path, err)
 	}
 	// Write to temp file then rename for atomicity.
-	tmpPath := path + ".tmp"
-	if err := os.WriteFile(tmpPath, data, 0o644); err != nil {
-		return fmt.Errorf("write temp json %s: %w", tmpPath, err)
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		os.Remove(tmpPath)
-		return fmt.Errorf("rename json %s -> %s: %w", tmpPath, path, err)
+	if err := safefile.WriteFile(path, data, 0o644); err != nil {
+		return fmt.Errorf("write json %s: %w", path, err)
 	}
 	return nil
 }

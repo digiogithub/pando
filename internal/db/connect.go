@@ -19,6 +19,7 @@ import (
 
 	"github.com/digiogithub/pando/internal/config"
 	"github.com/digiogithub/pando/internal/logging"
+	"github.com/digiogithub/pando/internal/safefile"
 )
 
 // Engine names the storage engine behind pando.db.
@@ -172,7 +173,7 @@ func open(path string, engine Engine, migrate bool) (*sql.DB, error) {
 
 // withOpenLock runs fn holding the exclusive lock on <db>.migrate.lock.
 func withOpenLock(path string, fn func() (*sql.DB, error)) (*sql.DB, error) {
-	lf, err := os.OpenFile(path+".migrate.lock", os.O_RDWR|os.O_CREATE, 0o600)
+	lf, err := safefile.OpenFile(path+".migrate.lock", os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("db: open lock: %w", err)
 	}
@@ -266,7 +267,7 @@ func refuseIfMultiwriterOpen(path string) error {
 // acquireUsage takes the shared usage lock, first converting a database the
 // multiwriter engine cannot open (auto_vacuum != NONE) under the exclusive lock.
 func acquireUsage(path string, engine Engine) (*os.File, error) {
-	gate, err := os.OpenFile(path+".lock", os.O_RDWR|os.O_CREATE, 0o600)
+	gate, err := safefile.OpenFile(path+".lock", os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("db: open lock file: %w", err)
 	}

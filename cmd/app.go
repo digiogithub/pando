@@ -83,6 +83,9 @@ func runAppMode(cmd *cobra.Command) error {
 	if err != nil {
 		return err
 	}
+	if err := checkProjectTrust(false); err != nil {
+		return err
+	}
 
 	// Capture SIGINT/SIGTERM before any startup work, so a stop during
 	// startup winds down and runs the deferred cleanups (see notifyShutdown).

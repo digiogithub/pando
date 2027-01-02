@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/digiogithub/pando/internal/safefile"
 	"github.com/digiogithub/pando/pkg/product"
 )
 
@@ -28,7 +29,7 @@ func AcquireLock(workdir, instanceID string, pubPort, rpcPort int) (isPrimary bo
 
 	path := lockFilePath(workdir)
 
-	f, openErr := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	f, openErr := safefile.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
 	if openErr != nil {
 		return false, nil, nil, fmt.Errorf("ipc: open lock file: %w", openErr)
 	}

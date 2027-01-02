@@ -1066,6 +1066,7 @@ func convertMesnadaConfig(cfg *config.Config) mesnadaOrch.Config {
 
 	orchCfg := mesnadaOrch.Config{
 		StorePath:        appCfg.Orchestrator.StorePath,
+		StoreKey:         config.UserKey(),
 		LogDir:           appCfg.Orchestrator.LogDir,
 		MaxParallel:      appCfg.Orchestrator.MaxParallel,
 		DefaultMCPConfig: appCfg.Orchestrator.DefaultMCPConfig,
@@ -1497,6 +1498,9 @@ func convertToMesnadaAppConfig(cfg *config.Config) *mesnadaConfig.Config {
 	}
 	if enginesDir := expandMesnadaPath(cfg.Mesnada.Orchestrator.EnginesDir); enginesDir != "" {
 		mesnadaCfg.Orchestrator.EnginesDir = enginesDir
+	}
+	if !config.ProjectEnginesTrusted(cfg) {
+		mesnadaCfg.Orchestrator.EnginesDir = filepath.Join(filepath.Dir(mesnadaConfig.DefaultConfig().Orchestrator.LogDir), "engines")
 	}
 
 	mesnadaCfg.ACP.Enabled = cfg.Mesnada.ACP.Enabled

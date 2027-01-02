@@ -1,6 +1,7 @@
 package prompt
 
 import (
+	"github.com/digiogithub/pando/internal/config"
 	"os"
 	"path/filepath"
 	"sort"
@@ -44,8 +45,8 @@ type VariantFile struct {
 // global config dir (~/.config/pando/prompts/variants).
 func VariantRoots(workingDir string) []string {
 	var roots []string
-	if workingDir != "" {
-		roots = append(roots, filepath.Join(workingDir, product.DirName(), "prompts", "variants"))
+	if dir := filepath.Join(workingDir, product.DirName(), "prompts", "variants"); workingDir != "" && config.ProjectFolderTrusted(workingDir, dir) {
+		roots = append(roots, dir)
 	}
 	if home, err := homeDir(); err == nil && home != "" {
 		roots = append(roots, filepath.Join(home, ".config", product.Name(), "prompts", "variants"))

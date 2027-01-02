@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/digiogithub/pando/internal/safefile"
 )
 
 const (
@@ -50,7 +52,7 @@ func MarkProjectInitialized() error {
 	flagFilePath := filepath.Join(cfg.Data.Directory, InitFlagFilename)
 
 	// Create an empty file to mark the project as initialized
-	file, err := os.Create(flagFilePath)
+	file, err := safefile.OpenFile(flagFilePath, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o644)
 	if err != nil {
 		return fmt.Errorf("failed to create init flag file: %w", err)
 	}
@@ -677,7 +679,7 @@ func GenerateLocalConfigFile(template string) error {
 	if _, statErr := os.Stat(dest); statErr == nil {
 		return fmt.Errorf("config file already exists at %s", dest)
 	}
-	if err := os.WriteFile(dest, []byte(template), 0644); err != nil {
+	if err := KeepProjectTrust(dest, func() error { return os.WriteFile(dest, []byte(template), 0644) }); err != nil {
 		return fmt.Errorf("failed to write config file: %w", err)
 	}
 	return nil
@@ -772,7 +774,7 @@ func InitializeProjectAt(dir string) error {
 	// Write .pando.toml only when it does not already exist.
 	configPath := filepath.Join(dir, localConfigFilename())
 	if _, err := os.Stat(configPath); os.IsNotExist(err) {
-		if err := os.WriteFile(configPath, []byte(DefaultConfigTemplate), 0644); err != nil {
+		if err := KeepProjectTrust(configPath, func() error { return os.WriteFile(configPath, []byte(DefaultConfigTemplate), 0644) }); err != nil {
 			return fmt.Errorf("InitializeProjectAt: write config file: %w", err)
 		}
 	}
@@ -780,14 +782,14 @@ func InitializeProjectAt(dir string) error {
 	// Write the default persona only when it does not already exist.
 	personaPath := filepath.Join(personasDir, "default.md")
 	if _, err := os.Stat(personaPath); os.IsNotExist(err) {
-		if err := os.WriteFile(personaPath, []byte(DefaultPersonaTemplate), 0644); err != nil {
+		if err := safefile.WriteFile(personaPath, []byte(DefaultPersonaTemplate), 0644); err != nil {
 			return fmt.Errorf("InitializeProjectAt: write persona file: %w", err)
 		}
 	}
 
 	// Touch the init flag file to mark the project as initialised.
 	initFlag := filepath.Join(dataDir, InitFlagFilename)
-	f, err := os.OpenFile(initFlag, os.O_CREATE|os.O_WRONLY, 0644)
+	f, err := safefile.OpenFile(initFlag, os.O_CREATE|os.O_WRONLY, 0644)
 	if err != nil {
 		return fmt.Errorf("InitializeProjectAt: write init flag: %w", err)
 	}

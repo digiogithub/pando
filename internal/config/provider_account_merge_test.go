@@ -43,6 +43,7 @@ func TestLoadMergesGlobalAndProjectProviderAccounts(t *testing.T) {
 	}
 
 	t.Setenv("HOME", homeDir)
+	t.Setenv(EnvTrustProject, "1")
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("ANTHROPIC_API_KEY", "")
 
@@ -102,6 +103,7 @@ func TestLoadProjectAccountOverridesGlobalByID(t *testing.T) {
 	}
 
 	t.Setenv("HOME", homeDir)
+	t.Setenv(EnvTrustProject, "1")
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("ANTHROPIC_API_KEY", "")
 

@@ -19,6 +19,7 @@ import (
 	"github.com/aymanbagabas/go-udiff"
 	"gopkg.in/yaml.v3"
 
+	"github.com/digiogithub/pando/internal/safefile"
 	"github.com/digiogithub/pando/internal/skills/catalog"
 	"github.com/digiogithub/pando/pkg/product"
 )
@@ -735,7 +736,7 @@ func appendLedger(root string, e LedgerEntry) error {
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(ledgerPath(root), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	f, err := safefile.OpenFile(ledgerPath(root), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err
 	}

@@ -79,6 +79,7 @@ func loadProxyConfig(t *testing.T, baseURL string) {
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", home)
+	t.Setenv(config.EnvTrustProject, "1")
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("PANDO_TEST_PROXY_KEY", "proxy-secret")
 	t.Setenv("PANDO_TEST_PROXY_TENANT", "tenant-7")

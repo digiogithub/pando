@@ -26,6 +26,8 @@ type TestingT interface {
 // any test that reaches configuration, in this package or any other.
 func IsolateForTests(t TestingT) {
 	t.Helper()
+	// Tests write the project config they load; the trust tests turn this off.
+	t.Setenv(EnvTrustProject, "1")
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", "")
 	ResetForTests()

@@ -72,7 +72,9 @@ func NewPromptBuilder(agentName string, provider string, data *PromptData, luaMg
 	// Build override directories from data
 	var overrideDirs []string
 	if data != nil && data.WorkingDir != "" {
-		overrideDirs = append(overrideDirs, filepath.Join(data.WorkingDir, product.DirName(), "templates"))
+		if dir := filepath.Join(data.WorkingDir, product.DirName(), "templates"); config.ProjectFolderTrusted(data.WorkingDir, dir) {
+			overrideDirs = append(overrideDirs, dir)
+		}
 	}
 	if home, err := homeDir(); err == nil && home != "" {
 		overrideDirs = append(overrideDirs, filepath.Join(home, ".config", product.Name(), "templates"))

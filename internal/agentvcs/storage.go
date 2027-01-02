@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/digiogithub/pando/internal/logging"
+	"github.com/digiogithub/pando/internal/safefile"
 )
 
 // storage manages the on-disk layout for agent-vcs.
@@ -178,11 +179,11 @@ func (s *storage) StoreBlob(srcPath, hash string) error {
 	}
 	defer src.Close()
 
-	tmpPath := blobPath + ".tmp"
-	dst, err := os.Create(tmpPath)
+	dst, err := safefile.CreateTemp(blobPath, 0o644)
 	if err != nil {
 		return fmt.Errorf("agentvcs: create temp blob: %w", err)
 	}
+	tmpPath := dst.Name()
 
 	gw := gzip.NewWriter(dst)
 	if _, err := io.Copy(gw, src); err != nil {
@@ -310,13 +311,8 @@ func writeJSON(path string, v any) error {
 	if err != nil {
 		return fmt.Errorf("agentvcs: marshal json: %w", err)
 	}
-	tmpPath := path + ".tmp"
-	if err := os.WriteFile(tmpPath, data, 0o644); err != nil {
-		return fmt.Errorf("agentvcs: write temp %s: %w", tmpPath, err)
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		os.Remove(tmpPath)
-		return fmt.Errorf("agentvcs: rename %s: %w", path, err)
+	if err := safefile.WriteFile(path, data, 0o644); err != nil {
+		return fmt.Errorf("agentvcs: write %s: %w", path, err)
 	}
 	return nil
 }

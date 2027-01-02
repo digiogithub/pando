@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 
+	"github.com/digiogithub/pando/internal/safefile"
 	"github.com/digiogithub/pando/pkg/mesnada/models"
 )
 
@@ -209,6 +210,6 @@ Both ` + "`args`" + ` values and environment variable values support these expre
 
 See the Pando documentation for full reference.
 `
-	_ = os.WriteFile(readmePath, []byte(readme), 0644)
+	_ = safefile.WriteFile(readmePath, []byte(readme), 0644)
 	return nil
 }

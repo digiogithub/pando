@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/digiogithub/pando/internal/safefile"
 )
 
 // BlackboardEntry is one structured fact posted by an agent to a swarm's shared
@@ -244,12 +246,8 @@ func (b *Blackboard) saveLocked() error {
 	if err := os.MkdirAll(filepath.Dir(b.path), 0o755); err != nil {
 		return fmt.Errorf("failed to create blackboard dir: %w", err)
 	}
-	tmp := b.path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return fmt.Errorf("failed to write blackboard temp: %w", err)
-	}
-	if err := os.Rename(tmp, b.path); err != nil {
-		return fmt.Errorf("failed to rename blackboard temp: %w", err)
+	if err := safefile.WriteFile(b.path, data, 0o644); err != nil {
+		return fmt.Errorf("failed to write blackboard: %w", err)
 	}
 	return nil
 }

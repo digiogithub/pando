@@ -115,6 +115,7 @@ func TestExtensionPolicyAppliesFromStartUp(t *testing.T) {
 		}
 	}
 	t.Setenv("HOME", home)
+	t.Setenv(config.EnvTrustProject, "1")
 	for _, v := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"} {
 		t.Setenv(v, filepath.Join(home, v))
 	}

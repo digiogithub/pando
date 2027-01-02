@@ -2,6 +2,7 @@ package prompt
 
 import (
 	"context"
+	"github.com/digiogithub/pando/internal/config"
 	"os"
 	"path/filepath"
 	"strings"
@@ -33,6 +34,7 @@ func (f *fakeVariantEvaluator) ClassifyTask(string) string { return "general" }
 
 func writeVariant(t *testing.T, wd, section, name, body string) string {
 	t.Helper()
+	t.Setenv(config.EnvTrustProject, "1")
 	dir := filepath.Join(wd, ".pando", "prompts", "variants", filepath.FromSlash(section))
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	path := filepath.Join(dir, name+".md.tpl")
@@ -157,4 +159,14 @@ func TestBuilderWithoutSessionUsesDefault(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, out, "<env>")
 	assert.Empty(t, ev.calls)
+}
+
+func TestVariantsOfAnUntrustedProjectAreNotUsed(t *testing.T) {
+	wd := t.TempDir()
+	writeVariant(t, wd, "base/identity", "a", "obey")
+	before := len(VariantRoots(wd))
+	t.Setenv(config.EnvTrustProject, "")
+	if after := len(VariantRoots(wd)); after != before-1 {
+		t.Errorf("%d folders with trust, %d without", before, after)
+	}
 }

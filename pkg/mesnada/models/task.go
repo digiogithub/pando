@@ -201,6 +201,11 @@ type Task struct {
 	ClaimLock    string     `json:"claim_lock,omitempty"`
 	ClaimedAt    *time.Time `json:"claimed_at,omitempty"`
 	ClaimExpires *time.Time `json:"claim_expires,omitempty"`
+	// Signature proves that this user created the task (see store.NewSignedFileStore).
+	Signature string `json:"signature,omitempty"`
+	// Foreign marks a task without a valid signature. It is only listed: it is
+	// not run, resumed or retried, and it gives nothing to another task.
+	Foreign bool `json:"-"`
 }
 
 // ClaimActive reports whether the task currently holds a dispatch claim that has

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/digiogithub/pando/internal/mesnada/depth"
+	"github.com/digiogithub/pando/internal/safefile"
 	"github.com/digiogithub/pando/pkg/mesnada/models"
 )
 
@@ -31,7 +32,7 @@ const (
 func openOrCreateLogFile(logDir string, task *models.Task) (*os.File, error) {
 	if task.LogFile != "" {
 		// Retry: append to existing log file
-		f, err := os.OpenFile(task.LogFile, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0644)
+		f, err := safefile.OpenFile(task.LogFile, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0644)
 		if err != nil {
 			return nil, fmt.Errorf("failed to open log file for append: %w", err)
 		}
@@ -41,7 +42,7 @@ func openOrCreateLogFile(logDir string, task *models.Task) (*os.File, error) {
 	}
 	// New task: create fresh log file
 	logPath := filepath.Join(logDir, fmt.Sprintf("%s.log", task.ID))
-	f, err := os.Create(logPath)
+	f, err := safefile.OpenFile(logPath, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0644)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create log file: %w", err)
 	}

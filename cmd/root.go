@@ -188,6 +188,9 @@ The prompt can also be provided via the PANDO_PROMPT environment variable.`,
 		if err != nil {
 			return err
 		}
+		if err := checkProjectTrust(goalObjective == "" && prompt == ""); err != nil {
+			return err
+		}
 
 		// Start the config file watcher so hot-reload works across TUI and Web-UI.
 		if cfgPath, pathErr := config.ResolveConfigFilePath(); pathErr == nil && cfgPath != "" {
@@ -562,6 +565,9 @@ func runACPServerWithOptions(cwd string, debug bool, logFile string, autoPerm bo
 	cfg, err := config.Load(cwd, debug, logFile)
 	if err != nil {
 		return fmt.Errorf("failed to load config: %w", err)
+	}
+	if err := checkProjectTrust(false); err != nil {
+		return err
 	}
 	logging.Info("acp: starting stdio agent",
 		"version", version.Normalize(),

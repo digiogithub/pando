@@ -95,6 +95,9 @@ This is the backend for the Pando Desktop/Web UI.`,
 		if err != nil {
 			return err
 		}
+		if err := checkProjectTrust(false); err != nil {
+			return err
+		}
 		logging.Debug("Config loaded", "workingDir", cwd)
 
 		// --agui-port turns the AG-UI adapter on and moves it to its own listener,

@@ -83,6 +83,7 @@ func loadAnthropicAccountConfig(t *testing.T, baseURL string) {
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", home)
+	t.Setenv(config.EnvTrustProject, "1")
 	t.Setenv("XDG_CONFIG_HOME", "")
 	for _, k := range []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY", "XAI_API_KEY", "AZURE_OPENAI_ENDPOINT", "OLLAMA_BASE_URL", "OLLAMA_API_KEY", "LLAMACPP_BASE_URL"} {
 		t.Setenv(k, "")

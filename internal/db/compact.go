@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"time"
+
+	"github.com/digiogithub/pando/internal/safefile"
 )
 
 // CompactOptions controls how Compact reclaims space.
@@ -97,7 +99,7 @@ func CompactPath(ctx context.Context, path string, opts CompactOptions) (Compact
 	if engine == EngineMultiwriter && (opts.Incremental || opts.EnableAutoVacuum) {
 		return CompactResult{}, fmt.Errorf("db: auto_vacuum/incremental compaction is not supported by the %s engine; run a full compaction", engine)
 	}
-	gate, err := os.OpenFile(path+".lock", os.O_RDWR|os.O_CREATE, 0o600)
+	gate, err := safefile.OpenFile(path+".lock", os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		return CompactResult{}, fmt.Errorf("db: open lock file: %w", err)
 	}

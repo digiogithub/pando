@@ -149,7 +149,10 @@ type DelegationConfig struct {
 // Config holds orchestrator configuration.
 type Config struct {
 	StorePath string
-	LogDir    string
+	// StoreKey signs the tasks of the store, so that only this user's tasks are
+	// started from it. Empty accepts every task.
+	StoreKey []byte
+	LogDir   string
 	// EnginesDir is the directory scanned at startup for *.template.yaml custom
 	// engine files. When empty the manager derives it from LogDir.
 	EnginesDir string
@@ -225,7 +228,7 @@ func New(cfg Config) (*Orchestrator, error) {
 		cfg.MaxParallel = 5
 	}
 
-	fileStore, err := store.NewFileStore(cfg.StorePath)
+	fileStore, err := store.NewSignedFileStore(cfg.StorePath, cfg.StoreKey)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create store: %w", err)
 	}
@@ -1589,6 +1592,9 @@ func (o *Orchestrator) Resume(ctx context.Context, taskID string, opts ResumeOpt
 	if err != nil {
 		return nil, err
 	}
+	if prev.Foreign {
+		return nil, fmt.Errorf("task %s was not created by you on this machine, or is from before tasks were signed, and cannot run", taskID)
+	}
 	if prev.Status != models.TaskStatusPaused {
 		return nil, fmt.Errorf("task %s is not paused (status=%s)", taskID, prev.Status)
 	}
@@ -1787,6 +1793,9 @@ func (o *Orchestrator) Retry(ctx context.Context, taskID string, opts RetryOptio
 		return nil, err
 	}
 
+	if prev.Foreign {
+		return nil, fmt.Errorf("task %s was not created by you on this machine, or is from before tasks were signed, and cannot run", taskID)
+	}
 	switch prev.Status {
 	case models.TaskStatusFailed:
 		// Anti-thrash: the retry chain accumulates failures, so a task that keeps

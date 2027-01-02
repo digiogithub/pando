@@ -6,12 +6,14 @@ import (
 	"errors"
 	"os"
 	"syscall"
+
+	"github.com/digiogithub/pando/internal/safefile"
 )
 
 // lockStoreFile takes an exclusive advisory lock on path, creating it if
 // needed, and returns the function that releases it.
 func lockStoreFile(path string) (func(), error) {
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0644)
+	f, err := safefile.OpenFile(path, os.O_RDWR|os.O_CREATE, 0644)
 	if err != nil {
 		return nil, err
 	}

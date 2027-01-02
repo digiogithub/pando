@@ -13,6 +13,7 @@ import (
 	"github.com/digiogithub/pando/internal/config"
 	"github.com/digiogithub/pando/internal/logging"
 	"github.com/digiogithub/pando/internal/redact"
+	"github.com/digiogithub/pando/internal/safefile"
 )
 
 // EventType names one of the observability events the sandbox emits. Every
@@ -352,7 +353,7 @@ func (w *eventWriter) writeOne(e Event) {
 	if err != nil {
 		return
 	}
-	f, err := os.OpenFile(w.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	f, err := safefile.OpenFile(w.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
 		return
 	}

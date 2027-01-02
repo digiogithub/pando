@@ -598,7 +598,7 @@ func writeConfigFile(path string, force bool) error {
 		fmt.Printf("  skipped  %s  (already exists — use --force to overwrite)\n", path)
 		return nil
 	}
-	if err := os.WriteFile(path, []byte(defaultConfigTemplate), 0644); err != nil {
+	if err := config.KeepProjectTrust(path, func() error { return os.WriteFile(path, []byte(defaultConfigTemplate), 0644) }); err != nil {
 		return fmt.Errorf("failed to write config file %s: %w", path, err)
 	}
 	fmt.Printf("  created  %s\n", path)

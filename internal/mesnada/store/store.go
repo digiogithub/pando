@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/digiogithub/pando/internal/safefile"
 	"github.com/digiogithub/pando/pkg/mesnada/models"
 )
 
@@ -56,6 +57,7 @@ type ListFilter struct {
 // state of tasks it does not run.
 type FileStore struct {
 	path      string
+	key       []byte // signs the tasks; see sign.go
 	tasks     map[string]*models.Task
 	owned     map[string]bool
 	deleted   map[string]bool
@@ -73,6 +75,10 @@ type FileStore struct {
 
 // NewFileStore creates a new file-based store.
 func NewFileStore(path string) (*FileStore, error) {
+	return newFileStore(path, nil)
+}
+
+func newFileStore(path string, key []byte) (*FileStore, error) {
 	if info, err := os.Stat(path); err == nil && info.IsDir() {
 		path = filepath.Join(path, "tasks.json")
 	}
@@ -84,6 +90,7 @@ func NewFileStore(path string) (*FileStore, error) {
 
 	fs := &FileStore{
 		path:    path,
+		key:     key,
 		tasks:   make(map[string]*models.Task),
 		owned:   make(map[string]bool),
 		deleted: make(map[string]bool),
@@ -120,6 +127,7 @@ func (fs *FileStore) load() error {
 	if tasks != nil {
 		fs.tasks = tasks
 	}
+	fs.rejectUnsigned()
 	return nil
 }
 
@@ -156,12 +164,15 @@ func (fs *FileStore) save() error {
 	fs.mu.RLock()
 	if len(merged) == 0 {
 		for id, task := range fs.tasks {
+			if task.Foreign {
+				continue
+			}
 			merged[id] = task
 		}
 	}
 	for id := range fs.owned {
-		if task, ok := fs.tasks[id]; ok {
-			merged[id] = task
+		if task, ok := fs.tasks[id]; ok && !task.Foreign {
+			merged[id] = fs.signed(task)
 		}
 	}
 	for id := range fs.deleted {
@@ -174,13 +185,8 @@ func (fs *FileStore) save() error {
 		return fmt.Errorf("failed to marshal tasks: %w", err)
 	}
 
-	tmpPath := fs.path + ".tmp"
-	if err := os.WriteFile(tmpPath, data, 0644); err != nil {
-		return fmt.Errorf("failed to write temp file: %w", err)
-	}
-
-	if err := os.Rename(tmpPath, fs.path); err != nil {
-		return fmt.Errorf("failed to rename temp file: %w", err)
+	if err := safefile.WriteFile(fs.path, data, 0644); err != nil {
+		return fmt.Errorf("failed to write store file: %w", err)
 	}
 
 	return nil

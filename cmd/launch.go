@@ -205,6 +205,9 @@ func launchWith(agent launchAgent, cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := checkProjectTrust(false); err != nil {
+		return err
+	}
 
 	agentBin := ""
 	if !printEnv {

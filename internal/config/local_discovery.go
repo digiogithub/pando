@@ -67,7 +67,12 @@ func FindLocalConfigFile(startDir string) string {
 
 	product.Adopt("")
 	product.Adopt(dir)
+	return findLocalConfigFile(dir)
+}
 
+// findLocalConfigFile is FindLocalConfigFile without the Adopt hook, which can
+// write in the project.
+func findLocalConfigFile(dir string) string {
 	homeDir := ""
 	if h, err := os.UserHomeDir(); err == nil {
 		homeDir = filepath.Clean(h)

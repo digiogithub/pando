@@ -18,6 +18,7 @@ var commandsWithoutModels = map[string]bool{
 	"gain.go":       true, "kb.go": true, "mcp.go": true, "project.go": true,
 	"sandbox.go": true, "skills.go": true, "skills_proposals.go": true,
 	"skills_usage.go": true, "telemetry.go": true, "evaluator.go": true,
+	"trust.go": true,
 }
 
 func TestEveryCommandThatLoadsConfigDecidesAboutExtensions(t *testing.T) {
