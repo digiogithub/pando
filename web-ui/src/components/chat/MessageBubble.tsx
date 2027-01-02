@@ -9,6 +9,7 @@ import clsx from 'clsx'
 import { format } from 'date-fns'
 import type { Message, RoutingInfo, ContentPart, ToolCallStatus, ToolKind, ToolCallLocation } from '@pando/client/types'
 import type { StreamingState, ActiveToolCall } from '@pando/client/hooks/useChat'
+import MarkdownImage from '@/components/shared/MarkdownImage'
 import MarkdownLink from '@/components/shared/MarkdownLink'
 import ContextFilterNotice from './ContextFilterNotice'
 import { IconButton, Spinner } from '@/components/ui'
@@ -487,7 +488,7 @@ function MarkdownContent({ text }: { text: string }) {
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         rehypePlugins={[rehypeHighlight]}
-        components={{ pre: PreWithCopy, a: MarkdownLink }}
+        components={{ pre: PreWithCopy, a: MarkdownLink, img: MarkdownImage }}
       >
         {text}
       </ReactMarkdown>

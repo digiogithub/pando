@@ -1,5 +1,8 @@
-import type { AnchorHTMLAttributes, MouseEvent } from 'react'
+import { createContext, type AnchorHTMLAttributes, type MouseEvent } from 'react'
 import { openExternal } from '@/utils/openExternal'
+
+/** True for what is rendered inside a Markdown link. */
+export const InsideLink = createContext(false)
 
 function isAbsoluteHttpUrl(href: string): boolean {
   return /^https?:\/\//i.test(href)
@@ -18,5 +21,9 @@ export default function MarkdownLink({ href, onClick, ...props }: AnchorHTMLAttr
     void openExternal(href)
   }
 
-  return <a {...props} href={href} onClick={handleClick} />
+  return (
+    <InsideLink.Provider value>
+      <a {...props} href={href} onClick={handleClick} />
+    </InsideLink.Provider>
+  )
 }
