@@ -2,12 +2,14 @@
 package rag
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"strings"
 
 	"github.com/digiogithub/pando/internal/config"
 	"github.com/digiogithub/pando/internal/llm/models"
+	"github.com/digiogithub/pando/internal/logging"
 	"github.com/digiogithub/pando/internal/rag/code"
 	"github.com/digiogithub/pando/internal/rag/embeddings"
 	"github.com/digiogithub/pando/internal/rag/events"
@@ -98,6 +100,9 @@ func NewRemembrancesService(db *sql.DB, cfg *config.RemembrancesConfig) (*Rememb
 	kbStore.SetWikiLinksEnabled(config.Get().KBWikiLinksEnabled())
 	eventStore := events.NewEventStore(db, docEmbedder)
 	codeIndexer := code.NewCodeIndexer(db, codeEmbedder, workers)
+	if err := codeIndexer.RemoveSecretFiles(context.Background()); err != nil {
+		logging.Warn("Cannot remove credential files from the code index", "error", err)
+	}
 	// Honor the TokenOptimization.BuildCodeGraph toggle (lean-ctx Phase 4). The
 	// flag lives on the top-level config, not RemembrancesConfig; config.Get()
 	// is nil-safe and defaults to graph-on.

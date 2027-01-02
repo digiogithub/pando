@@ -294,7 +294,7 @@ func (c *CodeIndexer) collectProjectFiles(job *IndexingJob, languages []Language
 			}
 			return nil
 		}
-		if treesitter.IsSupportedFile(path) {
+		if treesitter.IsSupportedFile(path) && !fswatch.IsSecretFile(path) {
 			if len(allowedLangs) > 0 {
 				lang, ok := treesitter.DetectLanguage(path)
 				if ok && strings.EqualFold(filepath.Ext(path), ".h") {
@@ -363,6 +363,13 @@ func (c *CodeIndexer) safeIndexFile(ctx context.Context, projectID, rootPath, fi
 
 // indexFile indexes a single file within a project.
 func (c *CodeIndexer) indexFile(ctx context.Context, projectID, rootPath, filePath string) error {
+	if fswatch.IsSecretFile(filePath) {
+		return nil
+	}
+	if target, err := filepath.EvalSymlinks(filePath); err == nil && fswatch.IsSecretFile(target) {
+		return nil // a link with another name
+	}
+
 	// Compute relative path
 	relPath, err := filepath.Rel(rootPath, filePath)
 	if err != nil {
@@ -718,6 +725,41 @@ func (c *CodeIndexer) DeleteFile(ctx context.Context, projectID, filePath string
 
 	if err := c.updateLanguageStats(ctx, projectID); err != nil {
 		return fmt.Errorf("code: update language stats after delete: %w", err)
+	}
+	return nil
+}
+
+// RemoveSecretFiles deletes from the index of every project the files that
+// earlier versions indexed and IsSecretFile now leaves out.
+func (c *CodeIndexer) RemoveSecretFiles(ctx context.Context) error {
+	rows, err := c.db.QueryContext(ctx, `SELECT f.project_id, f.file_path, p.root_path
+		FROM code_files f JOIN code_projects p ON p.project_id = f.project_id`)
+	if err != nil {
+		return fmt.Errorf("code: list indexed files: %w", err)
+	}
+	defer rows.Close()
+	var found [][2]string
+	for rows.Next() {
+		var f [2]string
+		var root string
+		if err := rows.Scan(&f[0], &f[1], &root); err != nil {
+			return fmt.Errorf("code: scan indexed file: %w", err)
+		}
+		if fswatch.IsSecretFile(filepath.Join(root, f[1])) {
+			found = append(found, f)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("code: list indexed files: %w", err)
+	}
+	rows.Close() // before writing: the pool may have a single connection
+	for _, f := range found {
+		if err := c.DeleteFile(ctx, f[0], f[1]); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	if len(found) > 0 {
+		logging.Warn("Removed config and credential files from the code index. If they held keys in plain text and the embedding provider is remote, renew those keys", "files", len(found))
 	}
 	return nil
 }
@@ -1807,6 +1849,10 @@ func l2norm(v []float32) float64 {
 // the optional []*treesitter.CodeEdge payload. Symbol embeddings are generated
 // with the configured embedder after the transaction commits.
 func (c *CodeIndexer) IndexFileDirect(ctx context.Context, projectID, filePath, language, fileHash string, symbolsJSON, edgesJSON json.RawMessage) error {
+	if fswatch.IsSecretFile(filePath) {
+		return nil
+	}
+
 	var symbols []*treesitter.CodeSymbol
 	if len(symbolsJSON) > 0 && string(symbolsJSON) != "null" {
 		if err := json.Unmarshal(symbolsJSON, &symbols); err != nil {

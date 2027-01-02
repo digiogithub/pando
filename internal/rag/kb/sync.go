@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/digiogithub/pando/internal/fswatch"
 	"github.com/digiogithub/pando/internal/logging"
 	"github.com/digiogithub/pando/internal/rag/embeddings"
 )
@@ -416,6 +417,9 @@ func isMarkdownFile(path string) bool {
 // isIndexableFile reports whether a file should be picked up by KB sync/watch:
 // markdown always, plus convertible documents when a converter is installed.
 func isIndexableFile(path string, conv DocumentConverter) bool {
+	if fswatch.IsSecretFile(path) {
+		return false
+	}
 	if isMarkdownFile(path) {
 		return true
 	}
