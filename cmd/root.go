@@ -184,7 +184,7 @@ The prompt can also be provided via the PANDO_PROMPT environment variable.`,
 			}
 			cwd = c
 		}
-		cfg, err := config.Load(cwd, debug, logFile)
+		_, err := config.Load(cwd, debug, logFile)
 		if err != nil {
 			return err
 		}
@@ -289,7 +289,8 @@ The prompt can also be provided via the PANDO_PROMPT environment variable.`,
 		}
 
 		// Interactive mode
-		if yoloMode || (cfg != nil && cfg.Permissions.AutoApproveTools) {
+		// Read again: an extension may have changed it since it was loaded.
+		if yoloMode || config.Get().Permissions.AutoApproveTools {
 			app.Permissions.SetGlobalAutoApprove(true)
 		}
 
@@ -611,6 +612,7 @@ func runACPServerWithOptions(cwd string, debug bool, logFile string, autoPerm bo
 	// ACP stdio mode is non-interactive from Pando's perspective.
 	// Always auto-approve permissions so tool calls never block waiting for
 	// terminal UI confirmation that does not exist in this mode.
+	cfg = config.Get() // an extension may have changed it since it was loaded
 	if !cfg.ACP.AutoPermission && !autoPerm {
 		logging.Info("acp: auto-permission forced on for stdio mode")
 	}

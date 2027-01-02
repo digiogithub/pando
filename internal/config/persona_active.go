@@ -25,6 +25,7 @@ type PersonaConfig struct {
 // configuration (project overrides global). auto is true for an explicit Auto
 // choice (name is then empty); set is false when nothing was ever persisted.
 func ActivePersonaChoice() (name string, auto bool, set bool) {
+	cfg := Get()
 	if cfg == nil {
 		return "", false, false
 	}
@@ -58,6 +59,7 @@ func EffectiveActivePersona() string {
 // config write path (the project .pando.toml when present, else the global
 // file). An empty name is stored as PersonaAutoValue so Auto survives restart.
 func UpdateActivePersona(name string) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -67,7 +69,7 @@ func UpdateActivePersona(name string) error {
 	}
 	old := cfg.Persona.Active
 	cfg.Persona.Active = value
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		config.Persona.Active = value
 	}); err != nil {
 		cfg.Persona.Active = old

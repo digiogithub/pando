@@ -19,22 +19,22 @@ func TestMatchesPassthrough(t *testing.T) {
 
 func TestValidateAgentPassthroughModel(t *testing.T) {
 	isolateGlobalConfig(t)
-	cfg = &Config{
+	current.Store(&Config{
 		Providers: map[models.ModelProvider]Provider{},
 		Agents:    map[AgentName]Agent{},
 		ProviderAccounts: []ProviderAccount{{
 			ID: "alchemai", Type: models.ProviderOpenAI, APIKey: "k",
 			PassthroughModels: []string{"alchemai/*"},
 		}},
-	}
-	cfg.Providers[models.ProviderOpenAI] = Provider{APIKey: "k"}
+	})
+	Get().Providers[models.ProviderOpenAI] = Provider{APIKey: "k"}
 
 	agent := Agent{Model: "alchemai/auto", ReasoningEffort: "bogus", ThinkingMode: "weird"}
-	cfg.Agents[AgentCoder] = agent
-	if err := validateAgent(cfg, AgentCoder, agent); err != nil {
+	Get().Agents[AgentCoder] = agent
+	if err := validateAgent(Get(), AgentCoder, agent); err != nil {
 		t.Fatal(err)
 	}
-	got := cfg.Agents[AgentCoder]
+	got := Get().Agents[AgentCoder]
 	if got.Model != "alchemai/auto" {
 		t.Fatalf("model reverted to %q", got.Model)
 	}
@@ -52,7 +52,7 @@ func TestValidateAgentPassthroughModel(t *testing.T) {
 	}
 
 	// A disabled account no longer vouches for the id.
-	cfg.ProviderAccounts[0].Disabled = true
+	Get().ProviderAccounts[0].Disabled = true
 	if IsPassthroughModel("alchemai/other") {
 		t.Fatal("disabled account must not match")
 	}

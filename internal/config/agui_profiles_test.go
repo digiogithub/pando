@@ -28,8 +28,8 @@ func TestAGUIProfileUnknownBaseRejected(t *testing.T) {
 		t.Fatalf("write config: %v", err)
 	}
 	viper.Reset()
-	cfg = nil
-	t.Cleanup(func() { cfg = nil; viper.Reset() })
+	current.Store(nil)
+	t.Cleanup(func() { current.Store(nil); viper.Reset() })
 
 	_, err := Load(tmpDir, false)
 	if err == nil {
@@ -51,8 +51,8 @@ func TestAGUIProfileUnknownKeyRejected(t *testing.T) {
 		t.Fatalf("write config: %v", err)
 	}
 	viper.Reset()
-	cfg = nil
-	t.Cleanup(func() { cfg = nil; viper.Reset() })
+	current.Store(nil)
+	t.Cleanup(func() { current.Store(nil); viper.Reset() })
 
 	_, err := Load(tmpDir, false)
 	if err == nil {
@@ -74,8 +74,8 @@ func TestAGUIProfileNameCollisionRejected(t *testing.T) {
 		t.Fatalf("write config: %v", err)
 	}
 	viper.Reset()
-	cfg = nil
-	t.Cleanup(func() { cfg = nil; viper.Reset() })
+	current.Store(nil)
+	t.Cleanup(func() { current.Store(nil); viper.Reset() })
 
 	_, err := Load(tmpDir, false)
 	if err == nil {
@@ -91,8 +91,8 @@ func TestAGUIProfileNameCollisionRejected(t *testing.T) {
 func TestAGUIProfilesAbsentLoadsUnchanged(t *testing.T) {
 	loadTempConfig(t, "[AGUI]\nEnabled = true\n")
 
-	if cfg.AGUI.Profiles != nil {
-		t.Fatalf("AGUI.Profiles = %#v, want nil when no [AGUI.Profiles.*] block is configured", cfg.AGUI.Profiles)
+	if Get().AGUI.Profiles != nil {
+		t.Fatalf("AGUI.Profiles = %#v, want nil when no [AGUI.Profiles.*] block is configured", Get().AGUI.Profiles)
 	}
 }
 
@@ -163,7 +163,7 @@ Base = "task"
 
 	// A no-op read-modify-write: exercises the exact persistence path every
 	// config Update* function uses, without touching AGUI.Profiles itself.
-	if err := updateCfgFile(func(c *Config) {}); err != nil {
+	if err := updateCfgFile(Get(), func(c *Config) {}); err != nil {
 		t.Fatalf("updateCfgFile: %v", err)
 	}
 
@@ -240,8 +240,8 @@ func TestAGUISystemPromptLoadsAndCapIsEnforced(t *testing.T) {
 			t.Fatalf("write config: %v", err)
 		}
 		viper.Reset()
-		cfg = nil
-		t.Cleanup(func() { cfg = nil; viper.Reset() })
+		current.Store(nil)
+		t.Cleanup(func() { current.Store(nil); viper.Reset() })
 		return Load(tmpDir, false)
 	}
 

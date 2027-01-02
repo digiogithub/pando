@@ -44,13 +44,13 @@ func TestAgentModelSurvivesReloadAfterResolve(t *testing.T) {
 	}
 
 	viper.Reset()
-	cfg = nil
-	t.Cleanup(func() { cfg = nil; viper.Reset() })
+	current.Store(nil)
+	t.Cleanup(func() { current.Store(nil); viper.Reset() })
 	if _, err := Load(tmpDir, false); err != nil {
 		t.Fatalf("Load error: %v", err)
 	}
 
-	if got := cfg.Agents[AgentCoder].Model; got != canonical {
+	if got := Get().Agents[AgentCoder].Model; got != canonical {
 		t.Fatalf("coder model = %q, want %q (model was reverted instead of resolved)", got, canonical)
 	}
 }

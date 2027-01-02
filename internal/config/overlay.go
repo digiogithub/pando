@@ -225,6 +225,26 @@ func ApplyOverlays(ctx context.Context) error {
 	return Reload()
 }
 
+// loadState is what a load produces next to the values. It takes effect with them.
+type loadState struct {
+	saved         *[]byte // see loadedConfig
+	locked        []string
+	changed       []string
+	authoritative []authoritativeSubtree
+}
+
+// overlayFor returns the overlay state c was built with: its own while c is
+// still loading, the one in effect otherwise. The load path must use it, so
+// that it never mixes its values with the locks of the configuration it replaces.
+func overlayFor(c *Config) loadState {
+	if c != nil && c.loading != nil {
+		return *c.loading
+	}
+	overlayMu.RLock()
+	defer overlayMu.RUnlock()
+	return loadState{locked: lockedKeys, changed: lastOverlayKeys, authoritative: authoritative}
+}
+
 // OverlayChangedKeys returns the dotted paths the overlays changed on the last
 // load, sorted and deduplicated. Surfaces use it to refresh only what moved.
 func OverlayChangedKeys() []string {
@@ -237,10 +257,12 @@ func OverlayChangedKeys() []string {
 // deduplicated: the ones the overlays locked on the last load, plus the ones
 // the restricted-path source reports (see SetRestrictedPathSource).
 func LockedKeys() []string {
+	return lockedKeysFor(nil)
+}
+
+func lockedKeysFor(cfg *Config) []string {
 	extra := restrictedPaths()
-	overlayMu.RLock()
-	keys := append([]string(nil), lockedKeys...)
-	overlayMu.RUnlock()
+	keys := append([]string(nil), overlayFor(cfg).locked...)
 	if len(extra) == 0 {
 		return keys
 	}
@@ -274,6 +296,10 @@ func sortUniquePaths(paths []string) []string {
 // function answers the coarser question a UI asks when it decides how to draw
 // a field.
 func IsKeyLocked(path string) bool {
+	return isKeyLockedFor(nil, path)
+}
+
+func isKeyLockedFor(cfg *Config, path string) bool {
 	path = strings.TrimSpace(path)
 	if path == "" {
 		return false
@@ -283,9 +309,7 @@ func IsKeyLocked(path string) bool {
 			return true
 		}
 	}
-	overlayMu.RLock()
-	defer overlayMu.RUnlock()
-	for _, locked := range lockedKeys {
+	for _, locked := range overlayFor(cfg).locked {
 		if pathsOverlap(locked, path) {
 			return true
 		}
@@ -318,15 +342,13 @@ func ErrIfLocked(paths ...string) error {
 // lockedKeyCovering returns the locked path that covers path, or "" when none
 // does. Unlike IsKeyLocked it only matches a locked path that is path itself or
 // an ancestor of it, which is the right question for a concrete changed leaf.
-func lockedKeyCovering(path string) string {
+func lockedKeyCovering(cfg *Config, path string) string {
 	for _, restricted := range restrictedPaths() {
 		if pathHasPrefix(path, restricted) {
 			return restricted
 		}
 	}
-	overlayMu.RLock()
-	defer overlayMu.RUnlock()
-	for _, locked := range lockedKeys {
+	for _, locked := range overlayFor(cfg).locked {
 		if pathHasPrefix(path, locked) {
 			return locked
 		}
@@ -365,7 +387,7 @@ func splitPath(path string) []string {
 }
 
 // applyOverlayProviders collects every provider's document, merges them into
-// viper and records the resulting lock list. It runs inside Load, between the
+// viper and keeps the resulting lock list in cfg.loading. It runs inside Load, between the
 // file merge and viper.Unmarshal.
 //
 // It returns the dotted paths whose value the overlays changed, plus whether
@@ -373,7 +395,7 @@ func splitPath(path string) []string {
 // succeeded. The two are independent: an overlay may lock a key without
 // setting it, and a surface that draws locked keys as managed has to hear
 // about that even though no value changed.
-func applyOverlayProviders() (changedKeys []string, locksChanged bool) {
+func applyOverlayProviders(cfg *Config) (changedKeys []string, locksChanged bool) {
 	overlayMu.RLock()
 	providers := append([]OverlayProvider(nil), overlayProviders...)
 	ctx := overlayCtx
@@ -383,11 +405,7 @@ func applyOverlayProviders() (changedKeys []string, locksChanged bool) {
 	// Reset the lock list even when nothing is registered: a provider that
 	// went away must not leave keys frozen behind it.
 	if len(providers) == 0 {
-		overlayMu.Lock()
-		lockedKeys = nil
-		lastOverlayKeys = nil
-		authoritative = nil
-		overlayMu.Unlock()
+		cfg.loading = &loadState{}
 		return nil, len(previousLocks) > 0
 	}
 
@@ -433,11 +451,7 @@ func applyOverlayProviders() (changedKeys []string, locksChanged bool) {
 	changed = normalizePaths(changed)
 	locksChanged = !equalStringSlices(previousLocks, locked)
 
-	overlayMu.Lock()
-	lockedKeys = locked
-	lastOverlayKeys = changed
-	authoritative = owned
-	overlayMu.Unlock()
+	cfg.loading = &loadState{locked: locked, changed: changed, authoritative: owned}
 
 	if applied == 0 {
 		return nil, locksChanged
@@ -855,8 +869,8 @@ func isZeroValue(v any) bool {
 // ensureNoLockedChange refuses a write that would change a locked path. It
 // returns a *LockedKeyError naming the locked path, not the leaf under it, so
 // the message a user sees matches what the lock list says.
-func ensureNoLockedChange(beforeTree map[string]any, after *Config) error {
-	if len(LockedKeys()) == 0 {
+func ensureNoLockedChange(cfg *Config, beforeTree map[string]any, after *Config) error {
+	if len(lockedKeysFor(cfg)) == 0 {
 		return nil
 	}
 	afterTree, err := configTree(after)
@@ -864,7 +878,7 @@ func ensureNoLockedChange(beforeTree map[string]any, after *Config) error {
 		return fmt.Errorf("failed to inspect configuration after write: %w", err)
 	}
 	for _, path := range changedPaths(beforeTree, afterTree, nil) {
-		if locked := lockedKeyCovering(path); locked != "" {
+		if locked := lockedKeyCovering(cfg, path); locked != "" {
 			return &LockedKeyError{Key: locked}
 		}
 	}

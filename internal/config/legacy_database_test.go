@@ -209,8 +209,8 @@ func TestLoadMigratesLegacyDatabase(t *testing.T) {
 	}
 
 	viper.Reset()
-	cfg = nil
-	t.Cleanup(func() { cfg = nil; viper.Reset() })
+	current.Store(nil)
+	t.Cleanup(func() { current.Store(nil); viper.Reset() })
 
 	loaded, err := Load(workingDir, false)
 	if err != nil {

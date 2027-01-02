@@ -218,7 +218,7 @@ func normalizeModelAutoMode(m ModelAutoModeConfig) ModelAutoModeConfig {
 }
 
 // normalizeModelAutoModeDefaults applies defaults to the loaded config.
-func normalizeModelAutoModeDefaults() {
+func normalizeModelAutoModeDefaults(cfg *Config) {
 	if cfg == nil {
 		return
 	}
@@ -228,12 +228,12 @@ func normalizeModelAutoModeDefaults() {
 
 // logModelAutoModeValidation reports problems of the loaded block without
 // failing the load: a bad hand edit must never brick startup.
-func logModelAutoModeValidation() {
+func logModelAutoModeValidation(cfg *Config) {
 	if cfg == nil || (!cfg.ModelAutoMode.Enabled && len(cfg.ModelAutoMode.Routes) == 0) {
 		return
 	}
 	errs, warnings := ValidateModelAutoMode(cfg.ModelAutoMode, cfg.DecisionModel)
-	dErrs, dWarnings := ValidateDecisionModel(cfg.DecisionModel)
+	dErrs, dWarnings := validateDecisionModel(cfg, cfg.DecisionModel)
 	for _, e := range errs {
 		logging.Warn("invalid modelAutoMode configuration", "field", e.Field, "error", e.Message)
 	}
@@ -248,6 +248,7 @@ func logModelAutoModeValidation() {
 // UpdateModelAutoMode validates, persists and applies the block. The router API
 // key is stored encrypted; an empty incoming key keeps the stored one.
 func UpdateModelAutoMode(m ModelAutoModeConfig) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -270,7 +271,7 @@ func UpdateModelAutoMode(m ModelAutoModeConfig) error {
 	}
 	cfg.ModelAutoMode = m
 
-	if err := updateCfgFile(func(c *Config) {
+	if err := updateCfgFile(cfg, func(c *Config) {
 		c.ModelAutoMode = m
 	}); err != nil {
 		cfg.ModelAutoMode = old
@@ -287,6 +288,7 @@ func ClearModelAutoModeAPIKey() error { return ClearDecisionModelAPIKey() }
 
 // SetModelAutoSelected persists the global Auto selection used by WebUI/TUI.
 func SetModelAutoSelected(selected bool) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -296,7 +298,7 @@ func SetModelAutoSelected(selected bool) error {
 	old := cfg.ModelAutoMode.Selected
 	v := selected
 	cfg.ModelAutoMode.Selected = &v
-	if err := updateCfgFile(func(c *Config) {
+	if err := updateCfgFile(cfg, func(c *Config) {
 		s := selected
 		c.ModelAutoMode.Selected = &s
 	}); err != nil {

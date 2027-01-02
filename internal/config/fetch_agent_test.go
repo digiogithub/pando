@@ -37,10 +37,10 @@ func TestFetchAgentIsKnownUtility(t *testing.T) {
 // summarizer model, not the coder's, and selecting a coder model never pins it.
 func TestFetchAgentDefaultsFollowSummarizer(t *testing.T) {
 	isolateGlobalConfig(t)
-	previous := cfg
-	t.Cleanup(func() { cfg = previous })
+	previous := Get()
+	t.Cleanup(func() { current.Store(previous) })
 
-	cfg = &Config{
+	current.Store(&Config{
 		Providers: map[models.ModelProvider]Provider{
 			models.ProviderAnthropic: {APIKey: "sk-ant-test"},
 		},
@@ -48,25 +48,25 @@ func TestFetchAgentDefaultsFollowSummarizer(t *testing.T) {
 			AgentCoder:      {Model: models.Claude4Sonnet},
 			AgentSummarizer: {Model: models.Claude35Haiku},
 		},
-	}
+	})
 
 	propagateCoderModel(models.Claude4Sonnet, false)
-	if got := cfg.Agents[AgentFetch].Model; got != "" {
+	if got := Get().Agents[AgentFetch].Model; got != "" {
 		t.Fatalf("propagating the coder model must leave fetch unset, got %q", got)
 	}
-	if got, _ := FetchPromptAgent(cfg); got != AgentSummarizer {
+	if got, _ := FetchPromptAgent(Get()); got != AgentSummarizer {
 		t.Fatalf("unset fetch must resolve to the summarizer, got %q", got)
 	}
 
-	ensureAgentDefaults()
-	if got := cfg.Agents[AgentFetch].Model; got != models.Claude35Haiku {
+	ensureAgentDefaults(Get())
+	if got := Get().Agents[AgentFetch].Model; got != models.Claude35Haiku {
 		t.Fatalf("fetch should default to the summarizer model, got %q", got)
 	}
 
 	// No summarizer model: fall back to the coder model like other agents.
-	delete(cfg.Agents, AgentSummarizer)
-	delete(cfg.Agents, AgentFetch)
-	if !setDefaultModelForAgent(AgentFetch) || cfg.Agents[AgentFetch].Model != models.Claude4Sonnet {
-		t.Fatalf("without a summarizer model fetch inherits the coder, got %q", cfg.Agents[AgentFetch].Model)
+	delete(Get().Agents, AgentSummarizer)
+	delete(Get().Agents, AgentFetch)
+	if !setDefaultModelForAgent(Get(), AgentFetch) || Get().Agents[AgentFetch].Model != models.Claude4Sonnet {
+		t.Fatalf("without a summarizer model fetch inherits the coder, got %q", Get().Agents[AgentFetch].Model)
 	}
 }

@@ -127,10 +127,10 @@ func TestFindLocalConfigFileParentSearchDisabled(t *testing.T) {
 func TestLoadMergesParentDirectoryConfig(t *testing.T) {
 	isolateGlobalConfig(t)
 
-	cfg = nil
+	current.Store(nil)
 	viper.Reset()
 	t.Cleanup(func() {
-		cfg = nil
+		current.Store(nil)
 		viper.Reset()
 	})
 

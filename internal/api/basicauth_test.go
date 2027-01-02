@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -298,5 +299,31 @@ func TestMaskBasicAuthPasswords(t *testing.T) {
 	}
 	if server.BasicAuth.Users[0].Password != "secret" {
 		t.Fatal("masking must not mutate the source config")
+	}
+}
+
+// A reload used to leave the process without a configuration for a moment, and
+// a server open to the network answered without asking for the password.
+func TestBasicAuthHoldsDuringAReload(t *testing.T) {
+	config.IsolateForTests(t)
+	s := &Server{config: ServerConfig{Host: "0.0.0.0"}, token: "test-token"}
+	codes := []int{}
+	config.RegisterOverlayProvider(config.OverlayProviderFunc(func(context.Context) (config.Overlay, error) {
+		rec := httptest.NewRecorder()
+		guarded(s).ServeHTTP(rec, request("/api/v1/token", "192.168.1.20:5000"))
+		codes = append(codes, rec.Code)
+		return config.Overlay{Values: map[string]any{"server": map[string]any{"basicAuth": map[string]any{
+			"enabled": true, "users": []map[string]any{{"username": "admin", "password": "secret"}},
+		}}}}, nil
+	}))
+	if _, err := config.Load(t.TempDir(), false); err != nil {
+		t.Fatal(err)
+	}
+	codes = nil
+	if err := config.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	if len(codes) != 1 || codes[0] != http.StatusUnauthorized {
+		t.Fatalf("answers during the reload = %v, want one 401", codes)
 	}
 }

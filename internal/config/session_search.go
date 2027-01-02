@@ -102,13 +102,14 @@ func (c SessionSearchConfig) ResolveEmbedder(rem RemembrancesConfig, defaultMode
 // reuse the remembrances document model) and persists it. It applies on
 // restart.
 func UpdateSessionSearchEmbeddingModel(model string) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
 	model = strings.TrimSpace(model)
 	old := cfg.SessionSearch.EmbeddingModel
 	cfg.SessionSearch.EmbeddingModel = model
-	if err := updateCfgFile(func(c *Config) {
+	if err := updateCfgFile(cfg, func(c *Config) {
 		c.SessionSearch.EmbeddingModel = model
 	}); err != nil {
 		cfg.SessionSearch.EmbeddingModel = old

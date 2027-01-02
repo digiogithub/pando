@@ -48,9 +48,9 @@ func TestModelAutoModeProviderDefaults(t *testing.T) {
 	t.Setenv("TYPESAFE_API_KEY", "")
 
 	// Ollama provider base URL is reused (without /v1).
-	cfg = &Config{Providers: map[models.ModelProvider]Provider{
+	current.Store(&Config{Providers: map[models.ModelProvider]Provider{
 		models.ProviderOllama: {BaseURL: "http://gpu-box:11434/v1"},
-	}}
+	}})
 	r := DecisionRouterConfig{}
 	if r.EffectiveProvider() != DecisionProviderOllama {
 		t.Fatalf("default provider = %q", r.EffectiveProvider())
@@ -58,7 +58,7 @@ func TestModelAutoModeProviderDefaults(t *testing.T) {
 	if got := r.EffectiveBaseURL(); got != "http://gpu-box:11434" {
 		t.Fatalf("ollama base = %q", got)
 	}
-	cfg = nil
+	current.Store(nil)
 	if got := r.EffectiveBaseURL(); got != "http://localhost:11434" {
 		t.Fatalf("auto-detected base = %q", got)
 	}

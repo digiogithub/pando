@@ -18,14 +18,15 @@ import (
 // goroutines may be changing.
 var loadedConfig atomic.Pointer[[]byte]
 
+// rememberLoaded keeps the copy of c, which is still loading.
 func rememberLoaded(c *Config) {
 	data, err := json.Marshal(c)
 	if err != nil {
 		logging.Warn("Cannot keep a copy of the loaded config", "error", err)
-		loadedConfig.Store(nil)
+		c.loading.saved = nil
 		return
 	}
-	loadedConfig.Store(&data)
+	c.loading.saved = &data
 }
 
 // omitUnsetDefaults removes from written, the configuration about to be saved,
@@ -36,8 +37,8 @@ func rememberLoaded(c *Config) {
 // A value is removed when it is empty, the file did not have it, and it is not
 // empty in the loaded configuration after this same update. A setting that the
 // user has just turned off is empty there too, and is kept.
-func omitUnsetDefaults(written, original []byte, update func(*Config), format string) ([]byte, error) {
-	now, err := updatedLoadedTree(update, format)
+func omitUnsetDefaults(cfg *Config, written, original []byte, update func(*Config), format string) ([]byte, error) {
+	now, err := updatedLoadedTree(cfg, update, format)
 	if err != nil {
 		// Saving goes on without the comparison, except for the setting that
 		// would leave an endpoint open.
@@ -63,8 +64,11 @@ func omitUnsetDefaults(written, original []byte, update func(*Config), format st
 }
 
 // updatedLoadedTree returns the loaded configuration after update.
-func updatedLoadedTree(update func(*Config), format string) (map[string]any, error) {
+func updatedLoadedTree(cfg *Config, update func(*Config), format string) (map[string]any, error) {
 	loaded := loadedConfig.Load()
+	if cfg != nil && cfg.loading != nil {
+		loaded = cfg.loading.saved
+	}
 	if loaded == nil {
 		return nil, errors.New("there is no copy of the loaded config")
 	}

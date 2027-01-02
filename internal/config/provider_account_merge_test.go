@@ -14,10 +14,10 @@ import (
 // global account disappeared from the runtime view and its models could neither
 // be removed nor distinguished from the project account's models.
 func TestLoadMergesGlobalAndProjectProviderAccounts(t *testing.T) {
-	cfg = nil
+	current.Store(nil)
 	viper.Reset()
 	t.Cleanup(func() {
-		cfg = nil
+		current.Store(nil)
 		viper.Reset()
 	})
 
@@ -83,10 +83,10 @@ func TestLoadMergesGlobalAndProjectProviderAccounts(t *testing.T) {
 // an account with the same ID, the project definition wins and the entry is not
 // duplicated.
 func TestLoadProjectAccountOverridesGlobalByID(t *testing.T) {
-	cfg = nil
+	current.Store(nil)
 	viper.Reset()
 	t.Cleanup(func() {
-		cfg = nil
+		current.Store(nil)
 		viper.Reset()
 	})
 

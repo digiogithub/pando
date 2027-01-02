@@ -351,10 +351,10 @@ func TestLSPAutoInstallRequiresARunner(t *testing.T) {
 
 func TestUpdateLSPActivationValidates(t *testing.T) {
 	isolateGlobalConfig(t)
-	cfg = nil
+	current.Store(nil)
 	viper.Reset()
 	t.Cleanup(func() {
-		cfg = nil
+		current.Store(nil)
 		viper.Reset()
 	})
 	if _, err := Load(t.TempDir(), false); err != nil {

@@ -7,8 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/spf13/viper"
 )
 
 // A project can bring links, and Pando writes files with known names in its
@@ -181,12 +179,4 @@ func resolveLinks(path string) (string, error) {
 		path = next
 	}
 	return "", fmt.Errorf("too many links at %q", path)
-}
-
-// refuseLoad undoes what Load did so far, so that the next call starts again
-// instead of returning a configuration that was refused.
-func refuseLoad(err error) (*Config, error) {
-	cfg = nil
-	viper.Reset()
-	return nil, err
 }

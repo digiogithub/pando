@@ -180,9 +180,9 @@ func TestRollbackSetupScopeRemovesOnlyCreatedFiles(t *testing.T) {
 
 func TestGetSetupStatusNotLoadedIsRetryable(t *testing.T) {
 	isolateGlobalConfig(t)
-	prev := cfg
-	cfg = nil
-	t.Cleanup(func() { cfg = prev })
+	prev := Get()
+	current.Store(nil)
+	t.Cleanup(func() { current.Store(prev) })
 	if _, err := GetSetupStatus(); !errors.Is(err, ErrConfigNotLoaded) {
 		t.Fatalf("err = %v, want ErrConfigNotLoaded", err)
 	}

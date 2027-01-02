@@ -32,7 +32,7 @@ func (a ProviderAccount) MatchesPassthrough(id string) bool {
 
 // passthroughAccount returns the first enabled account that serves id as a
 // passthrough model.
-func passthroughAccount(id models.ModelID) (ProviderAccount, bool) {
+func passthroughAccount(cfg *Config, id models.ModelID) (ProviderAccount, bool) {
 	if cfg == nil {
 		return ProviderAccount{}, false
 	}
@@ -44,12 +44,17 @@ func passthroughAccount(id models.ModelID) (ProviderAccount, bool) {
 	return ProviderAccount{}, false
 }
 
-// IsPassthroughModel reports whether id is served as a passthrough model by an
+// isPassthroughModel reports whether id is served as a passthrough model by an
 // enabled provider account, so callers skip catalogue-driven checks (reasoning
 // effort, thinking mode) for it.
-func IsPassthroughModel(id models.ModelID) bool {
-	_, ok := passthroughAccount(id)
+func isPassthroughModel(cfg *Config, id models.ModelID) bool {
+	_, ok := passthroughAccount(cfg, id)
 	return ok
+}
+
+// IsPassthroughModel looks the model up in the configuration in effect.
+func IsPassthroughModel(id models.ModelID) bool {
+	return isPassthroughModel(Get(), id)
 }
 
 // Size defaults of a passthrough model, the same a fetched model that reports
@@ -63,8 +68,8 @@ const (
 // and returns it. The entry names the account and sends the id unchanged as
 // the API model; it declares no reasoning ability, so nothing downstream tries
 // to configure one.
-func registerPassthroughModel(id models.ModelID) (models.Model, bool) {
-	acc, ok := passthroughAccount(id)
+func registerPassthroughModel(cfg *Config, id models.ModelID) (models.Model, bool) {
+	acc, ok := passthroughAccount(cfg, id)
 	if !ok {
 		return models.Model{}, false
 	}

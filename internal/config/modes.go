@@ -18,6 +18,7 @@ type ModesConfig struct {
 // SetModesDefault persists the user's default operating mode id. An empty id
 // clears the preference.
 func SetModesDefault(id string) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -27,7 +28,7 @@ func SetModesDefault(id string) error {
 	}
 	old := cfg.Modes.Default
 	cfg.Modes.Default = id
-	if err := updateCfgFile(func(c *Config) { c.Modes.Default = id }); err != nil {
+	if err := updateCfgFile(cfg, func(c *Config) { c.Modes.Default = id }); err != nil {
 		cfg.Modes.Default = old
 		return err
 	}

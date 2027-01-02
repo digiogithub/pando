@@ -7,17 +7,17 @@ import "testing"
 // as an explicit 0, which shadows their viper defaults on every later load.
 func TestNormalizeInternalToolsDefaultsReplacesZeros(t *testing.T) {
 	isolateGlobalConfig(t)
-	previous := cfg
-	t.Cleanup(func() { cfg = previous })
+	previous := Get()
+	t.Cleanup(func() { current.Store(previous) })
 
-	cfg = &Config{InternalTools: InternalToolsConfig{
+	current.Store(&Config{InternalTools: InternalToolsConfig{
 		DesktopEnabled: true,
 		// Everything else deliberately left at its zero value.
-	}}
+	}})
 
-	normalizeInternalToolsDefaults()
+	normalizeInternalToolsDefaults(Get())
 
-	it := cfg.InternalTools
+	it := Get().InternalTools
 	checks := []struct {
 		name string
 		got  int
@@ -49,10 +49,10 @@ func TestNormalizeInternalToolsDefaultsReplacesZeros(t *testing.T) {
 // the user actually chose.
 func TestNormalizeInternalToolsDefaultsKeepsExplicitValues(t *testing.T) {
 	isolateGlobalConfig(t)
-	previous := cfg
-	t.Cleanup(func() { cfg = previous })
+	previous := Get()
+	t.Cleanup(func() { current.Store(previous) })
 
-	cfg = &Config{InternalTools: InternalToolsConfig{
+	current.Store(&Config{InternalTools: InternalToolsConfig{
 		FetchMaxSizeMB:         25,
 		BrowserTimeout:         5,
 		BrowserMaxSessions:     1,
@@ -62,11 +62,11 @@ func TestNormalizeInternalToolsDefaultsKeepsExplicitValues(t *testing.T) {
 		DesktopActionTimeout:   2,
 		DesktopSnapshotTTL:     5,
 		DesktopScreenshotScale: 0.5,
-	}}
+	}})
 
-	normalizeInternalToolsDefaults()
+	normalizeInternalToolsDefaults(Get())
 
-	it := cfg.InternalTools
+	it := Get().InternalTools
 	if it.FetchMaxSizeMB != 25 || it.BrowserTimeout != 5 || it.BrowserMaxSessions != 1 {
 		t.Fatalf("fetch/browser knobs were overwritten: %+v", it)
 	}

@@ -25,10 +25,10 @@ func isolateGlobalConfig(t *testing.T) {
 }
 
 func TestMesnadaDefaults(t *testing.T) {
-	cfg = nil
+	current.Store(nil)
 	viper.Reset()
 	t.Cleanup(func() {
-		cfg = nil
+		current.Store(nil)
 		viper.Reset()
 	})
 
@@ -61,10 +61,10 @@ func TestMesnadaDefaults(t *testing.T) {
 }
 
 func TestGoalDefaults(t *testing.T) {
-	cfg = nil
+	current.Store(nil)
 	viper.Reset()
 	t.Cleanup(func() {
-		cfg = nil
+		current.Store(nil)
 		viper.Reset()
 	})
 
@@ -159,10 +159,10 @@ func TestDefaultConfigTemplateEnablesPandoPreferredDefaults(t *testing.T) {
 
 func TestProjectsDefaultsAndParsing(t *testing.T) {
 	isolateGlobalConfig(t)
-	cfg = nil
+	current.Store(nil)
 	viper.Reset()
 	t.Cleanup(func() {
-		cfg = nil
+		current.Store(nil)
 		viper.Reset()
 	})
 
@@ -181,7 +181,7 @@ func TestProjectsDefaultsAndParsing(t *testing.T) {
 		t.Fatalf("ProjectsWebStartupWait = %q, want 20s", got)
 	}
 
-	cfg = nil
+	current.Store(nil)
 	viper.Reset()
 	configureViper()
 	setDefaults(false)
@@ -208,7 +208,7 @@ func TestProjectsDefaultsAndParsing(t *testing.T) {
 }
 
 func TestValidateAllowsOllamaWithoutAPIKey(t *testing.T) {
-	cfg = &Config{
+	current.Store(&Config{
 		Providers: map[models.ModelProvider]Provider{
 			models.ProviderOllama: {
 				BaseURL: "http://localhost:11434/v1",
@@ -216,16 +216,16 @@ func TestValidateAllowsOllamaWithoutAPIKey(t *testing.T) {
 		},
 		Agents: make(map[AgentName]Agent),
 		LSP:    make(map[string]LSPConfig),
-	}
+	})
 	t.Cleanup(func() {
-		cfg = nil
+		current.Store(nil)
 		viper.Reset()
 	})
 
 	if err := Validate(); err != nil {
 		t.Fatalf("Validate() error = %v", err)
 	}
-	if cfg.Providers[models.ProviderOllama].Disabled {
+	if Get().Providers[models.ProviderOllama].Disabled {
 		t.Fatal("ollama provider was disabled unexpectedly")
 	}
 }
@@ -241,16 +241,16 @@ func TestValidateDoesNotWriteMissingAPIKeyWarningToStdout(t *testing.T) {
 		os.Stdout = oldStdout
 	})
 
-	cfg = &Config{
+	current.Store(&Config{
 		Providers: map[models.ModelProvider]Provider{
 			models.ProviderOpenAI: {},
 		},
 		Agents: make(map[AgentName]Agent),
 		LSP:    make(map[string]LSPConfig),
-	}
+	})
 	viper.Reset()
 	t.Cleanup(func() {
-		cfg = nil
+		current.Store(nil)
 		viper.Reset()
 	})
 
@@ -269,13 +269,13 @@ func TestValidateDoesNotWriteMissingAPIKeyWarningToStdout(t *testing.T) {
 		t.Fatalf("Validate() wrote to stdout: %q", string(output))
 	}
 
-	if !cfg.Providers[models.ProviderOpenAI].Disabled {
+	if !Get().Providers[models.ProviderOpenAI].Disabled {
 		t.Fatal("openai provider should be disabled when API key is missing")
 	}
 }
 
 func TestValidateRejectsInvalidGoalDuration(t *testing.T) {
-	cfg = &Config{
+	current.Store(&Config{
 		Goal: GoalConfig{
 			MaxIterations:   20,
 			MaxDuration:     "not-a-duration",
@@ -285,10 +285,10 @@ func TestValidateRejectsInvalidGoalDuration(t *testing.T) {
 		Agents:    make(map[AgentName]Agent),
 		LSP:       make(map[string]LSPConfig),
 		Providers: make(map[models.ModelProvider]Provider),
-	}
+	})
 	viper.Reset()
 	t.Cleanup(func() {
-		cfg = nil
+		current.Store(nil)
 		viper.Reset()
 	})
 
@@ -309,7 +309,7 @@ func TestOverrideAgentModelUpdatesMemoryOnly(t *testing.T) {
 		t.Fatalf("write config file: %v", err)
 	}
 
-	cfg = &Config{
+	current.Store(&Config{
 		WorkingDir: tmpDir,
 		Agents: map[AgentName]Agent{
 			AgentCoder: {
@@ -323,10 +323,10 @@ func TestOverrideAgentModelUpdatesMemoryOnly(t *testing.T) {
 			},
 		},
 		LSP: make(map[string]LSPConfig),
-	}
+	})
 	viper.Reset()
 	t.Cleanup(func() {
-		cfg = nil
+		current.Store(nil)
 		viper.Reset()
 	})
 
@@ -334,7 +334,7 @@ func TestOverrideAgentModelUpdatesMemoryOnly(t *testing.T) {
 		t.Fatalf("OverrideAgentModel() error = %v", err)
 	}
 
-	if got := cfg.Agents[AgentCoder].Model; got != models.AzureGPT41Mini {
+	if got := Get().Agents[AgentCoder].Model; got != models.AzureGPT41Mini {
 		t.Fatalf("coder model = %q, want %q", got, models.AzureGPT41Mini)
 	}
 
@@ -348,7 +348,7 @@ func TestOverrideAgentModelUpdatesMemoryOnly(t *testing.T) {
 }
 
 func TestOverrideAgentModelRejectsUnavailableProvider(t *testing.T) {
-	cfg = &Config{
+	current.Store(&Config{
 		Agents: map[AgentName]Agent{
 			AgentCoder: {
 				Model: models.AzureGPT41,
@@ -360,10 +360,10 @@ func TestOverrideAgentModelRejectsUnavailableProvider(t *testing.T) {
 			},
 		},
 		LSP: make(map[string]LSPConfig),
-	}
+	})
 	viper.Reset()
 	t.Cleanup(func() {
-		cfg = nil
+		current.Store(nil)
 		viper.Reset()
 	})
 
@@ -425,10 +425,10 @@ func TestEffectiveContextPathsKeepsPreferredProjectMemoryWhenAlreadyConfigured(t
 }
 
 func TestLoadSupportsLegacyGlobalConfigYAML(t *testing.T) {
-	cfg = nil
+	current.Store(nil)
 	viper.Reset()
 	t.Cleanup(func() {
-		cfg = nil
+		current.Store(nil)
 		viper.Reset()
 	})
 
@@ -475,10 +475,10 @@ agents:
 }
 
 func TestResolveConfigFilePathPrefersLegacyGlobalConfigYAML(t *testing.T) {
-	cfg = nil
+	current.Store(nil)
 	viper.Reset()
 	t.Cleanup(func() {
-		cfg = nil
+		current.Store(nil)
 		viper.Reset()
 	})
 
@@ -510,10 +510,10 @@ func TestResolveConfigFilePathPrefersLegacyGlobalConfigYAML(t *testing.T) {
 }
 
 func TestLoadSupportsLegacyConfigYAMLWithTOMLContent(t *testing.T) {
-	cfg = nil
+	current.Store(nil)
 	viper.Reset()
 	t.Cleanup(func() {
-		cfg = nil
+		current.Store(nil)
 		viper.Reset()
 	})
 
@@ -555,27 +555,27 @@ MaxTokens = 4096
 }
 
 func TestMigrateProvidersToAccounts(t *testing.T) {
-	t.Cleanup(func() { cfg = nil; viper.Reset() })
+	t.Cleanup(func() { current.Store(nil); viper.Reset() })
 
-	cfg = &Config{
+	current.Store(&Config{
 		Providers: map[models.ModelProvider]Provider{
 			models.ProviderAnthropic: {APIKey: "sk-ant-test"},
 			models.ProviderOpenAI:    {APIKey: "sk-openai-test", BaseURL: "https://api.openai.com"},
 		},
 		Agents: make(map[AgentName]Agent),
 		LSP:    make(map[string]LSPConfig),
-	}
+	})
 
-	migrateProvidersToAccounts(cfg)
+	migrateProvidersToAccounts(Get())
 
-	if len(cfg.ProviderAccounts) != 2 {
-		t.Fatalf("expected 2 accounts after migration, got %d", len(cfg.ProviderAccounts))
+	if len(Get().ProviderAccounts) != 2 {
+		t.Fatalf("expected 2 accounts after migration, got %d", len(Get().ProviderAccounts))
 	}
 
 	var anthAcc *ProviderAccount
-	for i := range cfg.ProviderAccounts {
-		if cfg.ProviderAccounts[i].ID == "anthropic" {
-			anthAcc = &cfg.ProviderAccounts[i]
+	for i := range Get().ProviderAccounts {
+		if Get().ProviderAccounts[i].ID == "anthropic" {
+			anthAcc = &Get().ProviderAccounts[i]
 		}
 	}
 	if anthAcc == nil {
@@ -590,9 +590,9 @@ func TestMigrateProvidersToAccounts(t *testing.T) {
 }
 
 func TestMigrateProvidersToAccountsSkipsIfAlreadyMigrated(t *testing.T) {
-	t.Cleanup(func() { cfg = nil; viper.Reset() })
+	t.Cleanup(func() { current.Store(nil); viper.Reset() })
 
-	cfg = &Config{
+	current.Store(&Config{
 		Providers: map[models.ModelProvider]Provider{
 			models.ProviderAnthropic: {APIKey: "sk-old"},
 		},
@@ -601,29 +601,29 @@ func TestMigrateProvidersToAccountsSkipsIfAlreadyMigrated(t *testing.T) {
 		},
 		Agents: make(map[AgentName]Agent),
 		LSP:    make(map[string]LSPConfig),
-	}
+	})
 
-	migrateProvidersToAccounts(cfg)
+	migrateProvidersToAccounts(Get())
 
-	if len(cfg.ProviderAccounts) != 1 {
-		t.Fatalf("expected 1 account (no migration), got %d", len(cfg.ProviderAccounts))
+	if len(Get().ProviderAccounts) != 1 {
+		t.Fatalf("expected 1 account (no migration), got %d", len(Get().ProviderAccounts))
 	}
-	if cfg.ProviderAccounts[0].APIKey != "sk-new" {
+	if Get().ProviderAccounts[0].APIKey != "sk-new" {
 		t.Fatal("migration incorrectly overwrote existing ProviderAccounts")
 	}
 }
 
 func TestGetProviderAccountCRUD(t *testing.T) {
-	t.Cleanup(func() { cfg = nil; viper.Reset() })
+	t.Cleanup(func() { current.Store(nil); viper.Reset() })
 
-	cfg = &Config{
+	current.Store(&Config{
 		ProviderAccounts: []ProviderAccount{},
 		Agents:           make(map[AgentName]Agent),
 		LSP:              make(map[string]LSPConfig),
-	}
+	})
 
 	// Directly add to bypass disk writes in tests
-	cfg.ProviderAccounts = append(cfg.ProviderAccounts, ProviderAccount{
+	Get().ProviderAccounts = append(Get().ProviderAccounts, ProviderAccount{
 		ID:          "test-anthropic",
 		DisplayName: "Test Anthropic",
 		Type:        models.ProviderAnthropic,
@@ -655,7 +655,7 @@ func TestGetProviderAccountCRUD(t *testing.T) {
 }
 
 func configTestSetGlobalConfig(c *Config) {
-	cfg = c
+	current.Store(c)
 }
 
 func TestProviderOpenAICompatibleExists(t *testing.T) {
@@ -674,22 +674,22 @@ func TestLLMCacheConfigDefault(t *testing.T) {
 }
 
 func TestUpdateLLMCache(t *testing.T) {
-	oldCfg := cfg
-	defer func() { cfg = oldCfg }()
+	oldCfg := Get()
+	defer func() { current.Store(oldCfg) }()
 
-	cfg = &Config{
+	current.Store(&Config{
 		LLMCache: LLMCacheConfig{Enabled: true},
-	}
+	})
 
 	// Test disabling
-	cfg.LLMCache.Enabled = false
-	if cfg.LLMCache.Enabled {
+	Get().LLMCache.Enabled = false
+	if Get().LLMCache.Enabled {
 		t.Error("expected Enabled to be false after setting to false")
 	}
 
 	// Test enabling
-	cfg.LLMCache.Enabled = true
-	if !cfg.LLMCache.Enabled {
+	Get().LLMCache.Enabled = true
+	if !Get().LLMCache.Enabled {
 		t.Error("expected Enabled to be true after setting to true")
 	}
 }
@@ -697,8 +697,8 @@ func TestUpdateLLMCache(t *testing.T) {
 // TestChatSidebarEnabled verifies the accessor returns false only for "off" and
 // true for "auto", empty string, or unknown values.
 func TestChatSidebarEnabled(t *testing.T) {
-	oldCfg := cfg
-	defer func() { cfg = oldCfg }()
+	oldCfg := Get()
+	defer func() { current.Store(oldCfg) }()
 
 	tests := []struct {
 		name     string
@@ -715,7 +715,7 @@ func TestChatSidebarEnabled(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg = &Config{TUI: TUIConfig{ChatSidebar: tc.sidebar}}
+			current.Store(&Config{TUI: TUIConfig{ChatSidebar: tc.sidebar}})
 			if got := ChatSidebarEnabled(); got != tc.wantTrue {
 				t.Fatalf("ChatSidebarEnabled() = %v, want %v (ChatSidebar=%q)", got, tc.wantTrue, tc.sidebar)
 			}
@@ -726,10 +726,10 @@ func TestChatSidebarEnabled(t *testing.T) {
 // TestChatSidebarEnabledNilConfig verifies the function returns true (enabled)
 // when the config singleton has not been loaded.
 func TestChatSidebarEnabledNilConfig(t *testing.T) {
-	oldCfg := cfg
-	defer func() { cfg = oldCfg }()
+	oldCfg := Get()
+	defer func() { current.Store(oldCfg) }()
 
-	cfg = nil
+	current.Store(nil)
 	if !ChatSidebarEnabled() {
 		t.Fatal("ChatSidebarEnabled() = false, want true when config is nil")
 	}
@@ -738,17 +738,17 @@ func TestChatSidebarEnabledNilConfig(t *testing.T) {
 // TestChatSidebarMinWidthDefault verifies the resolver falls back to 120 when
 // the config value is 0 or the config is nil.
 func TestChatSidebarMinWidthDefault(t *testing.T) {
-	oldCfg := cfg
-	defer func() { cfg = oldCfg }()
+	oldCfg := Get()
+	defer func() { current.Store(oldCfg) }()
 
 	// Unset (zero) value must resolve to default.
-	cfg = &Config{TUI: TUIConfig{ChatSidebarMinWidth: 0}}
+	current.Store(&Config{TUI: TUIConfig{ChatSidebarMinWidth: 0}})
 	if got := ChatSidebarMinWidth(); got != defaultChatSidebarMinWidth {
 		t.Fatalf("ChatSidebarMinWidth() = %d, want %d (zero value)", got, defaultChatSidebarMinWidth)
 	}
 
 	// Nil config must also resolve to default.
-	cfg = nil
+	current.Store(nil)
 	if got := ChatSidebarMinWidth(); got != defaultChatSidebarMinWidth {
 		t.Fatalf("ChatSidebarMinWidth() = %d, want %d (nil config)", got, defaultChatSidebarMinWidth)
 	}
@@ -757,10 +757,10 @@ func TestChatSidebarMinWidthDefault(t *testing.T) {
 // TestChatSidebarMinWidthExplicit verifies the resolver returns the configured
 // value when it is a positive integer.
 func TestChatSidebarMinWidthExplicit(t *testing.T) {
-	oldCfg := cfg
-	defer func() { cfg = oldCfg }()
+	oldCfg := Get()
+	defer func() { current.Store(oldCfg) }()
 
-	cfg = &Config{TUI: TUIConfig{ChatSidebarMinWidth: 160}}
+	current.Store(&Config{TUI: TUIConfig{ChatSidebarMinWidth: 160}})
 	if got := ChatSidebarMinWidth(); got != 160 {
 		t.Fatalf("ChatSidebarMinWidth() = %d, want 160", got)
 	}
@@ -773,21 +773,21 @@ func TestChatSidebarMinWidthExplicit(t *testing.T) {
 // must NOT abort in that state (which made Pando fail to start): it degrades by
 // disabling the evaluator in memory until a model becomes available.
 func TestValidateDisablesEvaluatorWithoutModel(t *testing.T) {
-	cfg = &Config{
+	current.Store(&Config{
 		Providers: make(map[models.ModelProvider]Provider),
 		Agents:    make(map[AgentName]Agent),
 		LSP:       make(map[string]LSPConfig),
 		Evaluator: EvaluatorConfig{Enabled: true},
-	}
+	})
 	t.Cleanup(func() {
-		cfg = nil
+		current.Store(nil)
 		viper.Reset()
 	})
 
 	if err := Validate(); err != nil {
 		t.Fatalf("Validate() must not error when evaluator has no model, got: %v", err)
 	}
-	if cfg.Evaluator.Enabled {
+	if Get().Evaluator.Enabled {
 		t.Fatal("evaluator should be disabled at runtime when no model is available")
 	}
 }
@@ -804,7 +804,7 @@ func TestValidateAgentWithoutProviderDoesNotError(t *testing.T) {
 		t.Setenv(k, "")
 	}
 
-	cfg = &Config{
+	current.Store(&Config{
 		Providers: map[models.ModelProvider]Provider{
 			models.ProviderAnthropic: {APIKey: "", Disabled: true},
 		},
@@ -812,9 +812,9 @@ func TestValidateAgentWithoutProviderDoesNotError(t *testing.T) {
 			AgentCoder: {Model: models.Claude4Sonnet},
 		},
 		LSP: make(map[string]LSPConfig),
-	}
+	})
 	t.Cleanup(func() {
-		cfg = nil
+		current.Store(nil)
 		viper.Reset()
 	})
 
@@ -852,10 +852,10 @@ func TestValidateAgentWithoutProviderDoesNotError(t *testing.T) {
 // by an executable check rather than only a KB note.
 func TestPartialInternalToolsTablePreservesDesktopDefaults(t *testing.T) {
 	isolateGlobalConfig(t)
-	cfg = nil
+	current.Store(nil)
 	viper.Reset()
 	t.Cleanup(func() {
-		cfg = nil
+		current.Store(nil)
 		viper.Reset()
 	})
 
@@ -903,10 +903,10 @@ func TestPartialInternalToolsTablePreservesDesktopDefaults(t *testing.T) {
 // accidentally make DesktopAllowPhysicalInput un-overridable.
 func TestPartialInternalToolsTableExplicitFalseOverridesDefault(t *testing.T) {
 	isolateGlobalConfig(t)
-	cfg = nil
+	current.Store(nil)
 	viper.Reset()
 	t.Cleanup(func() {
-		cfg = nil
+		current.Store(nil)
 		viper.Reset()
 	})
 
@@ -940,10 +940,10 @@ func TestPartialInternalToolsTableExplicitFalseOverridesDefault(t *testing.T) {
 // version, in either the one-level or two-level nesting shape.
 func TestPartialMesnadaDelegationTablePreservesDefaults(t *testing.T) {
 	isolateGlobalConfig(t)
-	cfg = nil
+	current.Store(nil)
 	viper.Reset()
 	t.Cleanup(func() {
-		cfg = nil
+		current.Store(nil)
 		viper.Reset()
 	})
 

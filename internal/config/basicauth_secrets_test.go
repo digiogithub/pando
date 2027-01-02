@@ -34,7 +34,7 @@ func TestBasicAuthPasswordsRoundTripThroughAge(t *testing.T) {
 		},
 	}
 
-	encrypted, err := encryptSensitiveConfigFields(original)
+	encrypted, err := encryptSensitiveConfigFields(Get(), original)
 	if err != nil {
 		t.Fatalf("encryptSensitiveConfigFields() error = %v", err)
 	}
@@ -52,7 +52,7 @@ func TestBasicAuthPasswordsRoundTripThroughAge(t *testing.T) {
 		t.Fatal("encryptSensitiveConfigFields mutated the source config")
 	}
 
-	if err := decryptSensitiveConfigFields(encrypted); err != nil {
+	if err := decryptSensitiveConfigFields(Get(), encrypted); err != nil {
 		t.Fatalf("decryptSensitiveConfigFields() error = %v", err)
 	}
 	if got := encrypted.Server.BasicAuth.Users[0].Password; got != "s3cr3t" {
@@ -81,8 +81,8 @@ func TestUpdateServerPersistsBasicAuthUsers(t *testing.T) {
 		t.Fatalf("write config file: %v", err)
 	}
 
-	cfg = &Config{WorkingDir: workingDir}
-	t.Cleanup(func() { cfg = nil })
+	current.Store(&Config{WorkingDir: workingDir})
+	t.Cleanup(func() { current.Store(nil) })
 
 	err := UpdateServer(APIServerConfig{
 		Enabled: true,
@@ -115,7 +115,7 @@ func TestUpdateServerPersistsBasicAuthUsers(t *testing.T) {
 	if len(reloaded.Server.BasicAuth.Users) != 1 || !reloaded.Server.BasicAuth.Enabled {
 		t.Fatalf("basic auth block did not survive the round-trip: %+v", reloaded.Server.BasicAuth)
 	}
-	if err := decryptSensitiveConfigFields(&reloaded); err != nil {
+	if err := decryptSensitiveConfigFields(Get(), &reloaded); err != nil {
 		t.Fatalf("decryptSensitiveConfigFields() error = %v", err)
 	}
 	if got := reloaded.Server.BasicAuth.Users[0].Password; got != "s3cr3t" {

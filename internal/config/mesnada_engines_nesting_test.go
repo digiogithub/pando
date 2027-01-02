@@ -23,25 +23,25 @@ func TestNormalizeMesnadaDisabledEngines(t *testing.T) {
 func TestDisabledEnginesNormalizedOnLoad(t *testing.T) {
 	loadTempConfig(t, "[Mesnada.Orchestrator]\nDisabledEngines = ['pando', 'Claude', 'copilot', 'claude']\n")
 	want := []string{"claude", "copilot"}
-	if got := cfg.Mesnada.Orchestrator.DisabledEngines; !reflect.DeepEqual(got, want) {
+	if got := Get().Mesnada.Orchestrator.DisabledEngines; !reflect.DeepEqual(got, want) {
 		t.Fatalf("DisabledEngines = %v, want %v", got, want)
 	}
 
 	loadTempConfig(t, "[Mesnada]\nEnabled = true\n")
-	if got := cfg.Mesnada.Orchestrator.DisabledEngines; len(got) != 0 {
+	if got := Get().Mesnada.Orchestrator.DisabledEngines; len(got) != 0 {
 		t.Fatalf("default DisabledEngines = %v, want empty", got)
 	}
 }
 
 func TestUpdateMesnadaOrchestratorNormalizesDisabledEngines(t *testing.T) {
 	configPath := loadTempConfig(t, "[Mesnada]\nEnabled = true\n")
-	orch := cfg.Mesnada.Orchestrator
+	orch := Get().Mesnada.Orchestrator
 	orch.DisabledEngines = []string{"warm-acp", "gemini", "claude-code"}
 	if err := UpdateMesnadaOrchestrator(orch); err != nil {
 		t.Fatalf("UpdateMesnadaOrchestrator: %v", err)
 	}
 	want := []string{"claude", "gemini"}
-	if got := cfg.Mesnada.Orchestrator.DisabledEngines; !reflect.DeepEqual(got, want) {
+	if got := Get().Mesnada.Orchestrator.DisabledEngines; !reflect.DeepEqual(got, want) {
 		t.Fatalf("in-memory DisabledEngines = %v, want %v", got, want)
 	}
 	data, err := os.ReadFile(configPath)
@@ -58,7 +58,7 @@ func TestUpdateMesnadaOrchestratorNormalizesDisabledEngines(t *testing.T) {
 // table), and an explicit false survives load and a save round trip.
 func TestAllowNestedSubagentsDefaultAndPersistence(t *testing.T) {
 	loadTempConfig(t, "[Mesnada]\nEnabled = true\n")
-	d := cfg.Mesnada.Delegation
+	d := Get().Mesnada.Delegation
 	if !d.NestedSubagentsAllowed() {
 		t.Fatal("unset allowNestedSubagents must read as true")
 	}
@@ -67,7 +67,7 @@ func TestAllowNestedSubagentsDefaultAndPersistence(t *testing.T) {
 	}
 
 	loadTempConfig(t, "[Mesnada.Delegation]\nMaxDepth = 5\nAllowNestedSubagents = false\n")
-	d = cfg.Mesnada.Delegation
+	d = Get().Mesnada.Delegation
 	if d.NestedSubagentsAllowed() {
 		t.Fatal("explicit allowNestedSubagents=false was lost on load")
 	}
@@ -77,13 +77,13 @@ func TestAllowNestedSubagentsDefaultAndPersistence(t *testing.T) {
 
 	configPath := loadTempConfig(t, "[Mesnada]\nEnabled = true\n")
 	off := false
-	d = cfg.Mesnada.Delegation
+	d = Get().Mesnada.Delegation
 	d.AllowNestedSubagents = &off
 	if err := UpdateMesnadaDelegation(d); err != nil {
 		t.Fatalf("UpdateMesnadaDelegation: %v", err)
 	}
 	viperReload(t, configPath)
-	if cfg.Mesnada.Delegation.NestedSubagentsAllowed() {
+	if Get().Mesnada.Delegation.NestedSubagentsAllowed() {
 		t.Fatal("allowNestedSubagents=false did not survive a save + reload")
 	}
 }

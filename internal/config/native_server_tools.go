@@ -103,6 +103,7 @@ func (n NativeServerTools) isZero() bool {
 // (Config.NativeServerTools). An all-default value removes the block. Per-agent
 // blocks are left alone.
 func UpdateNativeServerTools(n NativeServerTools) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -116,7 +117,7 @@ func UpdateNativeServerTools(n NativeServerTools) error {
 	}
 	old := cfg.NativeServerTools
 	cfg.NativeServerTools = next
-	if err := updateCfgFile(func(c *Config) {
+	if err := updateCfgFile(cfg, func(c *Config) {
 		c.NativeServerTools = next
 	}); err != nil {
 		cfg.NativeServerTools = old

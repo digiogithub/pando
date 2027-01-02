@@ -44,15 +44,17 @@ func IsLocalRuntimeType(p models.ModelProvider) bool {
 // list authoritative. Under such an overlay no local runtime is used, whether
 // it was declared by the file, the environment, or found on the device.
 func LocalRuntimesOwnedByOverlay() bool {
-	return isAuthoritativePath("providers") || isAuthoritativePath("providerAccounts")
+	return localRuntimesOwnedByOverlay(nil)
+}
+
+func localRuntimesOwnedByOverlay(cfg *Config) bool {
+	return isAuthoritativePath(cfg, "providers") || isAuthoritativePath(cfg, "providerAccounts")
 }
 
 // isAuthoritativePath reports whether the last overlay load declared exactly
 // path authoritative. Keys compare without case, as the loader does.
-func isAuthoritativePath(path string) bool {
-	overlayMu.RLock()
-	defer overlayMu.RUnlock()
-	for _, sub := range authoritative {
+func isAuthoritativePath(cfg *Config, path string) bool {
+	for _, sub := range overlayFor(cfg).authoritative {
 		if strings.EqualFold(sub.Path, path) {
 			return true
 		}

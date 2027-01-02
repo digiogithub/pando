@@ -146,6 +146,7 @@ func GlobalSandboxConfig() SandboxConfig {
 // an edit from this view, rather than from Get().Sandbox, keeps the
 // project-local tightening out of the global file.
 func SandboxSettingsView() SandboxConfig {
+	cfg := Get()
 	view := GlobalSandboxConfig()
 	if cfg != nil {
 		view = keepLockedSandboxFields(view, cfg.Sandbox)

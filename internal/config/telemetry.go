@@ -65,7 +65,7 @@ const (
 //     user toggles or regenerates telemetry from Settings.
 //   - MinLevel: lowercased/trimmed; an unrecognized value is defaulted to
 //     "info" with a warning instead of failing.
-func normalizeTelemetryDefaults() {
+func normalizeTelemetryDefaults(cfg *Config) {
 	t := cfg.Telemetry
 
 	if t.DebugID != "" {
@@ -139,6 +139,7 @@ func validateTelemetryConfig(t TelemetryConfig) error {
 // and copy-to-clipboard ("1234-5678-9012-3456"), or "" when none has been
 // generated yet (telemetry was never enabled).
 func TelemetryDebugIDDisplay() string {
+	cfg := Get()
 	if cfg == nil {
 		return ""
 	}
@@ -153,6 +154,7 @@ func TelemetryDebugIDDisplay() string {
 // debug id in effect after the call (unchanged on a failed update, alongside
 // the error).
 func UpdateTelemetry(enabled bool) (string, error) {
+	cfg := Get()
 	if cfg == nil {
 		return "", fmt.Errorf("config not loaded")
 	}
@@ -197,6 +199,7 @@ func UpdateTelemetry(enabled bool) (string, error) {
 // whether telemetry is currently enabled (a user may want a fresh id ready
 // before re-enabling).
 func RegenerateTelemetryID() (string, error) {
+	cfg := Get()
 	if cfg == nil {
 		return "", fmt.Errorf("config not loaded")
 	}
@@ -236,6 +239,7 @@ func RegenerateTelemetryID() (string, error) {
 // to the GLOBAL config file. level is validated against the same allowed set
 // as Validate() (case-insensitive; surrounding whitespace is trimmed).
 func UpdateTelemetryMinLevel(level string) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}

@@ -160,12 +160,12 @@ func readProjectSettings(file string) (map[string]any, error) {
 
 // filterProjectSettings returns the settings of file that apply, and records
 // what was left out.
-func filterProjectSettings(file string, all map[string]any) map[string]any {
+func filterProjectSettings(cfg *Config, file string, all map[string]any) map[string]any {
 	open, restricted := splitProjectSettings(all)
-	if len(restricted) == 0 || projectTrusted(file, restricted) {
+	if len(restricted) == 0 || projectTrusted(cfg, file, restricted) {
 		return all
 	}
-	addUntrusted(file, restricted, settingsHash(file, restricted))
+	addUntrusted(file, restricted, settingsHash(cfg, file, restricted))
 	return open
 }
 
@@ -319,7 +319,7 @@ func trustKey(file string) string {
 // settingsHash identifies the settings of path and the content of every file
 // they name, so that a changed script is asked about again. What those files
 // load in turn is not covered, nor a file named inside a longer command.
-func settingsHash(path string, restricted map[string]any) string {
+func settingsHash(cfg *Config, path string, restricted map[string]any) string {
 	data, err := json.Marshal(restricted) // map keys come out sorted
 	if err != nil {
 		return ""
@@ -403,11 +403,11 @@ func contentHash(content map[string]any) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func projectTrusted(file string, restricted map[string]any) bool {
+func projectTrusted(cfg *Config, file string, restricted map[string]any) bool {
 	if home, err := os.UserHomeDir(); err == nil && sameDirectory(filepath.Dir(file), home) {
 		return true // the user's own config, found by the search in parent folders
 	}
-	return trusted(file, settingsHash(file, restricted))
+	return trusted(file, settingsHash(cfg, file, restricted))
 }
 
 func trusted(path, hash string) bool {
@@ -420,7 +420,7 @@ func trusted(path, hash string) bool {
 
 // trustKnownProjects runs once, when there is no trust file yet: the projects the
 // user registered before this existed keep working.
-func trustKnownProjects() {
+func trustKnownProjects(cfg *Config) {
 	path := trustFilePath()
 	if path == "" {
 		return
@@ -438,7 +438,7 @@ func trustKnownProjects() {
 		}
 		if all, err := readProjectSettings(file); err == nil {
 			if _, restricted := splitProjectSettings(all); len(restricted) > 0 {
-				known[trustKey(file)] = settingsHash(file, restricted)
+				known[trustKey(file)] = settingsHash(cfg, file, restricted)
 				files = append(files, file)
 			}
 		}
@@ -528,13 +528,13 @@ func changeTrusted(change func(map[string]string)) error {
 	return os.Rename(tmp.Name(), path)
 }
 
-// KeepProjectTrust runs write, which is Pando saving what the user chose, and
+// keepProjectTrust runs write, which is Pando saving what the user chose, and
 // trusts the result unless file already had settings that are not trusted.
-func KeepProjectTrust(file string, write func() error) error {
+func keepProjectTrust(cfg *Config, file string, write func() error) error {
 	clean := true
 	if all, err := readProjectSettings(file); err == nil {
 		_, restricted := splitProjectSettings(all)
-		clean = len(restricted) == 0 || projectTrusted(file, restricted)
+		clean = len(restricted) == 0 || projectTrusted(cfg, file, restricted)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		clean = false
 	}
@@ -545,11 +545,16 @@ func KeepProjectTrust(file string, write func() error) error {
 		all, err := readProjectSettings(file)
 		if err == nil {
 			_, restricted := splitProjectSettings(all)
-			err = Trust([]UntrustedFile{{Path: file, Hash: settingsHash(file, restricted)}})
+			err = Trust([]UntrustedFile{{Path: file, Hash: settingsHash(cfg, file, restricted)}})
 		}
 		if err != nil {
 			logging.Warn("Cannot record the trust in the project config", "file", file, "error", err)
 		}
 	}
 	return nil
+}
+
+// KeepProjectTrust writes a file with the keys of the configuration in effect.
+func KeepProjectTrust(file string, write func() error) error {
+	return keepProjectTrust(Get(), file, write)
 }

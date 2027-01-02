@@ -48,9 +48,9 @@ func TestLoadWiresTeeHandlerAcrossReload(t *testing.T) {
 	tmpDir := t.TempDir()
 
 	viper.Reset()
-	cfg = nil
+	current.Store(nil)
 	t.Cleanup(func() {
-		cfg = nil
+		current.Store(nil)
 		viper.Reset()
 		logging.SetRemoteSink(nil)
 	})
@@ -74,7 +74,7 @@ func TestLoadWiresTeeHandlerAcrossReload(t *testing.T) {
 	// (e.g. "config file not found, creating new one"), so only the delta
 	// caused by the explicit message below is asserted, not an absolute
 	// count.
-	cfg = nil
+	current.Store(nil)
 	viper.Reset()
 	if _, err := Load(tmpDir, false); err != nil {
 		t.Fatalf("second Load (reload): %v", err)

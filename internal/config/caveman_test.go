@@ -54,9 +54,9 @@ func withCavemanConfigFile(t *testing.T, body string) (dir, file string) {
 		t.Fatalf("write config file: %v", err)
 	}
 
-	prev := cfg
-	cfg = &Config{WorkingDir: dir, Debug: true}
-	t.Cleanup(func() { cfg = prev })
+	prev := Get()
+	current.Store(&Config{WorkingDir: dir, Debug: true})
+	t.Cleanup(func() { current.Store(prev) })
 	return dir, file
 }
 
@@ -91,7 +91,7 @@ func TestUpdateCavemanPersistsToTOML(t *testing.T) {
 
 func TestUpdateCavemanRejectsInvalidMode(t *testing.T) {
 	_, file := withCavemanConfigFile(t, "Debug = true\n")
-	cfg.Caveman = CavemanConfig{DefaultMode: "lite"}
+	Get().Caveman = CavemanConfig{DefaultMode: "lite"}
 
 	err := UpdateCaveman(CavemanConfig{DefaultMode: "shouty"})
 	if err == nil {
@@ -109,7 +109,7 @@ func TestUpdateCavemanRejectsInvalidMode(t *testing.T) {
 
 func TestUpdateCavemanOffClearsTheDefault(t *testing.T) {
 	withCavemanConfigFile(t, "Debug = true\n")
-	cfg.Caveman = CavemanConfig{DefaultMode: "full"}
+	Get().Caveman = CavemanConfig{DefaultMode: "full"}
 
 	if err := UpdateCaveman(CavemanConfig{DefaultMode: "off"}); err != nil {
 		t.Fatalf("UpdateCaveman(off): %v", err)
@@ -123,7 +123,7 @@ func TestUpdateCavemanRollsBackOnWriteFailure(t *testing.T) {
 	// An unparseable config file makes the persistence step fail; the in-memory
 	// config must not keep a value that never reached disk.
 	withCavemanConfigFile(t, "this is = = not toml\n")
-	cfg.Caveman = CavemanConfig{DefaultMode: "lite"}
+	Get().Caveman = CavemanConfig{DefaultMode: "lite"}
 
 	if err := UpdateCaveman(CavemanConfig{DefaultMode: "ultra"}); err == nil {
 		t.Fatal("expected a persistence error")

@@ -20,8 +20,8 @@ func loadTempConfig(t *testing.T, body string) string {
 		t.Fatalf("write config: %v", err)
 	}
 	viper.Reset()
-	cfg = nil
-	t.Cleanup(func() { cfg = nil; viper.Reset() })
+	current.Store(nil)
+	t.Cleanup(func() { current.Store(nil); viper.Reset() })
 	if _, err := Load(tmpDir, false); err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -47,18 +47,18 @@ func TestUpdateMesnadaDelegationPersist(t *testing.T) {
 		t.Fatalf("UpdateMesnadaDelegation: %v", err)
 	}
 
-	if cfg.Mesnada.Delegation != newCfg {
-		t.Fatalf("in-memory delegation = %+v, want %+v", cfg.Mesnada.Delegation, newCfg)
+	if Get().Mesnada.Delegation != newCfg {
+		t.Fatalf("in-memory delegation = %+v, want %+v", Get().Mesnada.Delegation, newCfg)
 	}
 
 	// Reload from disk and confirm persistence.
 	viper.Reset()
-	cfg = nil
+	current.Store(nil)
 	if _, err := Load(filepath.Dir(configPath), false); err != nil {
 		t.Fatalf("reload: %v", err)
 	}
-	if cfg.Mesnada.Delegation.MaxResurrections != 7 || !cfg.Mesnada.Delegation.Enabled || cfg.Mesnada.Delegation.ResurrectionTimeout != "15m" {
-		t.Fatalf("persisted delegation not reloaded: %+v", cfg.Mesnada.Delegation)
+	if Get().Mesnada.Delegation.MaxResurrections != 7 || !Get().Mesnada.Delegation.Enabled || Get().Mesnada.Delegation.ResurrectionTimeout != "15m" {
+		t.Fatalf("persisted delegation not reloaded: %+v", Get().Mesnada.Delegation)
 	}
 }
 
@@ -67,7 +67,7 @@ func TestUpdateMesnadaDelegationPersist(t *testing.T) {
 func TestUpdateMesnadaDelegationRollback(t *testing.T) {
 	configPath := loadTempConfig(t, "[Mesnada.Delegation]\nMaxDepth = 3\n")
 
-	before := cfg.Mesnada.Delegation
+	before := Get().Mesnada.Delegation
 
 	// Corrupt the on-disk config so updateCfgFile's parse step fails, forcing the
 	// rollback path without writing anything.
@@ -79,8 +79,8 @@ func TestUpdateMesnadaDelegationRollback(t *testing.T) {
 	if err == nil {
 		t.Fatalf("expected error from corrupted config, got nil")
 	}
-	if cfg.Mesnada.Delegation != before {
-		t.Fatalf("delegation not rolled back: got %+v, want %+v", cfg.Mesnada.Delegation, before)
+	if Get().Mesnada.Delegation != before {
+		t.Fatalf("delegation not rolled back: got %+v, want %+v", Get().Mesnada.Delegation, before)
 	}
 }
 
@@ -89,7 +89,7 @@ func TestUpdateMesnadaDelegationRollback(t *testing.T) {
 func TestMesnadaDelegationDefaults(t *testing.T) {
 	loadTempConfig(t, "[Mesnada]\nEnabled = true\n")
 
-	d := cfg.Mesnada.Delegation
+	d := Get().Mesnada.Delegation
 	if d.Enabled {
 		t.Errorf("delegation enabled by default, want false")
 	}
@@ -112,7 +112,7 @@ func TestMesnadaDelegationDefaults(t *testing.T) {
 func TestMesnadaDelegationUserValuesWin(t *testing.T) {
 	loadTempConfig(t, "[Mesnada.Delegation]\nEnabled = true\nMaxDepth = 11\nResurrectionTimeout = \"30m\"\n")
 
-	d := cfg.Mesnada.Delegation
+	d := Get().Mesnada.Delegation
 	if !d.Enabled {
 		t.Errorf("user Enabled=true lost")
 	}
@@ -132,7 +132,7 @@ func TestMesnadaDelegationUserValuesWin(t *testing.T) {
 func TestMesnadaDelegationWarmDefaultsUnderShadowing(t *testing.T) {
 	loadTempConfig(t, "[Mesnada]\nEnabled = true\n")
 
-	d := cfg.Mesnada.Delegation
+	d := Get().Mesnada.Delegation
 	if d.ReuseWarmInstances {
 		t.Errorf("ReuseWarmInstances = true, want false (default OFF)")
 	}
@@ -150,7 +150,7 @@ func TestMesnadaDelegationWarmDefaultsUnderShadowing(t *testing.T) {
 func TestMesnadaDelegationAutoStartFalseWins(t *testing.T) {
 	loadTempConfig(t, "[Mesnada.Delegation]\nReuseWarmInstances = true\nAutoStartWarmInstance = false\n")
 
-	d := cfg.Mesnada.Delegation
+	d := Get().Mesnada.Delegation
 	if !d.ReuseWarmInstances {
 		t.Errorf("ReuseWarmInstances user value true lost")
 	}
@@ -174,7 +174,7 @@ func TestMesnadaDelegationAutoStartFalseWins(t *testing.T) {
 func TestMesnadaBreakerAndGateDefaultsUnderShadowing(t *testing.T) {
 	loadTempConfig(t, "[Mesnada]\nEnabled = true\n")
 
-	d := cfg.Mesnada.Delegation
+	d := Get().Mesnada.Delegation
 	if d.ConclusionGateDisabled {
 		t.Error("ConclusionGateDisabled = true, want false (gate active by default)")
 	}
@@ -197,7 +197,7 @@ func TestMesnadaBreakerAndGateDefaultsUnderShadowing(t *testing.T) {
 func TestMesnadaBreakerUserValuesWin(t *testing.T) {
 	loadTempConfig(t, "[Mesnada.Delegation]\nBreakerDisabled = true\nConclusionGateDisabled = true\nMaxTaskRetries = 9\nRateLimitCooldown = '90s'\n")
 
-	d := cfg.Mesnada.Delegation
+	d := Get().Mesnada.Delegation
 	if !d.BreakerDisabled || !d.ConclusionGateDisabled {
 		t.Error("explicit disable flags were lost")
 	}
@@ -234,21 +234,21 @@ func TestParseEnvBool(t *testing.T) {
 func TestMesnadaEventLogAndDispatcherDefaultsUnderShadowing(t *testing.T) {
 	loadTempConfig(t, "[Mesnada]\nEnabled = true\n")
 
-	if cfg.Mesnada.Delegation.EventLogDisabled {
+	if Get().Mesnada.Delegation.EventLogDisabled {
 		t.Error("EventLogDisabled must default to false (log ACTIVE)")
 	}
-	if got := cfg.Mesnada.Delegation.EventLogMaxEntries; got != defaultDelegationEventLogMaxEntries {
+	if got := Get().Mesnada.Delegation.EventLogMaxEntries; got != defaultDelegationEventLogMaxEntries {
 		t.Errorf("EventLogMaxEntries = %d, want %d", got, defaultDelegationEventLogMaxEntries)
 	}
 	// Blackboard GC bounds must survive shadowing so a 0 does not disable GC.
-	if got := cfg.Mesnada.Delegation.BlackboardMaxEntriesPerSwarm; got != defaultDelegationBlackboardMaxEntries {
+	if got := Get().Mesnada.Delegation.BlackboardMaxEntriesPerSwarm; got != defaultDelegationBlackboardMaxEntries {
 		t.Errorf("BlackboardMaxEntriesPerSwarm = %d, want %d", got, defaultDelegationBlackboardMaxEntries)
 	}
-	if got := cfg.Mesnada.Delegation.BlackboardTTL; got != defaultDelegationBlackboardTTL {
+	if got := Get().Mesnada.Delegation.BlackboardTTL; got != defaultDelegationBlackboardTTL {
 		t.Errorf("BlackboardTTL = %q, want %q", got, defaultDelegationBlackboardTTL)
 	}
 
-	o := cfg.Mesnada.Orchestrator
+	o := Get().Mesnada.Orchestrator
 	if o.MaxParallel != defaultOrchestratorMaxParallel {
 		t.Errorf("MaxParallel = %d, want %d — a shadowed 0 would silently mean unlimited", o.MaxParallel, defaultOrchestratorMaxParallel)
 	}
@@ -269,7 +269,7 @@ func TestMesnadaEventLogAndDispatcherDefaultsUnderShadowing(t *testing.T) {
 func TestMesnadaDispatcherUserValuesWin(t *testing.T) {
 	loadTempConfig(t, "[Mesnada.Orchestrator]\nMaxParallel = 12\nMaxPerEngine = 3\nClaimTTL = '30s'\n")
 
-	o := cfg.Mesnada.Orchestrator
+	o := Get().Mesnada.Orchestrator
 	if o.MaxParallel != 12 || o.MaxPerEngine != 3 || o.ClaimTTL != "30s" {
 		t.Fatalf("user dispatcher values were lost: %+v", o)
 	}

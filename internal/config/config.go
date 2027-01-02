@@ -14,6 +14,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -1635,6 +1637,9 @@ type AnthropicContextManagementConfig struct {
 
 // Config is the main configuration structure for the application.
 type Config struct {
+	// loading is set while Load builds this value and nil once it is in effect.
+	loading *loadState
+
 	Data       Data                 `json:"data"`
 	WorkingDir string               `json:"wd,omitempty"`
 	AgeKeys    string               `json:"ageKeys,omitempty" toml:"AgeKeys"`
@@ -2642,7 +2647,18 @@ func EffectiveContextPaths(workDir string, configured []string) []string {
 }
 
 // Global configuration instance
-var cfg *Config
+// current is the configuration in effect. It is replaced as a whole when a load
+// succeeds, so a reader sees all of the previous one or all of the new one.
+// Load builds the next one in a value of its own and passes it on explicitly:
+// a function that takes a cfg parameter may be given one that is not finished.
+var current atomic.Pointer[Config]
+
+// loadMu lets one load run at a time; viper's state is shared by all of them.
+var loadMu sync.Mutex
+
+// globalConfigFile is the global file of the last load that read one.
+var globalConfigFile atomic.Pointer[string]
+
 var ageKeysOverride string
 
 // slogLevel is the live level threshold for the default slog handlers Load
@@ -2667,15 +2683,54 @@ func AgeKeysOverride() string {
 // If logFile is provided, all logs are written to the specified file.
 // It returns an error if configuration loading fails.
 func Load(workingDir string, debug bool, logFile ...string) (*Config, error) {
-	if cfg != nil {
-		return cfg, nil
+	if c := current.Load(); c != nil {
+		return c, nil
 	}
+	c, err := loadAndPublish(func() (*Config, string, bool) {
+		return current.Load(), workingDir, debug
+	}, logFile...)
+	return c, err
+}
 
+// loadAndPublish builds a configuration and puts it in effect, with its locks.
+// prepare runs once the turn is ours; the configuration it returns, if any, is
+// kept instead of loading. A load that fails changes nothing that is in effect.
+func loadAndPublish(prepare func() (*Config, string, bool), logFile ...string) (*Config, error) {
+	loadMu.Lock()
+	unlock := sync.OnceFunc(loadMu.Unlock)
+	defer unlock() // a panic in a load must not stop the next one
+
+	existing, workingDir, debug := prepare()
+	if existing != nil {
+		return existing, nil
+	}
+	next, announce, err := build(workingDir, debug, logFile...)
+	if err != nil {
+		viper.Reset() // the next load starts again
+		return next, err
+	}
+	state := next.loading
+	next.loading = nil
+	overlayMu.Lock()
+	lockedKeys, lastOverlayKeys, authoritative = state.locked, state.changed, state.authoritative
+	loadedConfig.Store(state.saved)
+	current.Store(next)
+	overlayMu.Unlock()
+	unlock() // a subscriber may ask for another load
+
+	announce()
+	return next, nil
+}
+
+// build reads every layer into a new configuration. announce publishes what
+// changed and must run once the configuration is in effect.
+func build(workingDir string, debug bool, logFile ...string) (cfg *Config, announce func(), err error) {
 	cfg = &Config{
 		WorkingDir: workingDir,
 		MCPServers: make(map[string]MCPServer),
 		Providers:  make(map[models.ModelProvider]Provider),
 		LSP:        make(map[string]LSPConfig),
+		loading:    &loadState{},
 	}
 
 	// A registered product may import a legacy user-level layout before the
@@ -2687,8 +2742,10 @@ func Load(workingDir string, debug bool, logFile ...string) (*Config, error) {
 
 	// Read global config
 	if err := readGlobalConfig(); err != nil {
-		return cfg, err
+		return cfg, nil, err
 	}
+	globalFile := viper.ConfigFileUsed()
+	globalConfigFile.Store(&globalFile)
 
 	// Telemetry is a global-only setting (see updateGlobalCfgFile): snapshot
 	// it here, before mergeLocalConfig and applyOverlayProviders layer
@@ -2698,7 +2755,7 @@ func Load(workingDir string, debug bool, logFile ...string) (*Config, error) {
 	// unmarshal.
 	var globalTelemetry TelemetryConfig
 	if err := viper.UnmarshalKey("telemetry", &globalTelemetry); err != nil {
-		return cfg, fmt.Errorf("failed to read telemetry config: %w", err)
+		return cfg, nil, fmt.Errorf("failed to read telemetry config: %w", err)
 	}
 
 	// Sandbox: a project-local config may only tighten the global section.
@@ -2716,16 +2773,16 @@ func Load(workingDir string, debug bool, logFile ...string) (*Config, error) {
 	globalDataDirectory := strings.TrimSpace(viper.GetString("data.directory"))
 
 	// Nothing is written in the project before this.
-	trustKnownProjects()
+	trustKnownProjects(cfg)
 	if err := checkProjectLinks(workingDir, globalDataDirectory); err != nil {
-		return refuseLoad(err)
+		return nil, nil, err
 	}
 
 	// Load and merge local config
-	mergeLocalConfig(workingDir)
+	mergeLocalConfig(cfg, workingDir)
 	if dir := strings.TrimSpace(viper.GetString("data.directory")); dir != globalDataDirectory {
 		if err := checkProjectLinks(workingDir, dir); err != nil {
-			return refuseLoad(err)
+			return nil, nil, err
 		}
 	}
 
@@ -2734,7 +2791,7 @@ func Load(workingDir string, debug bool, logFile ...string) (*Config, error) {
 	// Merge any configuration overlays on top of the files, before the decode,
 	// so overlaid values go through exactly the same unmarshal, migration and
 	// decryption path as file-sourced ones.
-	overlayChanged, overlayLocksChanged := applyOverlayProviders()
+	overlayChanged, overlayLocksChanged := applyOverlayProviders(cfg)
 
 	// Values that apply to this process only (command-line overrides) are the
 	// top layer: they win over files and overlays, except where an overlay
@@ -2743,15 +2800,15 @@ func Load(workingDir string, debug bool, logFile ...string) (*Config, error) {
 	if len(logFile) > 0 && logFile[0] != "" {
 		SetRuntimeOverride("logFile", logFile[0])
 	}
-	applyRuntimeOverrides()
+	applyRuntimeOverrides(cfg)
 
 	// Apply configuration to the struct
 	if err := unmarshalLoaded(cfg); err != nil {
-		return cfg, fmt.Errorf("failed to unmarshal config: %w", err)
+		return cfg, nil, fmt.Errorf("failed to unmarshal config: %w", err)
 	}
 	migrateProvidersToAccounts(cfg)
-	if err := decryptSensitiveConfigFields(cfg); err != nil {
-		return cfg, fmt.Errorf("failed to decrypt sensitive config fields: %w", err)
+	if err := decryptSensitiveConfigFields(cfg, cfg); err != nil {
+		return cfg, nil, fmt.Errorf("failed to decrypt sensitive config fields: %w", err)
 	}
 	// Keep providers backed only by the environment next to explicit accounts.
 	mergeEnvProvidersIntoAccounts(cfg)
@@ -2768,7 +2825,7 @@ func Load(workingDir string, debug bool, logFile ...string) (*Config, error) {
 	// editing, so a lock beats it exactly as it beats a runtime override.
 	// Applying it here rather than through applyRuntimeOverrides is a
 	// historical accident, so the same rule has to be spelled out again.
-	if ageKeysOverride != "" && IsKeyLocked("ageKeys") {
+	if ageKeysOverride != "" && isKeyLockedFor(cfg, "ageKeys") {
 		logging.Warn("Command-line AGE keypair override ignored, the key is managed by an extension",
 			"key", "ageKeys")
 	} else if ageKeysOverride != "" {
@@ -2791,18 +2848,18 @@ func Load(workingDir string, debug bool, logFile ...string) (*Config, error) {
 	// before the snapshot overwrites everything else.
 	overlayTelemetry := cfg.Telemetry
 	cfg.Telemetry = globalTelemetry
-	if IsKeyLocked("telemetry.enabled") {
+	if isKeyLockedFor(cfg, "telemetry.enabled") {
 		cfg.Telemetry.Enabled = overlayTelemetry.Enabled
 	}
-	if IsKeyLocked("telemetry.minLevel") {
+	if isKeyLockedFor(cfg, "telemetry.minLevel") {
 		cfg.Telemetry.MinLevel = overlayTelemetry.MinLevel
 	}
-	if IsKeyLocked("telemetry.debugId") {
+	if isKeyLockedFor(cfg, "telemetry.debugId") {
 		cfg.Telemetry.DebugID = overlayTelemetry.DebugID
 	}
 
-	cfg.Sandbox = applySandboxProjectRule(globalSandbox, readProjectSandboxConfig(workingDir), cfg.Sandbox, workingDir)
-	cfg.MCPServer.Permissions = applyMCPPermissionsProjectRule(globalMCPPerm, cfg.MCPServer.Permissions)
+	cfg.Sandbox = applySandboxProjectRule(cfg, globalSandbox, readProjectSandboxConfig(workingDir), cfg.Sandbox, workingDir)
+	cfg.MCPServer.Permissions = applyMCPPermissionsProjectRule(cfg, globalMCPPerm, cfg.MCPServer.Permissions)
 
 	// Saving any setting used to write an empty directory into a file that had
 	// none, and nothing starts without one.
@@ -2816,14 +2873,14 @@ func Load(workingDir string, debug bool, logFile ...string) (*Config, error) {
 
 	checkProjectFolders(cfg)
 	rememberLoaded(cfg) // applyDefaultValues may save the file
-	applyDefaultValues()
+	applyDefaultValues(cfg)
 
 	// Move (or drop) the obsolete <workdir>/.pando/pando.db database before any
 	// SQLite connection is opened, so db.Connect never initializes an empty
 	// database next to a legacy one.
 	legacyDatabase, err := MigrateLegacyProjectDatabase(cfg.WorkingDir, cfg.Data.Directory)
 	if err != nil {
-		return cfg, fmt.Errorf("failed to migrate legacy project database: %w", err)
+		return cfg, nil, fmt.Errorf("failed to migrate legacy project database: %w", err)
 	}
 
 	// Apply logFile from CLI argument if provided
@@ -2850,19 +2907,19 @@ func Load(workingDir string, debug bool, logFile ...string) (*Config, error) {
 
 		// Create parent directory if needed
 		if err := os.MkdirAll(loggingDir, 0o755); err != nil {
-			return cfg, fmt.Errorf("failed to create log directory: %w", err)
+			return cfg, nil, fmt.Errorf("failed to create log directory: %w", err)
 		}
 
 		if _, err := os.Stat(messagesPath); os.IsNotExist(err) {
 			if err := os.MkdirAll(messagesPath, 0o756); err != nil {
-				return cfg, fmt.Errorf("failed to create messages directory: %w", err)
+				return cfg, nil, fmt.Errorf("failed to create messages directory: %w", err)
 			}
 		}
 		logging.MessageDir = messagesPath
 
 		sloggingFileWriter, err := os.OpenFile(loggingFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o666)
 		if err != nil {
-			return cfg, fmt.Errorf("failed to open log file: %w", err)
+			return cfg, nil, fmt.Errorf("failed to open log file: %w", err)
 		}
 		logger := slog.New(logging.NewTeeHandler(slog.NewTextHandler(sloggingFileWriter, &slog.HandlerOptions{
 			Level: slogLevel,
@@ -2875,23 +2932,23 @@ func Load(workingDir string, debug bool, logFile ...string) (*Config, error) {
 		// if file does not exist create it
 		if _, err := os.Stat(loggingFile); os.IsNotExist(err) {
 			if err := os.MkdirAll(cfg.Data.Directory, 0o755); err != nil {
-				return cfg, fmt.Errorf("failed to create directory: %w", err)
+				return cfg, nil, fmt.Errorf("failed to create directory: %w", err)
 			}
 			if _, err := os.Create(loggingFile); err != nil {
-				return cfg, fmt.Errorf("failed to create log file: %w", err)
+				return cfg, nil, fmt.Errorf("failed to create log file: %w", err)
 			}
 		}
 
 		if _, err := os.Stat(messagesPath); os.IsNotExist(err) {
 			if err := os.MkdirAll(messagesPath, 0o756); err != nil {
-				return cfg, fmt.Errorf("failed to create directory: %w", err)
+				return cfg, nil, fmt.Errorf("failed to create directory: %w", err)
 			}
 		}
 		logging.MessageDir = messagesPath
 
 		sloggingFileWriter, err := os.OpenFile(loggingFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o666)
 		if err != nil {
-			return cfg, fmt.Errorf("failed to open log file: %w", err)
+			return cfg, nil, fmt.Errorf("failed to open log file: %w", err)
 		}
 		logger := slog.New(logging.NewTeeHandler(slog.NewTextHandler(sloggingFileWriter, &slog.HandlerOptions{
 			Level: slogLevel,
@@ -2919,8 +2976,8 @@ func Load(workingDir string, debug bool, logFile ...string) (*Config, error) {
 	}
 
 	// Validate configuration
-	if err := Validate(); err != nil {
-		return cfg, fmt.Errorf("config validation failed: %w", err)
+	if err := validate(cfg); err != nil {
+		return cfg, nil, fmt.Errorf("config validation failed: %w", err)
 	}
 
 	rememberLoaded(cfg)
@@ -2936,10 +2993,10 @@ func Load(workingDir string, debug bool, logFile ...string) (*Config, error) {
 	// Announce the overlay only once the load has actually succeeded, so no
 	// subscriber ever acts on a configuration that was rolled back by an error
 	// further down.
-	publishOverlayApplied(overlayChanged, overlayLocksChanged)
-	noteStartupChanges(overlayChanged)
-
-	return cfg, nil
+	return cfg, func() {
+		publishOverlayApplied(overlayChanged, overlayLocksChanged)
+		noteStartupChanges(overlayChanged)
+	}, nil
 }
 
 func readGlobalConfig() error {
@@ -3527,7 +3584,7 @@ func readConfig(err error) error {
 // parent directories up to the filesystem root (see FindLocalConfigFile), so a
 // single config at the top of a workspace can serve several projects.
 // Supports both JSON and TOML formats via Viper auto-detection.
-func mergeLocalConfig(workingDir string) {
+func mergeLocalConfig(cfg *Config, workingDir string) {
 	trustMu.Lock()
 	untrusted = nil
 	trustMu.Unlock()
@@ -3548,7 +3605,7 @@ func mergeLocalConfig(workingDir string) {
 		// alongside project-scoped ones. Persistence is unaffected because
 		// updateCfgFile rewrites whichever file is being edited from its own
 		// on-disk contents, not from this merged in-memory view.
-		settings := filterProjectSettings(configFile, local.AllSettings())
+		settings := filterProjectSettings(cfg, configFile, local.AllSettings())
 		globalAccounts := toProviderAccountMaps(viper.Get("providerAccounts"))
 		localAccounts := toProviderAccountMaps(settings["provideraccounts"])
 
@@ -3648,7 +3705,7 @@ func resolveLegacyGlobalConfigPath() (string, error) {
 }
 
 // applyDefaultValues sets default values for configuration fields that need processing.
-func applyDefaultValues() {
+func applyDefaultValues(cfg *Config) {
 	// Set default MCP type if not specified
 	for k, v := range cfg.MCPServers {
 		if v.Type == "" {
@@ -3657,17 +3714,17 @@ func applyDefaultValues() {
 		}
 	}
 
-	normalizeInternalToolsDefaults()
-	normalizeRemembrancesDefaults()
-	normalizeMesnadaDelegationDefaults()
-	normalizeMesnadaOrchestratorDefaults()
-	normalizeTelemetryDefaults()
-	migrateLegacyDecisionModel()
-	normalizeModelAutoModeDefaults()
-	refreshConfiguredDynamicModels()
-	ensureAgentDefaults()
+	normalizeInternalToolsDefaults(cfg)
+	normalizeRemembrancesDefaults(cfg)
+	normalizeMesnadaDelegationDefaults(cfg)
+	normalizeMesnadaOrchestratorDefaults(cfg)
+	normalizeTelemetryDefaults(cfg)
+	migrateLegacyDecisionModel(cfg)
+	normalizeModelAutoModeDefaults(cfg)
+	refreshConfiguredDynamicModels(cfg)
+	ensureAgentDefaults(cfg)
 	// Load must never write the user's config file: seed in memory only.
-	ensureEvaluatorDefaultModel(false)
+	ensureEvaluatorDefaultModel(cfg, false)
 
 	// Set CLIAssist defaults
 	if cfg.CLIAssist.Timeout == 0 {
@@ -3702,7 +3759,7 @@ const (
 // literally means a 0-node observe budget, a 0-second timeout or (for
 // BrowserMaxSessions, which is read straight from the config) a browser
 // tool that refuses every session with "max browser sessions (0) reached".
-func normalizeInternalToolsDefaults() {
+func normalizeInternalToolsDefaults(cfg *Config) {
 	it := cfg.InternalTools
 
 	if it.FetchMaxSizeMB <= 0 {
@@ -3737,7 +3794,7 @@ func normalizeInternalToolsDefaults() {
 	cfg.InternalTools = it
 }
 
-func normalizeRemembrancesDefaults() {
+func normalizeRemembrancesDefaults(cfg *Config) {
 	rem := cfg.Remembrances
 	rem.KBPath = strings.TrimSpace(rem.KBPath)
 
@@ -3791,7 +3848,7 @@ func normalizeRemembrancesDefaults() {
 // value for effectively-unlimited. The default-OFF booleans need no fallback:
 // shadowing yields false, which is already their default. AutoStartWarmInstance
 // is the exception and is restored below.
-func normalizeMesnadaDelegationDefaults() {
+func normalizeMesnadaDelegationDefaults(cfg *Config) {
 	d := &cfg.Mesnada.Delegation
 	// AutoStartWarmInstance is the only delegation boolean whose documented
 	// default is true, so the shadowing above silently turns "the user said
@@ -3853,7 +3910,7 @@ func normalizeMesnadaDelegationDefaults() {
 // shadowed 0 would silently mean "unlimited" and the setting the UI shows would
 // be a lie. As with the delegation caps, an explicit 0 is therefore read as "use
 // the default" — configure a large value for effectively unlimited.
-func normalizeMesnadaOrchestratorDefaults() {
+func normalizeMesnadaOrchestratorDefaults(cfg *Config) {
 	o := &cfg.Mesnada.Orchestrator
 	if o.MaxParallel == 0 {
 		o.MaxParallel = defaultOrchestratorMaxParallel
@@ -3952,7 +4009,7 @@ func validateAgent(cfg *Config, name AgentName, agent Agent) error {
 		// A model an account declares as passthrough is valid without a
 		// catalogue entry (CORE-15): register a minimal one so every later
 		// lookup finds it.
-		if m, ok := registerPassthroughModel(agent.Model); ok {
+		if m, ok := registerPassthroughModel(cfg, agent.Model); ok {
 			model, modelExists = m, true
 		}
 	}
@@ -3977,7 +4034,7 @@ func validateAgent(cfg *Config, name AgentName, agent Agent) error {
 			"configured_model", agent.Model)
 
 		// Set default model based on available providers
-		if setDefaultModelForAgent(name) {
+		if setDefaultModelForAgent(cfg, name) {
 			logging.Info("set default model for agent", "agent", name, "model", cfg.Agents[name].Model)
 		} else {
 			logging.Warn("no valid provider available for agent, model selection required",
@@ -4004,7 +4061,7 @@ func validateAgent(cfg *Config, name AgentName, agent Agent) error {
 					"provider", provider)
 
 				// Set default model based on available providers
-				if setDefaultModelForAgent(name) {
+				if setDefaultModelForAgent(cfg, name) {
 					logging.Info("set default model for agent", "agent", name, "model", cfg.Agents[name].Model)
 				} else {
 					logging.Warn("no valid provider available for agent, model selection required",
@@ -4026,7 +4083,7 @@ func validateAgent(cfg *Config, name AgentName, agent Agent) error {
 			"provider", provider)
 
 		// Set default model based on available providers
-		if setDefaultModelForAgent(name) {
+		if setDefaultModelForAgent(cfg, name) {
 			logging.Info("set default model for agent", "agent", name, "model", cfg.Agents[name].Model)
 		} else {
 			// No usable provider is configured yet (fresh install / initial state
@@ -4045,7 +4102,7 @@ func validateAgent(cfg *Config, name AgentName, agent Agent) error {
 
 	// A passthrough model's reasoning controls belong to whoever resolves it
 	// (the gateway), so there is nothing here to default, repair or clear.
-	if IsPassthroughModel(agent.Model) {
+	if isPassthroughModel(cfg, agent.Model) {
 		return nil
 	}
 
@@ -4121,13 +4178,13 @@ func validateAgent(cfg *Config, name AgentName, agent Agent) error {
 	return nil
 }
 
-// Validate checks if the configuration is valid and applies defaults where needed.
-func Validate() error {
+// validate checks if the configuration is valid and applies defaults where needed.
+func validate(cfg *Config) error {
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
 
-	logModelAutoModeValidation()
+	logModelAutoModeValidation(cfg)
 
 	if err := validateCronJobs(cfg.CronJobs); err != nil {
 		return err
@@ -4258,6 +4315,11 @@ func Validate() error {
 	return nil
 }
 
+// Validate checks the configuration in effect.
+func Validate() error {
+	return validate(Get())
+}
+
 // migrateProvidersToAccounts migrates the legacy Providers map to the new
 // ProviderAccounts slice if ProviderAccounts is empty and Providers has entries.
 // The migration is applied in memory only; it is persisted the next time
@@ -4366,6 +4428,7 @@ func capitalizeFirst(s string) string {
 
 // GetProviderAccounts returns all configured provider accounts.
 func GetProviderAccounts() []ProviderAccount {
+	cfg := Get()
 	if cfg == nil {
 		return nil
 	}
@@ -4377,6 +4440,7 @@ func GetProviderAccounts() []ProviderAccount {
 
 // GetProviderAccount returns the provider account with the given ID.
 func GetProviderAccount(id string) (*ProviderAccount, bool) {
+	cfg := Get()
 	if cfg == nil {
 		return nil, false
 	}
@@ -4391,6 +4455,7 @@ func GetProviderAccount(id string) (*ProviderAccount, bool) {
 
 // AddProviderAccount adds a new provider account and persists the change.
 func AddProviderAccount(account ProviderAccount) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -4410,7 +4475,7 @@ func AddProviderAccount(account ProviderAccount) error {
 		account.APIKey = ""
 	}
 	cfg.ProviderAccounts = append(cfg.ProviderAccounts, account)
-	if err := updateCfgFile(func(c *Config) {
+	if err := updateCfgFile(cfg, func(c *Config) {
 		c.ProviderAccounts = append(c.ProviderAccounts, account)
 	}); err != nil {
 		cfg.ProviderAccounts = cfg.ProviderAccounts[:len(cfg.ProviderAccounts)-1]
@@ -4426,6 +4491,7 @@ func AddProviderAccount(account ProviderAccount) error {
 // UpdateProviderAccount updates an existing provider account by ID.
 // If the APIKey in updated is empty, the existing key is preserved.
 func UpdateProviderAccount(id string, updated ProviderAccount) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -4448,7 +4514,7 @@ func UpdateProviderAccount(id string, updated ProviderAccount) error {
 	updated.ID = id
 	old := cfg.ProviderAccounts[idx]
 	cfg.ProviderAccounts[idx] = updated
-	if err := updateCfgFile(func(c *Config) {
+	if err := updateCfgFile(cfg, func(c *Config) {
 		for i := range c.ProviderAccounts {
 			if c.ProviderAccounts[i].ID == id {
 				c.ProviderAccounts[i] = updated
@@ -4465,6 +4531,7 @@ func UpdateProviderAccount(id string, updated ProviderAccount) error {
 
 // DeleteProviderAccount removes the provider account with the given ID.
 func DeleteProviderAccount(id string) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -4480,7 +4547,7 @@ func DeleteProviderAccount(id string) error {
 	}
 	removed := cfg.ProviderAccounts[idx]
 	cfg.ProviderAccounts = append(cfg.ProviderAccounts[:idx], cfg.ProviderAccounts[idx+1:]...)
-	if err := updateCfgFile(func(c *Config) {
+	if err := updateCfgFile(cfg, func(c *Config) {
 		for i := range c.ProviderAccounts {
 			if c.ProviderAccounts[i].ID == id {
 				c.ProviderAccounts = append(c.ProviderAccounts[:i], c.ProviderAccounts[i+1:]...)
@@ -4501,6 +4568,7 @@ func DeleteProviderAccount(id string) error {
 
 // SetProviderAccountDisabled enables or disables the provider account with the given ID.
 func SetProviderAccountDisabled(id string, disabled bool) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -4508,7 +4576,7 @@ func SetProviderAccountDisabled(id string, disabled bool) error {
 		if cfg.ProviderAccounts[i].ID == id {
 			old := cfg.ProviderAccounts[i]
 			cfg.ProviderAccounts[i].Disabled = disabled
-			if err := updateCfgFile(func(c *Config) {
+			if err := updateCfgFile(cfg, func(c *Config) {
 				for j := range c.ProviderAccounts {
 					if c.ProviderAccounts[j].ID == id {
 						c.ProviderAccounts[j].Disabled = disabled
@@ -4541,6 +4609,7 @@ func providerAccountRequiresAPIKey(providerType models.ModelProvider) bool {
 // ResolveProviderAccountByID returns the ProviderAccount with the given ID.
 // Returns an error if the config is not loaded or no account with that ID exists.
 func ResolveProviderAccountByID(id string) (*ProviderAccount, error) {
+	cfg := Get()
 	if cfg == nil {
 		return nil, fmt.Errorf("config not loaded")
 	}
@@ -4561,6 +4630,7 @@ func ResolveProviderAccountByID(id string) (*ProviderAccount, error) {
 // accounts take precedence over profile-level legacy providers. Falls back to the legacy
 // Providers map for backward compatibility.
 func ResolveProviderAccountForType(providerType models.ModelProvider) (*ProviderAccount, error) {
+	cfg := Get()
 	if cfg == nil {
 		return nil, fmt.Errorf("config not loaded")
 	}
@@ -4587,6 +4657,7 @@ func ResolveProviderAccountForType(providerType models.ModelProvider) (*Provider
 
 // AccountsForProviderType returns all non-disabled accounts of the given provider type.
 func AccountsForProviderType(providerType models.ModelProvider) []ProviderAccount {
+	cfg := Get()
 	if cfg == nil {
 		return nil
 	}
@@ -4637,7 +4708,7 @@ func getProviderAPIKey(provider models.ModelProvider) string {
 // can no longer leave an agent pinned to something that does not exist. Every
 // other agent inherits the coder model; when the coder has no model yet the
 // agent is simply left empty and the user picks one from the TUI/Web UI.
-func setDefaultModelForAgent(agent AgentName) bool {
+func setDefaultModelForAgent(cfg *Config, agent AgentName) bool {
 	if cfg == nil {
 		return false
 	}
@@ -4668,7 +4739,7 @@ func setDefaultModelForAgent(agent AgentName) bool {
 		return true
 	}
 
-	model, ok := defaultCoderModel()
+	model, ok := defaultCoderModel(cfg)
 	if !ok {
 		return false
 	}
@@ -4704,9 +4775,9 @@ func ResolveAutoCompact(name AgentName, global bool, a Agent) bool {
 // has credentials, following the documented provider preference order. It reads
 // the live registry (static catalog + dynamically discovered provider models),
 // so it stays correct as providers add and retire models.
-func defaultCoderModel() (models.Model, bool) {
+func defaultCoderModel(cfg *Config) (models.Model, bool) {
 	for _, provider := range defaultProviderPreference() {
-		if !providerUsableForDefaults(provider) {
+		if !providerUsableForDefaults(cfg, provider) {
 			continue
 		}
 		if model, ok := bestModelForProvider(provider); ok {
@@ -4738,7 +4809,7 @@ func defaultProviderPreference() []models.ModelProvider {
 // providerUsableForDefaults reports whether a provider can serve a default model:
 // it must not be disabled and must have credentials (config, environment or a
 // stored OAuth session), or need none at all.
-func providerUsableForDefaults(provider models.ModelProvider) bool {
+func providerUsableForDefaults(cfg *Config, provider models.ModelProvider) bool {
 	if cfg == nil {
 		return false
 	}
@@ -4888,8 +4959,8 @@ func ValidateCronJobsConfig(cronJobs CronJobsConfig) error {
 // updateCfgFile mutates and persists the active config file: a project-local
 // one when it exists for the current working directory, the global one
 // otherwise. See ResolveConfigFilePath.
-func updateCfgFile(updateCfg func(config *Config)) error {
-	return updateConfigFileAt(ResolveConfigFilePath, updateCfg)
+func updateCfgFile(cfg *Config, updateCfg func(config *Config)) error {
+	return updateConfigFileAt(cfg, func() (string, error) { return resolveConfigFilePath(cfg) }, updateCfg)
 }
 
 // updateGlobalCfgFile mutates and persists the GLOBAL config file only,
@@ -4900,7 +4971,8 @@ func updateCfgFile(updateCfg func(config *Config)) error {
 // else — format detection, lock checks, sensitive-field encryption — is
 // identical to updateCfgFile.
 func updateGlobalCfgFile(updateCfg func(config *Config)) error {
-	return updateConfigFileAt(resolveGlobalConfigFilePath, updateCfg)
+	cfg := Get()
+	return updateConfigFileAt(cfg, resolveGlobalConfigFilePath, updateCfg)
 }
 
 // updateConfigFileAt is the shared read/mutate/encrypt/write path behind
@@ -4909,7 +4981,7 @@ func updateGlobalCfgFile(updateCfg func(config *Config)) error {
 //
 // updateCfg runs twice, on the file's configuration and on a copy of the
 // loaded one (see omitUnsetDefaults), so it must only assign to its argument.
-func updateConfigFileAt(resolvePath func() (string, error), updateCfg func(config *Config)) error {
+func updateConfigFileAt(cfg *Config, resolvePath func() (string, error), updateCfg func(config *Config)) error {
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -4973,7 +5045,7 @@ func updateConfigFileAt(resolvePath func() (string, error), updateCfg func(confi
 	// tell exactly which paths this write changes, and refuse it when one of
 	// them is locked by a configuration overlay.
 	var beforeTree map[string]any
-	enforceLocks := len(LockedKeys()) > 0
+	enforceLocks := len(lockedKeysFor(cfg)) > 0
 	if enforceLocks {
 		beforeTree, err = configTree(userCfg)
 		if err != nil {
@@ -4984,12 +5056,12 @@ func updateConfigFileAt(resolvePath func() (string, error), updateCfg func(confi
 	updateCfg(userCfg)
 
 	if enforceLocks {
-		if err := ensureNoLockedChange(beforeTree, userCfg); err != nil {
+		if err := ensureNoLockedChange(cfg, beforeTree, userCfg); err != nil {
 			return err
 		}
 	}
 
-	persistedCfg, err := encryptSensitiveConfigFields(userCfg)
+	persistedCfg, err := encryptSensitiveConfigFields(cfg, userCfg)
 	if err != nil {
 		return fmt.Errorf("failed to encrypt sensitive config fields: %w", err)
 	}
@@ -5028,7 +5100,7 @@ func updateConfigFileAt(resolvePath func() (string, error), updateCfg func(confi
 		}
 	}
 
-	if trimmed, err := omitUnsetDefaults(updatedData, configData, updateCfg, format); err != nil {
+	if trimmed, err := omitUnsetDefaults(cfg, updatedData, configData, updateCfg, format); err != nil {
 		logging.Warn("Saved the config file without leaving out empty values", "error", err)
 	} else {
 		updatedData = trimmed
@@ -5040,21 +5112,21 @@ func updateConfigFileAt(resolvePath func() (string, error), updateCfg func(confi
 		}
 	}
 
-	if err := KeepProjectTrust(configFile, func() error { return os.WriteFile(configFile, updatedData, 0o644) }); err != nil {
+	if err := keepProjectTrust(cfg, configFile, func() error { return os.WriteFile(configFile, updatedData, 0o644) }); err != nil {
 		return fmt.Errorf("failed to write config file: %w", err)
 	}
 
 	return nil
 }
 
-// ResolveConfigFilePath finds the active config file path.
+// resolveConfigFilePath finds the active config file path.
 // A local config file takes priority over the global one because
 // mergeLocalConfig applies it after ReadInConfig, overriding any overlapping
 // keys. Writes must go to the highest-priority file so that changes are not
 // silently reverted on the next reload. The local file is the same one
 // mergeLocalConfig picked: the working directory first, then its parents up to
 // the filesystem root, and only files the user can read *and* write.
-func ResolveConfigFilePath() (string, error) {
+func resolveConfigFilePath(cfg *Config) (string, error) {
 	// Prefer local config if it exists: it has higher merge priority.
 	if cfg != nil {
 		if localConfig := FindLocalConfigFile(cfg.WorkingDir); localConfig != "" {
@@ -5063,6 +5135,11 @@ func ResolveConfigFilePath() (string, error) {
 	}
 
 	return resolveGlobalConfigFilePath()
+}
+
+// ResolveConfigFilePath is resolveConfigFilePath for the configuration in effect.
+func ResolveConfigFilePath() (string, error) {
+	return resolveConfigFilePath(Get())
 }
 
 // resolveGlobalConfigFilePath finds the active GLOBAL config file, ignoring
@@ -5076,8 +5153,8 @@ func ResolveConfigFilePath() (string, error) {
 // an error) when nothing exists yet, matching ResolveConfigFilePath's own
 // contract of leaving the caller to default to a fresh $HOME/.pando.json.
 func resolveGlobalConfigFilePath() (string, error) {
-	if configFile := viper.ConfigFileUsed(); configFile != "" {
-		return configFile, nil
+	if file := globalConfigFile.Load(); file != nil && *file != "" {
+		return *file, nil
 	}
 
 	homeDir, err := os.UserHomeDir()
@@ -5164,44 +5241,27 @@ func isGlobalConfigFilePath(path string) bool {
 // global state so Load runs fresh, which also means every registered
 // configuration overlay is asked again and reapplied.
 //
-// The reloaded values are copied *into the existing Config value* rather than
-// replacing the pointer. Subsystems built at startup hold that pointer, and
-// swapping it under them would leave them reading a configuration nobody
-// updates again. Copying in place keeps every holder consistent; a holder that
-// copied a value out at construction time still needs its own refresh, which
-// is what the config event bus is for.
+// The new configuration replaces the previous one at once, when it is complete:
+// Get returns the whole previous one until then. A *Config is therefore a
+// snapshot. Long-lived code must call Get each time it reads, and code that
+// copied a value needs its own refresh, which is what the event bus is for.
 //
 // Runtime overrides recorded with SetRuntimeOverride (the --model and
 // --log-file flags, among others) are reapplied, so a reload does not revert
 // the run to the saved values. A failed reload leaves the previous
-// configuration in effect: the half-built value Load returned on the way to the
-// error is discarded and the global configuration keeps pointing at what
-// callers already hold.
+// configuration and its locks in effect.
 func Reload() error {
-	workingDir := ""
-	debug := false
-	previous := cfg
 	var before map[string]any
-	if cfg != nil {
-		workingDir = cfg.WorkingDir
-		debug = cfg.Debug
-		before, _ = configTree(cfg)
-	}
-
-	// Reset global state so Load() runs fresh
-	cfg = nil
-	viper.Reset()
-
-	fresh, err := Load(workingDir, debug)
-	if err != nil {
-		// Put the previous configuration back: a subsystem holding the pointer
-		// must never be left reading a partially loaded value.
-		cfg = previous
+	if _, err := loadAndPublish(func() (*Config, string, bool) {
+		viper.Reset()
+		previous := current.Load()
+		if previous == nil {
+			return nil, "", false
+		}
+		before, _ = configTree(previous)
+		return nil, previous.WorkingDir, previous.Debug
+	}); err != nil {
 		return err
-	}
-	if previous != nil && fresh != nil && fresh != previous {
-		*previous = *fresh
-		cfg = previous
 	}
 	publishConfigReloaded(before)
 	return nil
@@ -5212,7 +5272,7 @@ func Reload() error {
 // after the new values are in effect, so a subscriber that reads the
 // configuration when the event arrives sees them.
 func publishConfigReloaded(before map[string]any) {
-	after, err := configTree(cfg)
+	after, err := configTree(Get())
 	if err != nil {
 		after = nil
 	}
@@ -5238,12 +5298,12 @@ func ConfigFileFormat() string {
 // Get returns the current configuration.
 // It's safe to call this function multiple times.
 func Get() *Config {
-	return cfg
+	return current.Load()
 }
 
 // SetForTests replaces the global configuration for package-external tests.
 func SetForTests(c *Config) {
-	cfg = c
+	current.Store(c)
 	loadedConfig.Store(nil)
 }
 
@@ -5254,7 +5314,8 @@ func SetForTests(c *Config) {
 // previous test left behind.
 func ResetForTests() {
 	loadedConfig.Store(nil)
-	cfg = nil
+	current.Store(nil)
+	globalConfigFile.Store(nil)
 	viper.Reset()
 	ClearOverlayProviders()
 	ClearRuntimeOverrides()
@@ -5263,6 +5324,7 @@ func ResetForTests() {
 
 // WorkingDirectory returns the current working directory from the configuration.
 func WorkingDirectory() string {
+	cfg := Get()
 	if cfg == nil {
 		panic("config not loaded")
 	}
@@ -5305,6 +5367,7 @@ func ValidateAgentModel(agentName AgentName, modelID models.ModelID) error {
 // OverrideAgentModel updates the selected agent model only for the current
 // process. The change is kept in memory and is not persisted to the config file.
 func OverrideAgentModel(agentName AgentName, modelID models.ModelID) error {
+	cfg := Get()
 	modelID = models.NormalizeModelID(string(modelID))
 	if cfg == nil {
 		panic("config not loaded")
@@ -5375,6 +5438,7 @@ func OverrideAgentModel(agentName AgentName, modelID models.ModelID) error {
 }
 
 func setAgentModel(agentName AgentName, modelID models.ModelID, persist bool) error {
+	cfg := Get()
 	if cfg == nil {
 		panic("config not loaded")
 	}
@@ -5427,7 +5491,7 @@ func setAgentModel(agentName AgentName, modelID models.ModelID, persist bool) er
 		return nil
 	}
 
-	err := updateCfgFile(func(config *Config) {
+	err := updateCfgFile(cfg, func(config *Config) {
 		if config.Agents == nil {
 			config.Agents = make(map[AgentName]Agent)
 		}
@@ -5442,7 +5506,7 @@ func setAgentModel(agentName AgentName, modelID models.ModelID, persist bool) er
 
 	if agentName == AgentCoder {
 		propagateCoderModel(modelID, true)
-		ensureEvaluatorDefaultModel(true)
+		ensureEvaluatorDefaultModel(cfg, true)
 	}
 
 	return nil
@@ -5461,6 +5525,7 @@ func setAgentModel(agentName AgentName, modelID models.ModelID, persist bool) er
 // A config change event is published so the TUI settings page and the Web UI
 // (over /api/v1/config/events) refresh without a restart.
 func propagateCoderModel(modelID models.ModelID, persist bool) {
+	cfg := Get()
 	if cfg == nil || strings.TrimSpace(string(modelID)) == "" {
 		return
 	}
@@ -5505,7 +5570,7 @@ func propagateCoderModel(modelID models.ModelID, persist bool) {
 		"model", modelID, "agents", len(updated))
 
 	if persist {
-		if err := updateCfgFile(func(config *Config) {
+		if err := updateCfgFile(cfg, func(config *Config) {
 			if config.Agents == nil {
 				config.Agents = make(map[AgentName]Agent)
 			}
@@ -5526,6 +5591,7 @@ func propagateCoderModel(modelID models.ModelID, persist bool) {
 
 // UpdateTheme updates the theme in the configuration and writes it to the config file.
 func UpdateTheme(themeName string) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -5534,7 +5600,7 @@ func UpdateTheme(themeName string) error {
 	cfg.TUI.Theme = themeName
 
 	// Update the file config
-	return updateCfgFile(func(config *Config) {
+	return updateCfgFile(cfg, func(config *Config) {
 		config.TUI.Theme = themeName
 	})
 }
@@ -5542,6 +5608,7 @@ func UpdateTheme(themeName string) error {
 // UpdateShowHiddenFiles updates the file tree hidden-files visibility flag and
 // persists it to the config file.
 func UpdateShowHiddenFiles(enabled bool) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -5549,7 +5616,7 @@ func UpdateShowHiddenFiles(enabled bool) error {
 	oldValue := cfg.TUI.ShowHiddenFiles
 	cfg.TUI.ShowHiddenFiles = enabled
 
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		config.TUI.ShowHiddenFiles = enabled
 	}); err != nil {
 		cfg.TUI.ShowHiddenFiles = oldValue
@@ -5563,6 +5630,7 @@ func UpdateShowHiddenFiles(enabled bool) error {
 // the tray on minimise/close and persists it to the GLOBAL config file: it is
 // a preference of the desktop app, not of any project.
 func UpdateDesktopTrayOnMinimizeClose(enabled bool) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -5583,6 +5651,7 @@ func UpdateDesktopTrayOnMinimizeClose(enabled bool) error {
 // UpdateNerdFonts updates the TUI Nerd Font icon preference and persists it to
 // the config file. Mirrors the pattern used by UpdateShowHiddenFiles.
 func UpdateNerdFonts(enabled bool) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -5590,7 +5659,7 @@ func UpdateNerdFonts(enabled bool) error {
 	oldValue := cfg.TUI.NerdFonts
 	cfg.TUI.NerdFonts = &enabled
 
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		config.TUI.NerdFonts = &enabled
 	}); err != nil {
 		cfg.TUI.NerdFonts = oldValue
@@ -5630,6 +5699,7 @@ func ChatSidebarMinWidth() int {
 // else (including "auto" and empty string) is stored as "auto". Mirrors the
 // pattern used by UpdateShowHiddenFiles.
 func UpdateChatSidebar(mode string) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -5642,7 +5712,7 @@ func UpdateChatSidebar(mode string) error {
 	oldValue := cfg.TUI.ChatSidebar
 	cfg.TUI.ChatSidebar = normalized
 
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		config.TUI.ChatSidebar = normalized
 	}); err != nil {
 		cfg.TUI.ChatSidebar = oldValue
@@ -5656,6 +5726,7 @@ func UpdateChatSidebar(mode string) error {
 // the chat info sidebar and persists it to the config file. A width <= 0 is
 // rejected. Mirrors the pattern used by UpdateShowHiddenFiles.
 func UpdateChatSidebarMinWidth(width int) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -5666,7 +5737,7 @@ func UpdateChatSidebarMinWidth(width int) error {
 	oldValue := cfg.TUI.ChatSidebarMinWidth
 	cfg.TUI.ChatSidebarMinWidth = width
 
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		config.TUI.ChatSidebarMinWidth = width
 	}); err != nil {
 		cfg.TUI.ChatSidebarMinWidth = oldValue
@@ -5677,6 +5748,7 @@ func UpdateChatSidebarMinWidth(width int) error {
 }
 
 func UpdateShell(path string, args []string) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -5688,7 +5760,7 @@ func UpdateShell(path string, args []string) error {
 	}
 	cfg.Shell = newShell
 
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		config.Shell.Path = path
 		config.Shell.Args = append([]string(nil), args...)
 	}); err != nil {
@@ -5700,6 +5772,7 @@ func UpdateShell(path string, args []string) error {
 }
 
 func UpdateAutoCompact(enabled bool) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -5707,7 +5780,7 @@ func UpdateAutoCompact(enabled bool) error {
 	oldValue := cfg.AutoCompact
 	cfg.AutoCompact = enabled
 
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		config.AutoCompact = enabled
 	}); err != nil {
 		cfg.AutoCompact = oldValue
@@ -5721,6 +5794,7 @@ func UpdateAutoCompact(enabled bool) error {
 // "recall" or "hybrid"; empty resets to the default) and persists it. Per-agent
 // overrides (agents.<name>.contextStrategy) still win.
 func UpdateContextStrategy(strategy string) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -5734,7 +5808,7 @@ func UpdateContextStrategy(strategy string) error {
 	}
 	old := cfg.ContextStrategy
 	cfg.ContextStrategy = v
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		config.ContextStrategy = v
 	}); err != nil {
 		cfg.ContextStrategy = old
@@ -5747,6 +5821,7 @@ func UpdateContextStrategy(strategy string) error {
 // (0 disables the cap) and persists it. Per-agent overrides
 // (agents.<name>.contextBudgetTokens) still win.
 func UpdateContextBudgetTokens(tokens int64) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -5756,7 +5831,7 @@ func UpdateContextBudgetTokens(tokens int64) error {
 	v := tokens
 	old := cfg.ContextBudgetTokens
 	cfg.ContextBudgetTokens = &v
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		config.ContextBudgetTokens = &v
 	}); err != nil {
 		cfg.ContextBudgetTokens = old
@@ -5768,13 +5843,14 @@ func UpdateContextBudgetTokens(tokens int64) error {
 // UpdateToolResultClearing sets the global client-side tool-result clearing
 // switch and persists it. Per-agent overrides still win.
 func UpdateToolResultClearing(enabled bool) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
 	v := enabled
 	old := cfg.ToolResultClearing
 	cfg.ToolResultClearing = &v
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		config.ToolResultClearing = &v
 	}); err != nil {
 		cfg.ToolResultClearing = old
@@ -5785,6 +5861,7 @@ func UpdateToolResultClearing(enabled bool) error {
 
 // UpdateLLMCache updates the LLM cache enabled flag and persists it to the config file.
 func UpdateLLMCache(enabled bool) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -5798,7 +5875,7 @@ func UpdateLLMCache(enabled bool) error {
 	oldValue := cfg.LLMCache.Enabled
 	cfg.LLMCache.Enabled = enabled
 
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		config.LLMCache.Enabled = enabled
 	}); err != nil {
 		cfg.LLMCache.Enabled = oldValue
@@ -5812,6 +5889,7 @@ func UpdateLLMCache(enabled bool) error {
 // running process. Turning it back on only affects models registered after the
 // change, since the catalog is loaded once per instance.
 func UpdateModelsDev(enabled bool) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -5824,7 +5902,7 @@ func UpdateModelsDev(enabled bool) error {
 	oldValue := cfg.ModelsDev.Enabled
 	cfg.ModelsDev.Enabled = enabled
 
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		config.ModelsDev.Enabled = enabled
 	}); err != nil {
 		cfg.ModelsDev.Enabled = oldValue
@@ -5837,12 +5915,13 @@ func UpdateModelsDev(enabled bool) error {
 
 // UpdateImageAutoResize toggles the image resize/recompress pipeline.
 func UpdateImageAutoResize(enabled bool) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
 	oldValue := cfg.Image.AutoResize
 	cfg.Image.AutoResize = enabled
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		config.Image.AutoResize = enabled
 	}); err != nil {
 		cfg.Image.AutoResize = oldValue
@@ -5854,12 +5933,13 @@ func UpdateImageAutoResize(enabled bool) error {
 // UpdateImageUseFilesAPI toggles the opt-in Anthropic beta Messages API + Files
 // API path (uploads images once, references them by file_id across turns).
 func UpdateImageUseFilesAPI(enabled bool) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
 	oldValue := cfg.Image.UseFilesAPI
 	cfg.Image.UseFilesAPI = enabled
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		config.Image.UseFilesAPI = enabled
 	}); err != nil {
 		cfg.Image.UseFilesAPI = oldValue
@@ -5869,6 +5949,7 @@ func UpdateImageUseFilesAPI(enabled bool) error {
 }
 
 func UpdatePermissions(perms PermissionsConfig) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -5876,7 +5957,7 @@ func UpdatePermissions(perms PermissionsConfig) error {
 	oldPerms := cfg.Permissions
 	cfg.Permissions = perms
 
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		config.Permissions = perms
 	}); err != nil {
 		cfg.Permissions = oldPerms
@@ -5888,6 +5969,7 @@ func UpdatePermissions(perms PermissionsConfig) error {
 
 // UpdateToolDiscovery updates the tool discovery configuration and persists it.
 func UpdateToolDiscovery(td ToolDiscoveryConfig) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -5895,7 +5977,7 @@ func UpdateToolDiscovery(td ToolDiscoveryConfig) error {
 	oldValue := cfg.ToolDiscovery
 	cfg.ToolDiscovery = td
 
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		config.ToolDiscovery = td
 	}); err != nil {
 		cfg.ToolDiscovery = oldValue
@@ -5907,6 +5989,7 @@ func UpdateToolDiscovery(td ToolDiscoveryConfig) error {
 
 // UpdateProjects updates the projects configuration and persists it.
 func UpdateProjects(projects ProjectsConfig) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -5914,7 +5997,7 @@ func UpdateProjects(projects ProjectsConfig) error {
 	oldValue := cfg.Projects
 	cfg.Projects = projects
 
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		config.Projects = projects
 	}); err != nil {
 		cfg.Projects = oldValue
@@ -5925,6 +6008,7 @@ func UpdateProjects(projects ProjectsConfig) error {
 }
 
 func UpdateDebug(enabled bool) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -5932,7 +6016,7 @@ func UpdateDebug(enabled bool) error {
 	oldValue := cfg.Debug
 	cfg.Debug = enabled
 
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		config.Debug = enabled
 	}); err != nil {
 		cfg.Debug = oldValue
@@ -5952,6 +6036,7 @@ func UpdateDebug(enabled bool) error {
 }
 
 func UpdateSkillsEnabled(enabled bool) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -5959,7 +6044,7 @@ func UpdateSkillsEnabled(enabled bool) error {
 	oldValue := cfg.Skills.Enabled
 	cfg.Skills.Enabled = enabled
 
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		config.Skills.Enabled = enabled
 	}); err != nil {
 		cfg.Skills.Enabled = oldValue
@@ -5970,6 +6055,7 @@ func UpdateSkillsEnabled(enabled bool) error {
 }
 
 func UpdateSkills(skills SkillsConfig) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -5984,7 +6070,7 @@ func UpdateSkills(skills SkillsConfig) error {
 	old := cfg.Skills
 	cfg.Skills = skills
 
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		config.Skills = skills
 	}); err != nil {
 		cfg.Skills = old
@@ -5995,6 +6081,7 @@ func UpdateSkills(skills SkillsConfig) error {
 }
 
 func UpdateMesnada(mesnadaCfg MesnadaConfig) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -6003,7 +6090,7 @@ func UpdateMesnada(mesnadaCfg MesnadaConfig) error {
 	oldMesnada := cfg.Mesnada
 	cfg.Mesnada = mesnadaCfg
 
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		config.Mesnada = mesnadaCfg
 	}); err != nil {
 		cfg.Mesnada = oldMesnada
@@ -6016,6 +6103,7 @@ func UpdateMesnada(mesnadaCfg MesnadaConfig) error {
 // UpdateMesnadaDelegation updates the Mesnada delegation configuration and
 // persists it to the config file, rolling back the in-memory value on failure.
 func UpdateMesnadaDelegation(delegationCfg MesnadaDelegationConfig) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -6023,7 +6111,7 @@ func UpdateMesnadaDelegation(delegationCfg MesnadaDelegationConfig) error {
 	oldDelegation := cfg.Mesnada.Delegation
 	cfg.Mesnada.Delegation = delegationCfg
 
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		config.Mesnada.Delegation = delegationCfg
 	}); err != nil {
 		cfg.Mesnada.Delegation = oldDelegation
@@ -6038,6 +6126,7 @@ func UpdateMesnadaDelegation(delegationCfg MesnadaDelegationConfig) error {
 // created afterwards; a running orchestrator keeps the values it started with.
 // DisabledEngines is the exception: it is read live on every spawn.
 func UpdateMesnadaOrchestrator(orchestratorCfg MesnadaOrchestratorConfig) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -6046,7 +6135,7 @@ func UpdateMesnadaOrchestrator(orchestratorCfg MesnadaOrchestratorConfig) error 
 	oldOrchestrator := cfg.Mesnada.Orchestrator
 	cfg.Mesnada.Orchestrator = orchestratorCfg
 
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		config.Mesnada.Orchestrator = orchestratorCfg
 	}); err != nil {
 		cfg.Mesnada.Orchestrator = oldOrchestrator
@@ -6058,6 +6147,7 @@ func UpdateMesnadaOrchestrator(orchestratorCfg MesnadaOrchestratorConfig) error 
 
 // UpdateRemembrances updates remembrances configuration and persists it to the config file.
 func UpdateRemembrances(remembrancesCfg RemembrancesConfig) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -6069,7 +6159,7 @@ func UpdateRemembrances(remembrancesCfg RemembrancesConfig) error {
 	oldRemembrances := cfg.Remembrances
 	cfg.Remembrances = remembrancesCfg
 
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		config.Remembrances = remembrancesCfg
 	}); err != nil {
 		cfg.Remembrances = oldRemembrances
@@ -6086,6 +6176,7 @@ func UpdateRemembrances(remembrancesCfg RemembrancesConfig) error {
 
 // UpdateOpenLit updates OpenLit configuration and persists it to the config file.
 func UpdateOpenLit(openLitCfg OpenLitConfig) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -6093,7 +6184,7 @@ func UpdateOpenLit(openLitCfg OpenLitConfig) error {
 	oldOpenLit := cfg.OpenLit
 	cfg.OpenLit = openLitCfg
 
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		config.OpenLit = openLitCfg
 	}); err != nil {
 		cfg.OpenLit = oldOpenLit
@@ -6105,6 +6196,7 @@ func UpdateOpenLit(openLitCfg OpenLitConfig) error {
 
 // UpdateInternalTools updates internal tools configuration and persists it to the config file.
 func UpdateInternalTools(internalToolsCfg InternalToolsConfig) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -6112,7 +6204,7 @@ func UpdateInternalTools(internalToolsCfg InternalToolsConfig) error {
 	oldInternalTools := cfg.InternalTools
 	cfg.InternalTools = internalToolsCfg
 
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		config.InternalTools = internalToolsCfg
 	}); err != nil {
 		cfg.InternalTools = oldInternalTools
@@ -6123,6 +6215,7 @@ func UpdateInternalTools(internalToolsCfg InternalToolsConfig) error {
 }
 
 func UpdateProvider(name models.ModelProvider, apiKey string, baseURL string, disabled bool) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -6145,7 +6238,7 @@ func UpdateProvider(name models.ModelProvider, apiKey string, baseURL string, di
 	}
 	cfg.Providers[name] = newProvider
 
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		if config.Providers == nil {
 			config.Providers = make(map[models.ModelProvider]Provider)
 		}
@@ -6166,7 +6259,7 @@ func providerRequiresAPIKey(provider models.ModelProvider) bool {
 	return provider != models.ProviderCopilot && provider != models.ProviderOllama && provider != models.ProviderLlamaCpp && provider != models.ProviderOpenAICompatible
 }
 
-func refreshConfiguredDynamicModels() {
+func refreshConfiguredDynamicModels(cfg *Config) {
 	if cfg == nil {
 		return
 	}
@@ -6179,7 +6272,7 @@ func refreshConfiguredDynamicModels() {
 	// An overlay that owns the provider list (a Control-managed install) owns
 	// the local runtimes too: no detection, no refresh, and no model of a local
 	// runtime left from the cache or the environment (local_runtimes.go).
-	if LocalRuntimesOwnedByOverlay() {
+	if localRuntimesOwnedByOverlay(cfg) {
 		forgetLocalRuntimeModels()
 		return
 	}
@@ -6187,7 +6280,7 @@ func refreshConfiguredDynamicModels() {
 	providerCfg, ok := cfg.Providers[models.ProviderOllama]
 	if !ok {
 		// Auto-detect Ollama if not configured
-		if tryAutoDetectOllama() {
+		if tryAutoDetectOllama(cfg) {
 			providerCfg = cfg.Providers[models.ProviderOllama]
 			ok = true
 		}
@@ -6204,7 +6297,7 @@ func refreshConfiguredDynamicModels() {
 	// llama-cpp (llama-server)
 	llamaCppCfg, llamaCppOk := cfg.Providers[models.ProviderLlamaCpp]
 	if !llamaCppOk {
-		if tryAutoDetectLlamaCpp() {
+		if tryAutoDetectLlamaCpp(cfg) {
 			llamaCppCfg = cfg.Providers[models.ProviderLlamaCpp]
 			llamaCppOk = true
 		}
@@ -6220,7 +6313,7 @@ func refreshConfiguredDynamicModels() {
 }
 
 // tryAutoDetectOllama pings Ollama's native API and registers it as a provider if reachable.
-func tryAutoDetectOllama() bool {
+func tryAutoDetectOllama(cfg *Config) bool {
 	rawBase := strings.TrimSpace(os.Getenv("OLLAMA_BASE_URL"))
 	var pingURL string
 	if rawBase == "" {
@@ -6252,7 +6345,7 @@ func tryAutoDetectOllama() bool {
 
 // tryAutoDetectLlamaCpp pings the llama-server OpenAI-compat models endpoint
 // and registers it as a provider if reachable.
-func tryAutoDetectLlamaCpp() bool {
+func tryAutoDetectLlamaCpp(cfg *Config) bool {
 	baseURL := models.ResolveLlamaCppBaseURL("")
 	pingURL := strings.TrimRight(baseURL, "/") + "/models"
 
@@ -6274,7 +6367,7 @@ func tryAutoDetectLlamaCpp() bool {
 	return true
 }
 
-func ensureAgentDefaults() {
+func ensureAgentDefaults(cfg *Config) {
 	if cfg == nil {
 		return
 	}
@@ -6285,7 +6378,7 @@ func ensureAgentDefaults() {
 	// Coder first: every other agent inherits its model when it has none, so the
 	// coder must be resolved before the rest are considered.
 	if strings.TrimSpace(string(cfg.Agents[AgentCoder].Model)) == "" {
-		_ = setDefaultModelForAgent(AgentCoder)
+		_ = setDefaultModelForAgent(cfg, AgentCoder)
 	}
 	for _, agentName := range KnownAgentNames {
 		if agentName == AgentCoder {
@@ -6294,7 +6387,7 @@ func ensureAgentDefaults() {
 		if strings.TrimSpace(string(cfg.Agents[agentName].Model)) != "" {
 			continue
 		}
-		_ = setDefaultModelForAgent(agentName)
+		_ = setDefaultModelForAgent(cfg, agentName)
 	}
 }
 
@@ -6307,7 +6400,7 @@ func ensureAgentDefaults() {
 // file on every load, so nothing is lost by not saving it. Once a model is
 // present (this default or a later explicit user selection), it is left
 // untouched — a later user selection always wins over the coder model.
-func ensureEvaluatorDefaultModel(persist bool) {
+func ensureEvaluatorDefaultModel(cfg *Config, persist bool) {
 	if cfg == nil {
 		return
 	}
@@ -6324,7 +6417,7 @@ func ensureEvaluatorDefaultModel(persist bool) {
 	if !ok {
 		return
 	}
-	model := defaultJudgeModel(coder)
+	model := defaultJudgeModel(cfg, coder)
 
 	cfg.Evaluator.Model = model.ID
 	cfg.Evaluator.Provider = string(model.Provider)
@@ -6332,7 +6425,7 @@ func ensureEvaluatorDefaultModel(persist bool) {
 	if !persist {
 		return
 	}
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		config.Evaluator.Model = model.ID
 		config.Evaluator.Provider = string(model.Provider)
 	}); err != nil {
@@ -6346,10 +6439,10 @@ func ensureEvaluatorDefaultModel(persist bool) {
 // most capable small chat model of the coder's provider (Haiku, gpt-*-mini,
 // Gemini Flash...), else the coder model itself. The decision model is not a
 // candidate: it serves the /v1/systemone router API, not chat completions.
-func defaultJudgeModel(coder models.Model) models.Model {
+func defaultJudgeModel(cfg *Config, coder models.Model) models.Model {
 	supported := models.SupportedModels()
 	if title := cfg.Agents[AgentTitle].Model; strings.TrimSpace(string(title)) != "" && title != coder.ID {
-		if m, ok := supported[title]; ok && isSmallJudgeCandidate(m) && !isNonChatModel(m) && providerUsableForDefaults(m.Provider) {
+		if m, ok := supported[title]; ok && isSmallJudgeCandidate(m) && !isNonChatModel(m) && providerUsableForDefaults(cfg, m.Provider) {
 			return m
 		}
 	}
@@ -6443,6 +6536,7 @@ func firstModelForProvider(provider models.ModelProvider) (models.Model, bool) {
 // centrally keeps them out of reach of the API, the settings screens and the
 // setup tool, while the user's own entries stay writable.
 func UpdateMCPServer(name string, server MCPServer) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -6473,7 +6567,7 @@ func UpdateMCPServer(name string, server MCPServer) error {
 	}
 	cfg.MCPServers[name] = newServer
 
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		if config.MCPServers == nil {
 			config.MCPServers = make(map[string]MCPServer)
 		}
@@ -6497,6 +6591,7 @@ func mcpServerPath(name string) string { return "mcpServers." + name }
 // DeleteMCPServer removes one MCP server entry, refusing a locked one for the
 // reason UpdateMCPServer does.
 func DeleteMCPServer(name string) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -6510,7 +6605,7 @@ func DeleteMCPServer(name string) error {
 	}
 	delete(cfg.MCPServers, name)
 
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		delete(config.MCPServers, name)
 	}); err != nil {
 		cfg.MCPServers[name] = oldServer
@@ -6521,6 +6616,7 @@ func DeleteMCPServer(name string) error {
 }
 
 func UpdateLSP(language string, lsp LSPConfig) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -6544,7 +6640,7 @@ func UpdateLSP(language string, lsp LSPConfig) error {
 	}
 	cfg.LSP[language] = newLSP
 
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		if config.LSP == nil {
 			config.LSP = make(map[string]LSPConfig)
 		}
@@ -6562,6 +6658,7 @@ func UpdateLSP(language string, lsp LSPConfig) error {
 }
 
 func DeleteLSP(language string) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -6572,7 +6669,7 @@ func DeleteLSP(language string) error {
 	}
 	delete(cfg.LSP, language)
 
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		delete(config.LSP, language)
 	}); err != nil {
 		cfg.LSP[language] = oldLSP
@@ -6602,6 +6699,7 @@ func LoadGitHubToken() (string, error) {
 }
 
 func UpdateAgent(agentName AgentName, agent Agent) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -6627,7 +6725,7 @@ func UpdateAgent(agentName AgentName, agent Agent) error {
 	}
 	cfg.Agents[agentName] = agent
 
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		if config.Agents == nil {
 			config.Agents = make(map[AgentName]Agent)
 		}
@@ -6649,6 +6747,7 @@ func UpdateAgent(agentName AgentName, agent Agent) error {
 // falling back to the agent's own LLM model. It is false when the
 // configuration is not loaded.
 func PersonaSelectorUsesDecisionModel() bool {
+	cfg := Get()
 	if cfg == nil {
 		return false
 	}
@@ -6660,6 +6759,7 @@ func PersonaSelectorUsesDecisionModel() bool {
 // (useDecisionModel) or the context relevance filter (context enrichment or
 // memory context). It gates the decision model warm-up.
 func AnyDecisionConsumerEnabled() bool {
+	cfg := Get()
 	return cfg.AnyDecisionConsumerEnabled()
 }
 
@@ -6679,6 +6779,7 @@ func (c *Config) AnyDecisionConsumerEnabled() bool {
 // the persona-selector agent. Any other agent is rejected. The agent's model
 // and other settings are left untouched; the model may stay empty.
 func UpdateAgentUseDecisionModel(name AgentName, on bool) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -6697,7 +6798,7 @@ func UpdateAgentUseDecisionModel(name AgentName, on bool) error {
 	next.UseDecisionModel = on
 	cfg.Agents[name] = next
 
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		if config.Agents == nil {
 			config.Agents = make(map[AgentName]Agent)
 		}
@@ -6716,6 +6817,7 @@ func UpdateAgentUseDecisionModel(name AgentName, on bool) error {
 }
 
 func UpdateGeneral(workingDir, logFile string, debugLSP bool, contextPaths []string, dataDir string) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -6732,7 +6834,7 @@ func UpdateGeneral(workingDir, logFile string, debugLSP bool, contextPaths []str
 	cfg.ContextPaths = append([]string(nil), contextPaths...)
 	cfg.Data.Directory = dataDir
 
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		config.WorkingDir = workingDir
 		config.LogFile = logFile
 		config.DebugLSP = debugLSP
@@ -6751,6 +6853,7 @@ func UpdateGeneral(workingDir, logFile string, debugLSP bool, contextPaths []str
 }
 
 func UpdateServer(server APIServerConfig) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -6758,7 +6861,7 @@ func UpdateServer(server APIServerConfig) error {
 	oldServer := cfg.Server
 	cfg.Server = server
 
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		config.Server = server
 	}); err != nil {
 		cfg.Server = oldServer
@@ -6769,6 +6872,7 @@ func UpdateServer(server APIServerConfig) error {
 }
 
 func UpdateContainer(containerCfg ContainerConfig) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -6781,7 +6885,7 @@ func UpdateContainer(containerCfg ContainerConfig) error {
 	oldContainer := cfg.Container
 	cfg.Container = normalized
 
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		config.Container = normalized
 	}); err != nil {
 		cfg.Container = oldContainer
@@ -6797,6 +6901,7 @@ func UpdateContainer(containerCfg ContainerConfig) error {
 // the next load. The in-memory value is the one a fresh Load would produce,
 // i.e. the new global value with the project-local tightening re-applied.
 func UpdateSandbox(sandboxCfg SandboxConfig) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -6828,6 +6933,7 @@ func UpdateSandbox(sandboxCfg SandboxConfig) error {
 }
 
 func UpdateLua(lua LuaConfig) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -6842,7 +6948,7 @@ func UpdateLua(lua LuaConfig) error {
 	oldLua := cfg.Lua
 	cfg.Lua = lua
 
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		config.Lua = lua
 	}); err != nil {
 		cfg.Lua = oldLua
@@ -6894,6 +7000,7 @@ func NormalizeContainerConfig(containerCfg ContainerConfig) (ContainerConfig, er
 }
 
 func UpdateMCPGateway(gw MCPGatewayConfig) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -6904,7 +7011,7 @@ func UpdateMCPGateway(gw MCPGatewayConfig) error {
 	oldGW := cfg.MCPGateway
 	cfg.MCPGateway = gw
 
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		config.MCPGateway = gw
 	}); err != nil {
 		cfg.MCPGateway = oldGW
@@ -6917,6 +7024,7 @@ func UpdateMCPGateway(gw MCPGatewayConfig) error {
 // UpdateMCPServerConfig updates the MCPServer configuration block and persists
 // it to the config file.
 func UpdateMCPServerConfig(mcpSrv MCPServerConfig) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -6924,7 +7032,7 @@ func UpdateMCPServerConfig(mcpSrv MCPServerConfig) error {
 	old := cfg.MCPServer
 	cfg.MCPServer = mcpSrv
 
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		config.MCPServer = mcpSrv
 	}); err != nil {
 		cfg.MCPServer = old
@@ -6935,6 +7043,7 @@ func UpdateMCPServerConfig(mcpSrv MCPServerConfig) error {
 }
 
 func UpdateSnapshots(snap SnapshotsConfig) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -6942,7 +7051,7 @@ func UpdateSnapshots(snap SnapshotsConfig) error {
 	oldSnap := cfg.Snapshots
 	cfg.Snapshots = snap
 
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		config.Snapshots = snap
 	}); err != nil {
 		cfg.Snapshots = oldSnap
@@ -6972,6 +7081,7 @@ func normalizeStringSlice(values []string) []string {
 }
 
 func UpdateCronJobs(cronJobs CronJobsConfig) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -6982,7 +7092,7 @@ func UpdateCronJobs(cronJobs CronJobsConfig) error {
 	oldCronJobs := cfg.CronJobs
 	cfg.CronJobs = cronJobs
 
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		config.CronJobs = cronJobs
 	}); err != nil {
 		cfg.CronJobs = oldCronJobs
@@ -7145,6 +7255,7 @@ func normalizeEvaluatorConfig(eval EvaluatorConfig) (EvaluatorConfig, error) {
 }
 
 func UpdateEvaluator(eval EvaluatorConfig) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -7157,14 +7268,14 @@ func UpdateEvaluator(eval EvaluatorConfig) error {
 	oldEval := cfg.Evaluator
 	cfg.Evaluator = normalized
 
-	configFile, err := ResolveConfigFilePath()
+	configFile, err := resolveConfigFilePath(cfg)
 	if err != nil {
 		cfg.Evaluator = oldEval
 		return err
 	}
 	persistEmptyEvaluator := configFileFormat(configFile) != "toml"
 
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		config.Evaluator = normalized
 		if !persistEmptyEvaluator && !normalized.Enabled && normalized.Model == "" {
 			config.Evaluator = EvaluatorConfig{}
@@ -7178,6 +7289,7 @@ func UpdateEvaluator(eval EvaluatorConfig) error {
 }
 
 func UpdateBash(bash BashConfig) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -7185,7 +7297,7 @@ func UpdateBash(bash BashConfig) error {
 	oldBash := cfg.Bash
 	cfg.Bash = bash
 
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		config.Bash = bash
 	}); err != nil {
 		cfg.Bash = oldBash
@@ -7198,6 +7310,7 @@ func UpdateBash(bash BashConfig) error {
 // UpdateTokenOptimization updates the Token Optimization configuration and
 // persists it to the config file.
 func UpdateTokenOptimization(to TokenOptimizationConfig) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -7205,7 +7318,7 @@ func UpdateTokenOptimization(to TokenOptimizationConfig) error {
 	old := cfg.TokenOptimization
 	cfg.TokenOptimization = to
 
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		config.TokenOptimization = to
 	}); err != nil {
 		cfg.TokenOptimization = old
@@ -7220,6 +7333,7 @@ func UpdateTokenOptimization(to TokenOptimizationConfig) error {
 // unsupported level is rejected so a typo can never silently disable the feature
 // (or enable an unknown one). Session overrides set via /caveman are unaffected.
 func UpdateCaveman(cm CavemanConfig) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -7237,7 +7351,7 @@ func UpdateCaveman(cm CavemanConfig) error {
 	old := cfg.Caveman
 	cfg.Caveman = cm
 
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		config.Caveman = cm
 	}); err != nil {
 		cfg.Caveman = old
@@ -7249,6 +7363,7 @@ func UpdateCaveman(cm CavemanConfig) error {
 
 // UpdateSkillsCatalog updates skills catalog configuration and persists it to the config file.
 func UpdateSkillsCatalog(sc SkillsCatalogConfig) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -7264,7 +7379,7 @@ func UpdateSkillsCatalog(sc SkillsCatalogConfig) error {
 	oldSC := cfg.SkillsCatalog
 	cfg.SkillsCatalog = sc
 
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		config.SkillsCatalog = sc
 	}); err != nil {
 		cfg.SkillsCatalog = oldSC
@@ -7276,6 +7391,7 @@ func UpdateSkillsCatalog(sc SkillsCatalogConfig) error {
 
 // UpdatePersonaAutoSelect updates persona auto-select configuration and persists it.
 func UpdatePersonaAutoSelect(pasCfg PersonaAutoSelectConfig) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -7283,7 +7399,7 @@ func UpdatePersonaAutoSelect(pasCfg PersonaAutoSelectConfig) error {
 	old := cfg.PersonaAutoSelect
 	cfg.PersonaAutoSelect = pasCfg
 
-	if err := updateCfgFile(func(config *Config) {
+	if err := updateCfgFile(cfg, func(config *Config) {
 		config.PersonaAutoSelect = pasCfg
 	}); err != nil {
 		cfg.PersonaAutoSelect = old

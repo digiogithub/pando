@@ -61,10 +61,10 @@ func TestProviderAccountResolvedAtUse(t *testing.T) {
 // loadWithConfig loads a project config with the given JSON and an isolated home.
 func loadWithConfig(t *testing.T, body string) (projectDir string) {
 	t.Helper()
-	cfg = nil
+	current.Store(nil)
 	viper.Reset()
 	t.Cleanup(func() {
-		cfg = nil
+		current.Store(nil)
 		viper.Reset()
 	})
 	home := t.TempDir()

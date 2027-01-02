@@ -330,13 +330,13 @@ func TestMigrateLockedStaysInMemory(t *testing.T) {
 	}
 	// Re-create the pre-migration state, then lock the destination.
 	path := writeHomeConfig(t, legacyRouterTOML)
-	cfg.DecisionModel = DecisionModelConfig{}
-	cfg.ModelAutoMode.LegacyRouter = &DecisionRouterConfig{Provider: DecisionProviderCustom, BaseURL: "https://gw.example.com", Model: "jev-latest"}
+	Get().DecisionModel = DecisionModelConfig{}
+	Get().ModelAutoMode.LegacyRouter = &DecisionRouterConfig{Provider: DecisionProviderCustom, BaseURL: "https://gw.example.com", Model: "jev-latest"}
 	overlayMu.Lock()
 	lockedKeys = []string{"decisionModel"}
 	overlayMu.Unlock()
 
-	migrateLegacyDecisionModel()
+	migrateLegacyDecisionModel(Get())
 
 	if got := Get().DecisionModel.Router.Model; got != "jev-latest" {
 		t.Fatalf("not migrated in memory: %q", got)

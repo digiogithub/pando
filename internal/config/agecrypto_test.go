@@ -10,7 +10,7 @@ import (
 )
 
 func resetAgeKeyTestState() {
-	cfg = nil
+	current.Store(nil)
 	SetAgeKeysOverride("")
 }
 
@@ -59,7 +59,7 @@ func TestEncryptDecryptSensitiveConfigFields(t *testing.T) {
 		},
 	}
 
-	encrypted, err := encryptSensitiveConfigFields(cfg)
+	encrypted, err := encryptSensitiveConfigFields(Get(), cfg)
 	if err != nil {
 		t.Fatalf("encryptSensitiveConfigFields() error = %v", err)
 	}
@@ -110,7 +110,7 @@ func TestEncryptDecryptSensitiveConfigFields(t *testing.T) {
 		t.Fatal("code embedding API key was not encrypted")
 	}
 
-	if err := decryptSensitiveConfigFields(encrypted); err != nil {
+	if err := decryptSensitiveConfigFields(Get(), encrypted); err != nil {
 		t.Fatalf("decryptSensitiveConfigFields() error = %v", err)
 	}
 	if encrypted.InternalTools.ExaAPIKey != "exa-secret" {
@@ -165,12 +165,12 @@ func TestLoadOrCreateAgeKeyManagerStoresKeysInUserPandoPath(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 
-	_, err := loadOrCreateAgeKeyManager()
+	_, err := loadOrCreateAgeKeyManager(Get())
 	if err != nil {
 		t.Fatalf("loadOrCreateAgeKeyManager() error = %v", err)
 	}
 
-	keyDir, publicKeyPath, privateKeyPath, err := pandoAgeKeyPaths()
+	keyDir, publicKeyPath, privateKeyPath, err := pandoAgeKeyPaths(Get())
 	if err != nil {
 		t.Fatalf("pandoAgeKeyPaths() error = %v", err)
 	}
@@ -216,23 +216,23 @@ func TestResolveMCPServerSecrets(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 
-	encryptedArg, err := encryptSecretString("--token=secret")
+	encryptedArg, err := encryptSecretString(Get(), "--token=secret")
 	if err != nil {
 		t.Fatalf("encryptSecretString(arg) error = %v", err)
 	}
-	encryptedEnv, err := encryptSecretString("plain-token")
+	encryptedEnv, err := encryptSecretString(Get(), "plain-token")
 	if err != nil {
 		t.Fatalf("encryptSecretString(env) error = %v", err)
 	}
-	encryptedHeader, err := encryptSecretString("Bearer abc123")
+	encryptedHeader, err := encryptSecretString(Get(), "Bearer abc123")
 	if err != nil {
 		t.Fatalf("encryptSecretString(header) error = %v", err)
 	}
-	encryptedCommand, err := encryptSecretString("/usr/bin/demo")
+	encryptedCommand, err := encryptSecretString(Get(), "/usr/bin/demo")
 	if err != nil {
 		t.Fatalf("encryptSecretString(command) error = %v", err)
 	}
-	encryptedURL, err := encryptSecretString("https://example.com/mcp")
+	encryptedURL, err := encryptSecretString(Get(), "https://example.com/mcp")
 	if err != nil {
 		t.Fatalf("encryptSecretString(url) error = %v", err)
 	}
@@ -271,11 +271,11 @@ func TestResolveMCPServerSecretsWithAuth(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 
-	encryptedToken, err := encryptSecretString("secret-token")
+	encryptedToken, err := encryptSecretString(Get(), "secret-token")
 	if err != nil {
 		t.Fatalf("encryptSecretString(token) error = %v", err)
 	}
-	encryptedClientSecret, err := encryptSecretString("secret-oauth")
+	encryptedClientSecret, err := encryptSecretString(Get(), "secret-oauth")
 	if err != nil {
 		t.Fatalf("encryptSecretString(oauth secret) error = %v", err)
 	}
@@ -326,7 +326,7 @@ func TestNamedAgeKeySetsUseSeparateStorage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("TransformSecretString(team-A) error = %v", err)
 	}
-	teamDir, _, _, err := pandoAgeKeyPaths()
+	teamDir, _, _, err := pandoAgeKeyPaths(Get())
 	if err != nil {
 		t.Fatalf("pandoAgeKeyPaths(team-A) error = %v", err)
 	}
@@ -335,7 +335,7 @@ func TestNamedAgeKeySetsUseSeparateStorage(t *testing.T) {
 	}
 
 	SetAgeKeysOverride("team-B")
-	otherDir, _, _, err := pandoAgeKeyPaths()
+	otherDir, _, _, err := pandoAgeKeyPaths(Get())
 	if err != nil {
 		t.Fatalf("pandoAgeKeyPaths(team-B) error = %v", err)
 	}

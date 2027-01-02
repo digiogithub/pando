@@ -74,6 +74,7 @@ func (r DecisionRouterConfig) EffectiveProvider() DecisionProviderKind { return 
 
 // EffectiveBaseURL returns the API root for the decision provider.
 func (r DecisionRouterConfig) EffectiveBaseURL() string {
+	cfg := Get()
 	configured := strings.TrimSpace(r.BaseURL)
 	switch r.kind() {
 	case DecisionProviderTypeSafe:
@@ -100,9 +101,13 @@ func (r DecisionRouterConfig) EffectiveBaseURL() string {
 // EffectiveAPIKey returns the decrypted key with "$ENV" references expanded.
 // For the typesafe provider an empty key falls back to $TYPESAFE_API_KEY.
 func (r DecisionRouterConfig) EffectiveAPIKey() string {
+	return r.effectiveAPIKey(Get())
+}
+
+func (r DecisionRouterConfig) effectiveAPIKey(cfg *Config) string {
 	key := strings.TrimSpace(r.APIKey)
 	if IsEncryptedSecretString(key) {
-		if dec, err := decryptSecretString(key); err == nil {
+		if dec, err := decryptSecretString(cfg, key); err == nil {
 			key = strings.TrimSpace(dec)
 		} else {
 			key = ""
@@ -154,6 +159,10 @@ func validHTTPURL(raw string) bool {
 // decisionModel. Errors block a save; warnings (missing TypeSafe key) never do.
 // An empty model is valid here: features that need it check for it themselves.
 func ValidateDecisionModel(d DecisionModelConfig) (errs []FieldError, warnings []string) {
+	return validateDecisionModel(Get(), d)
+}
+
+func validateDecisionModel(cfg *Config, d DecisionModelConfig) (errs []FieldError, warnings []string) {
 	addErr := func(field, format string, args ...any) {
 		errs = append(errs, FieldError{Field: field, Message: fmt.Sprintf(format, args...)})
 	}
@@ -175,7 +184,7 @@ func ValidateDecisionModel(d DecisionModelConfig) (errs []FieldError, warnings [
 	if d.Router.kind() == DecisionProviderOllama && strings.HasSuffix(strings.ToLower(model), ":cloud") {
 		addErr("router.model", "System One requires a local Ollama model; %q is a cloud model", model)
 	}
-	if d.Router.kind() == DecisionProviderTypeSafe && d.Router.EffectiveAPIKey() == "" {
+	if d.Router.kind() == DecisionProviderTypeSafe && d.Router.effectiveAPIKey(cfg) == "" {
 		warnings = append(warnings, "typesafe provider has no API key: set router.apiKey or $"+TypeSafeAPIKeyEnv)
 	}
 	if d.TimeoutMs < 0 {
@@ -206,7 +215,7 @@ func normalizeDecisionModel(d DecisionModelConfig) DecisionModelConfig {
 // When decisionModel already has a model it wins and the legacy values are
 // only dropped from memory. The legacy router (including its encrypted key) is
 // copied untouched.
-func migrateLegacyDecisionModel() {
+func migrateLegacyDecisionModel(cfg *Config) {
 	if cfg == nil {
 		return
 	}
@@ -234,7 +243,7 @@ func migrateLegacyDecisionModel() {
 		logging.Warn("config file is locked: decisionModel migrated in memory only", "error", err)
 		return
 	}
-	if err := updateCfgFile(func(c *Config) {
+	if err := updateCfgFile(cfg, func(c *Config) {
 		if strings.TrimSpace(c.DecisionModel.Router.Model) == "" {
 			if c.ModelAutoMode.LegacyRouter != nil && strings.TrimSpace(c.ModelAutoMode.LegacyRouter.Model) != "" {
 				c.DecisionModel.Router = *c.ModelAutoMode.LegacyRouter
@@ -255,6 +264,7 @@ func migrateLegacyDecisionModel() {
 // UpdateDecisionModel validates, persists and applies the block. The router API
 // key is stored encrypted; an empty incoming key keeps the stored one.
 func UpdateDecisionModel(d DecisionModelConfig) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -277,7 +287,7 @@ func UpdateDecisionModel(d DecisionModelConfig) error {
 	}
 	cfg.DecisionModel = d
 
-	if err := updateCfgFile(func(c *Config) {
+	if err := updateCfgFile(cfg, func(c *Config) {
 		next := d
 		if keepKey {
 			next.Router.APIKey = c.DecisionModel.Router.APIKey
@@ -293,6 +303,7 @@ func UpdateDecisionModel(d DecisionModelConfig) error {
 
 // ClearDecisionModelAPIKey removes the stored decision provider API key.
 func ClearDecisionModelAPIKey() error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -301,7 +312,7 @@ func ClearDecisionModelAPIKey() error {
 	}
 	old := cfg.DecisionModel
 	cfg.DecisionModel.Router.APIKey = ""
-	if err := updateCfgFile(func(c *Config) {
+	if err := updateCfgFile(cfg, func(c *Config) {
 		c.DecisionModel.Router.APIKey = ""
 	}); err != nil {
 		cfg.DecisionModel = old

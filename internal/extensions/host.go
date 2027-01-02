@@ -24,31 +24,47 @@ import (
 // configView adapts *config.Config to extension.ConfigView.
 type configView struct {
 	cfg *config.Config
+	// live follows the configuration in effect, which a reload replaces.
+	live bool
+}
+
+func newConfigView(cfg *config.Config) configView {
+	return configView{cfg: cfg, live: cfg == config.Get()}
+}
+
+func (v configView) config() *config.Config {
+	if v.live {
+		return config.Get()
+	}
+	return v.cfg
 }
 
 func (v configView) WorkingDir() string {
-	if v.cfg == nil {
+	cfg := v.config()
+	if cfg == nil {
 		return ""
 	}
-	return v.cfg.WorkingDir
+	return cfg.WorkingDir
 }
 
 func (v configView) DataDir() string {
-	if v.cfg == nil {
+	cfg := v.config()
+	if cfg == nil {
 		return ""
 	}
-	dir := v.cfg.Data.Directory
+	dir := cfg.Data.Directory
 	if dir == "" {
 		return ""
 	}
 	if filepath.IsAbs(dir) {
 		return dir
 	}
-	return filepath.Join(v.cfg.WorkingDir, dir)
+	return filepath.Join(cfg.WorkingDir, dir)
 }
 
 func (v configView) Debug() bool {
-	return v.cfg != nil && v.cfg.Debug
+	cfg := v.config()
+	return cfg != nil && cfg.Debug
 }
 
 // Lookup resolves a dotted path against the JSON representation of the
@@ -56,10 +72,11 @@ func (v configView) Debug() bool {
 // having to enumerate every field. It returns decoded copies, never live
 // pointers into the configuration.
 func (v configView) Lookup(path string) (any, bool) {
-	if v.cfg == nil || path == "" {
+	cfg := v.config()
+	if cfg == nil || path == "" {
 		return nil, false
 	}
-	raw, err := json.Marshal(v.cfg)
+	raw, err := json.Marshal(cfg)
 	if err != nil {
 		return nil, false
 	}
@@ -190,7 +207,7 @@ func NewManager(opts Options) *extension.Manager {
 		Disabled: disabled,
 		Logger:   log,
 		Host: extension.HostServices{
-			Config:         configView{cfg: cfg},
+			Config:         newConfigView(cfg),
 			ConfigOverlays: overlayController{},
 			// Nil unless the host registered a runner, so an extension can
 			// tell an agent-less process from one it may drive.
@@ -217,7 +234,7 @@ func Load(ctx context.Context, opts Options) *extension.Manager {
 			cfg = config.Get()
 		}
 		entries, disabled := entriesFrom(cfg)
-		mgr.Reconfigure(entries, disabled, configView{cfg: cfg})
+		mgr.Reconfigure(entries, disabled, newConfigView(cfg))
 	}
 	if err := mgr.Load(ctx); err != nil {
 		logging.Warn("Some extensions failed to load", "error", err)

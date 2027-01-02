@@ -209,6 +209,7 @@ func (c *Config) LSPActivationSettings() LSPActivationSettings {
 
 // UpdateLSPActivation validates and persists the global activation knobs.
 func UpdateLSPActivation(s LSPActivationSettings) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}
@@ -259,7 +260,7 @@ func UpdateLSPActivation(s LSPActivationSettings) error {
 	}
 
 	apply(cfg)
-	if err := updateCfgFile(apply); err != nil {
+	if err := updateCfgFile(cfg, apply); err != nil {
 		apply2 := func(c *Config) {
 			c.LSPAutoActivate = old.AutoActivate
 			c.LSPActivateOn = old.ActivateOn

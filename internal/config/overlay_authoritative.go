@@ -85,9 +85,7 @@ func lookupPath(tree map[string]any, segments []string) (any, bool) {
 // defaults) is covered because the copy is taken from the merged view, and the
 // decode goes through a second viper so the same hooks apply.
 func unmarshalLoaded(c *Config) error {
-	overlayMu.RLock()
-	owned := append([]authoritativeSubtree(nil), authoritative...)
-	overlayMu.RUnlock()
+	owned := overlayFor(c).authoritative
 	if len(owned) == 0 {
 		return viper.Unmarshal(c)
 	}

@@ -57,7 +57,7 @@ func TestLinksThatLeaveTheProjectNeedTrust(t *testing.T) {
 				write(t, filepath.Join(dir, ".pando.toml"), "[Data]\nDirectory = 'state'\n")
 			}
 			load := func() error {
-				cfg = nil
+				current.Store(nil)
 				viper.Reset()
 				_, err := Load(dir, false)
 				return err

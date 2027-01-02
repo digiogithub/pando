@@ -165,10 +165,10 @@ func readProjectSandboxConfig(workingDir string) SandboxConfig {
 // outranks both files); every other field is recomputed from the global and
 // project sections with tightenSandboxConfig, so a project value that would
 // loosen the global one is dropped.
-func applySandboxProjectRule(global, project, merged SandboxConfig, workspace string) SandboxConfig {
+func applySandboxProjectRule(cfg *Config, global, project, merged SandboxConfig, workspace string) SandboxConfig {
 	out := tightenSandboxConfig(global, project, workspace)
 
-	changed := OverlayChangedKeys()
+	changed := overlayFor(cfg).changed
 	touched := func(field string) bool {
 		path := "sandbox." + field
 		for _, key := range changed {

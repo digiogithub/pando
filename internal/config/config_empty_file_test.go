@@ -21,7 +21,7 @@ func TestUpdateConfigFileAtCommentOnlyFile(t *testing.T) {
 		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		err := updateConfigFileAt(func() (string, error) { return path, nil }, func(c *Config) {
+		err := updateConfigFileAt(Get(), func() (string, error) { return path, nil }, func(c *Config) {
 			c.Sandbox.Mode = SandboxModeReadOnly
 		})
 		if err != nil {

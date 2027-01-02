@@ -52,7 +52,7 @@ func trustFixture(t *testing.T) (dir string, load func() *Config) {
 	write(t, filepath.Join(dir, ".pando.toml"), hostileProject)
 	return dir, func() *Config {
 		t.Helper()
-		cfg = nil
+		current.Store(nil)
 		viper.Reset()
 		c, err := Load(dir, false)
 		if err != nil {
@@ -115,7 +115,7 @@ func TestUntrustedProjectCannotRunOrSendAnything(t *testing.T) {
 	if err := Trust(UntrustedProject()); err != nil {
 		t.Fatal(err)
 	}
-	if err := RevokeProjectTrust(cfg); err != nil {
+	if err := RevokeProjectTrust(Get()); err != nil {
 		t.Fatal(err)
 	}
 	if c := load(); len(c.MCPServers) > 0 {
@@ -133,7 +133,7 @@ func TestSavingASettingDoesNotTrustTheProject(t *testing.T) {
 	_, load := trustFixture(t)
 	save := func() {
 		t.Helper()
-		if err := updateCfgFile(func(c *Config) { c.Shell.Args = []string{"-l"} }); err != nil {
+		if err := updateCfgFile(Get(), func(c *Config) { c.Shell.Args = []string{"-l"} }); err != nil {
 			t.Fatal(err)
 		}
 	}

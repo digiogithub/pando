@@ -161,6 +161,8 @@ func runAGUIServe(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return fmt.Errorf("failed to initialize app: %w", err)
 	}
+	cfg = config.Get() // an extension may have changed it since it was loaded
+
 	defer pandoApp.Shutdown()
 
 	if !noTLS && (tlsCert == "" || tlsKey == "") {

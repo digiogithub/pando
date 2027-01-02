@@ -29,8 +29,8 @@ func TestLoadDoesNotRewriteConfigFile(t *testing.T) {
 	}
 
 	viper.Reset()
-	cfg = nil
-	t.Cleanup(func() { cfg = nil; viper.Reset() })
+	current.Store(nil)
+	t.Cleanup(func() { current.Store(nil); viper.Reset() })
 	if _, err := Load(projectDir, false); err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -42,7 +42,7 @@ func TestLoadDoesNotRewriteConfigFile(t *testing.T) {
 	if string(after) != body {
 		t.Fatalf("Load rewrote the config file:\n--- before ---\n%s--- after ---\n%s", body, after)
 	}
-	if cfg.Evaluator.Model == "" {
+	if Get().Evaluator.Model == "" {
 		t.Fatal("evaluator model should still be seeded in memory")
 	}
 }

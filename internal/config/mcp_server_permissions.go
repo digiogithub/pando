@@ -39,8 +39,8 @@ func globalMCPPermissions() string {
 // tighten the mode (auto -> ask -> deny). An overlay that changed the key is
 // authoritative, as it is for the sandbox, and the --permissions flag is
 // applied after Load, so both still can loosen it.
-func applyMCPPermissionsProjectRule(global, merged string) string {
-	for _, key := range OverlayChangedKeys() {
+func applyMCPPermissionsProjectRule(cfg *Config, global, merged string) string {
+	for _, key := range overlayFor(cfg).changed {
 		if pathsOverlap(key, mcpPermissionsKey) {
 			return merged
 		}

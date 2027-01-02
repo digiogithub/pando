@@ -21,7 +21,7 @@ func TestSavingASettingKeepsTheOthers(t *testing.T) {
 	for name, content := range files {
 		t.Run(name, func(t *testing.T) {
 			isolateGlobalConfig(t)
-			t.Cleanup(func() { cfg = nil; viper.Reset() })
+			t.Cleanup(func() { current.Store(nil); viper.Reset() })
 			dir := t.TempDir()
 			file := filepath.Join(dir, name)
 			if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
@@ -29,7 +29,7 @@ func TestSavingASettingKeepsTheOthers(t *testing.T) {
 			}
 			load := func() map[string]string {
 				t.Helper()
-				cfg = nil
+				current.Store(nil)
 				viper.Reset()
 				c, err := Load(dir, false)
 				if err != nil {
@@ -86,7 +86,7 @@ func TestSavingASettingKeepsTheOthers(t *testing.T) {
 			}
 			off := load()
 			expect("off", saved, off, "autoCompact", "skills.enabled", "llmCache.enabled", "providerAccounts", "providers.openai.apiKey")
-			if cfg.LLMCache.Enabled || name == ".pando.toml" && (cfg.AutoCompact || cfg.Skills.Enabled) {
+			if Get().LLMCache.Enabled || name == ".pando.toml" && (Get().AutoCompact || Get().Skills.Enabled) {
 				t.Error("a setting that was turned off came back")
 			}
 
@@ -104,13 +104,13 @@ func TestSavingASettingKeepsTheOthers(t *testing.T) {
 // configuration that cannot be compared is saved anyway.
 func TestSaveDoesNotReadTheConfigInUse(t *testing.T) {
 	isolateGlobalConfig(t)
-	t.Cleanup(func() { cfg = nil; viper.Reset() })
+	t.Cleanup(func() { current.Store(nil); viper.Reset() })
 	dir := t.TempDir()
 	file := filepath.Join(dir, ".pando.toml")
 	if err := os.WriteFile(file, []byte("[tui]\ntheme = 'dracula'\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg = nil
+	current.Store(nil)
 	viper.Reset()
 	if _, err := Load(dir, false); err != nil {
 		t.Fatal(err)
@@ -128,10 +128,10 @@ func TestSaveDoesNotReadTheConfigInUse(t *testing.T) {
 		return tree
 	}
 
-	if !cfg.AutoCompact {
+	if !Get().AutoCompact {
 		t.Fatal("automatic compaction should be on by default")
 	}
-	if err := updateCfgFile(func(c *Config) { c.AutoCompact = false }); err != nil {
+	if err := updateCfgFile(Get(), func(c *Config) { c.AutoCompact = false }); err != nil {
 		t.Fatal(err)
 	}
 	if got, ok := lookupFold(saved(), "AutoCompact"); !ok || got != false {
@@ -157,7 +157,7 @@ func TestSaveDoesNotReadTheConfigInUse(t *testing.T) {
 // saves the file by itself.
 func TestMigrationAtStartKeepsTheDefaults(t *testing.T) {
 	isolateGlobalConfig(t)
-	t.Cleanup(func() { cfg = nil; viper.Reset(); loadedConfig.Store(nil) })
+	t.Cleanup(func() { current.Store(nil); viper.Reset(); loadedConfig.Store(nil) })
 	dir := t.TempDir()
 	file := filepath.Join(dir, ".pando.toml")
 	old := "[ModelAutoMode]\nenabled = true\n[ModelAutoMode.Router]\nprovider = 'ollama'\nmodel = 'm'\n"
@@ -166,14 +166,14 @@ func TestMigrationAtStartKeepsTheDefaults(t *testing.T) {
 	}
 	loadedConfig.Store(nil)
 	for range 2 {
-		cfg = nil
+		current.Store(nil)
 		viper.Reset()
 		if _, err := Load(dir, false); err != nil {
 			t.Fatal(err)
 		}
-		if !cfg.AutoCompact || !cfg.Skills.Enabled || !cfg.AGUI.RequireToken || cfg.Data.Directory == "" {
+		if !Get().AutoCompact || !Get().Skills.Enabled || !Get().AGUI.RequireToken || Get().Data.Directory == "" {
 			t.Errorf("defaults lost: AutoCompact %v, skills %v, AG-UI token %v, data directory %q",
-				cfg.AutoCompact, cfg.Skills.Enabled, cfg.AGUI.RequireToken, cfg.Data.Directory)
+				Get().AutoCompact, Get().Skills.Enabled, Get().AGUI.RequireToken, Get().Data.Directory)
 		}
 	}
 	if data, err := os.ReadFile(file); err != nil || string(data) == old {

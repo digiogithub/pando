@@ -144,6 +144,16 @@ type browserRegistry struct {
 	// allowed browser_navigate to open (see browser_permissions.go).
 	approvedOrigins map[string]map[string]bool
 	cfg             *config.InternalToolsConfig
+	// live follows the configuration in effect, which a reload replaces.
+	live bool
+}
+
+// settings returns the browser settings. Callers hold mu.
+func (r *browserRegistry) settings() *config.InternalToolsConfig {
+	if c := config.Get(); r.live && c != nil {
+		return &c.InternalTools
+	}
+	return r.cfg
 }
 
 var globalBrowserRegistry = &browserRegistry{
@@ -158,6 +168,8 @@ func InitBrowserRegistry(cfg *config.InternalToolsConfig) {
 	globalBrowserRegistry.mu.Lock()
 	defer globalBrowserRegistry.mu.Unlock()
 	globalBrowserRegistry.cfg = cfg
+	c := config.Get()
+	globalBrowserRegistry.live = c != nil && cfg == &c.InternalTools
 }
 
 // launchBrowser starts a browser for a pando session. A package variable so
@@ -188,7 +200,7 @@ func GetOrCreateBrowserSession(sessionID string) (*browserSession, error) {
 		return st.sess, st.err
 	}
 
-	cfg := reg.cfg
+	cfg := reg.settings()
 	if cfg == nil {
 		reg.mu.Unlock()
 		return nil, fmt.Errorf("browser registry not initialized")
@@ -722,7 +734,9 @@ func getBrowserCtxWithTimeout(pandoCtx context.Context, overrideSeconds ...int) 
 		return nil, nil, err
 	}
 
-	cfg := globalBrowserRegistry.cfg
+	globalBrowserRegistry.mu.Lock()
+	cfg := globalBrowserRegistry.settings()
+	globalBrowserRegistry.mu.Unlock()
 	timeout := 30 * time.Second
 	if cfg != nil {
 		configuredTimeout := time.Duration(cfg.BrowserTimeout) * time.Second

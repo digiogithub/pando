@@ -70,6 +70,7 @@ type SetupStatus struct {
 // GetSetupStatus computes the first-run assistant status for the current
 // working directory.
 func GetSetupStatus() (SetupStatus, error) {
+	cfg := Get()
 	if cfg == nil {
 		return SetupStatus{}, ErrConfigNotLoaded
 	}
@@ -94,7 +95,7 @@ func GetSetupStatus() (SetupStatus, error) {
 	}
 
 	for _, provider := range defaultProviderPreference() {
-		if providerUsableForDefaults(provider) {
+		if providerUsableForDefaults(cfg, provider) {
 			status.HasUsableProvider = true
 			break
 		}
@@ -122,6 +123,7 @@ func GetSetupStatus() (SetupStatus, error) {
 // a person screens whose answers the core refuses to write. A configuration
 // the user wrote themselves never qualifies: only locked paths do.
 func SetupSatisfiedByOverlay() bool {
+	cfg := Get()
 	if cfg == nil {
 		return false
 	}
@@ -223,6 +225,7 @@ func defaultGlobalSetupConfigPath() (string, error) {
 //
 // It returns the path of the file that will receive the settings.
 func PrepareSetupScope(scope string) (string, error) {
+	cfg := Get()
 	if cfg == nil {
 		return "", ErrConfigNotLoaded
 	}
@@ -358,6 +361,7 @@ func SecondaryAgentNames() []AgentName {
 // ApplySetupRemembrances enables Remembrances with local Ollama embedding
 // models, keeping every other Remembrances setting as it is.
 func ApplySetupRemembrances(documentModel, codeModel string) error {
+	cfg := Get()
 	if cfg == nil {
 		return fmt.Errorf("config not loaded")
 	}

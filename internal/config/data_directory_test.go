@@ -14,7 +14,7 @@ import (
 // directory. Files already saved that way recover too.
 func TestSavingASettingKeepsTheDataDirectory(t *testing.T) {
 	isolateGlobalConfig(t)
-	t.Cleanup(func() { cfg = nil; viper.Reset() })
+	t.Cleanup(func() { current.Store(nil); viper.Reset() })
 	dir := t.TempDir()
 	file := filepath.Join(dir, ".pando.toml")
 	if err := os.WriteFile(file, []byte("[[ProviderAccounts]]\nid = 'a'\ntype = 'openai'\napiKey = 'k'\n"), 0o600); err != nil {
@@ -22,7 +22,7 @@ func TestSavingASettingKeepsTheDataDirectory(t *testing.T) {
 	}
 	load := func() *Config {
 		t.Helper()
-		cfg = nil
+		current.Store(nil)
 		viper.Reset()
 		c, err := Load(dir, false)
 		if err != nil {

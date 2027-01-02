@@ -18,11 +18,11 @@ import (
 func resetOverlayState(t *testing.T) {
 	t.Helper()
 	ClearOverlayProviders()
-	cfg = nil
+	current.Store(nil)
 	viper.Reset()
 	t.Cleanup(func() {
 		ClearOverlayProviders()
-		cfg = nil
+		current.Store(nil)
 		viper.Reset()
 	})
 }
@@ -290,9 +290,9 @@ func TestReloadReappliesOverlay(t *testing.T) {
 	if Get().TUI.Theme != "corporate-v2" {
 		t.Fatalf("after reapply tui.theme = %q, want corporate-v2", Get().TUI.Theme)
 	}
-	// The pointer callers captured at load time must still be the live config.
-	if loaded.TUI.Theme != "corporate-v2" {
-		t.Fatalf("reload replaced the config pointer instead of updating it in place: %q", loaded.TUI.Theme)
+	// What a caller read before is not changed under it.
+	if loaded.TUI.Theme != "corporate" {
+		t.Fatalf("reload changed a configuration already read: %q", loaded.TUI.Theme)
 	}
 	if got := LockedKeys(); !reflect.DeepEqual(got, []string{"tui.theme"}) {
 		t.Fatalf("LockedKeys after reapply = %v, want [tui.theme]", got)

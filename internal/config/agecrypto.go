@@ -56,7 +56,7 @@ func normalizeAgeKeySetName(name string) string {
 	return result
 }
 
-func activeAgeKeySetName() string {
+func activeAgeKeySetName(cfg *Config) string {
 	if override := strings.TrimSpace(AgeKeysOverride()); override != "" {
 		return normalizeAgeKeySetName(override)
 	}
@@ -66,17 +66,17 @@ func activeAgeKeySetName() string {
 	return defaultAgeKeySetName
 }
 
-func pandoAgeKeyPaths() (dir, publicKeyPath, privateKeyPath string, err error) {
+func pandoAgeKeyPaths(cfg *Config) (dir, publicKeyPath, privateKeyPath string, err error) {
 	baseDir, err := pandoConfigHome()
 	if err != nil {
 		return "", "", "", err
 	}
-	dir = filepath.Join(baseDir, ageKeysDirName, activeAgeKeySetName())
+	dir = filepath.Join(baseDir, ageKeysDirName, activeAgeKeySetName(cfg))
 	return dir, filepath.Join(dir, agePublicKeyFileName), filepath.Join(dir, agePrivateKeyFileName), nil
 }
 
-func loadOrCreateAgeKeyManager() (*ageKeyManager, error) {
-	keyDir, publicKeyPath, privateKeyPath, err := pandoAgeKeyPaths()
+func loadOrCreateAgeKeyManager(cfg *Config) (*ageKeyManager, error) {
+	keyDir, publicKeyPath, privateKeyPath, err := pandoAgeKeyPaths(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -124,7 +124,7 @@ func loadAgeIdentity(path string) (*age.X25519Identity, error) {
 	return nil, fmt.Errorf("age private key file %s does not contain a valid identity", path)
 }
 
-func encryptSecretString(value string) (string, error) {
+func encryptSecretString(cfg *Config, value string) (string, error) {
 	if strings.TrimSpace(value) == "" || strings.HasPrefix(value, encryptedValuePrefix) {
 		return value, nil
 	}
@@ -132,7 +132,7 @@ func encryptSecretString(value string) (string, error) {
 		// An "env:NAME" reference holds no secret; keep it readable in the file.
 		return value, nil
 	}
-	km, err := loadOrCreateAgeKeyManager()
+	km, err := loadOrCreateAgeKeyManager(cfg)
 	if err != nil {
 		return "", err
 	}
@@ -150,7 +150,7 @@ func encryptSecretString(value string) (string, error) {
 	return encryptedValuePrefix + base64.StdEncoding.EncodeToString(buf.Bytes()), nil
 }
 
-func decryptSecretString(value string) (string, error) {
+func decryptSecretString(cfg *Config, value string) (string, error) {
 	if !strings.HasPrefix(value, encryptedValuePrefix) {
 		return value, nil
 	}
@@ -159,7 +159,7 @@ func decryptSecretString(value string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("failed to decode encrypted value: %w", err)
 	}
-	km, err := loadOrCreateAgeKeyManager()
+	km, err := loadOrCreateAgeKeyManager(cfg)
 	if err != nil {
 		return "", err
 	}
@@ -175,10 +175,11 @@ func decryptSecretString(value string) (string, error) {
 }
 
 func TransformSecretString(value string) (string, error) {
+	cfg := Get()
 	if strings.HasPrefix(strings.TrimSpace(value), encryptedValuePrefix) {
-		return decryptSecretString(value)
+		return decryptSecretString(cfg, value)
 	}
-	return encryptSecretString(value)
+	return encryptSecretString(cfg, value)
 }
 
 // EncryptSecretString is a thin exported wrapper around encryptSecretString
@@ -188,7 +189,8 @@ func TransformSecretString(value string) (string, error) {
 // key-handling logic. An empty value or one already carrying the
 // encryptedValuePrefix is returned unchanged (idempotent).
 func EncryptSecretString(value string) (string, error) {
-	return encryptSecretString(value)
+	cfg := Get()
+	return encryptSecretString(cfg, value)
 }
 
 // DecryptSecretString is a thin exported wrapper around decryptSecretString
@@ -196,7 +198,8 @@ func EncryptSecretString(value string) (string, error) {
 // is returned unchanged, so callers can pass plaintext (e.g. from a
 // pre-encryption legacy file) through safely.
 func DecryptSecretString(value string) (string, error) {
-	return decryptSecretString(value)
+	cfg := Get()
+	return decryptSecretString(cfg, value)
 }
 
 // IsEncryptedSecretString reports whether value carries the "age1:" envelope
@@ -207,15 +210,15 @@ func IsEncryptedSecretString(value string) bool {
 	return strings.HasPrefix(value, encryptedValuePrefix)
 }
 
-func ResolveMCPServerSecrets(server MCPServer) (MCPServer, error) {
+func resolveMCPServerSecrets(cfg *Config, server MCPServer) (MCPServer, error) {
 	resolved := server
 	var err error
 
-	resolved.Command, err = decryptSecretString(server.Command)
+	resolved.Command, err = decryptSecretString(cfg, server.Command)
 	if err != nil {
 		return MCPServer{}, fmt.Errorf("decrypt MCP command: %w", err)
 	}
-	resolved.URL, err = decryptSecretString(server.URL)
+	resolved.URL, err = decryptSecretString(cfg, server.URL)
 	if err != nil {
 		return MCPServer{}, fmt.Errorf("decrypt MCP url: %w", err)
 	}
@@ -223,7 +226,7 @@ func ResolveMCPServerSecrets(server MCPServer) (MCPServer, error) {
 	if len(server.Args) > 0 {
 		resolved.Args = make([]string, len(server.Args))
 		for i, arg := range server.Args {
-			resolved.Args[i], err = decryptSecretString(arg)
+			resolved.Args[i], err = decryptSecretString(cfg, arg)
 			if err != nil {
 				return MCPServer{}, fmt.Errorf("decrypt MCP arg %d: %w", i, err)
 			}
@@ -234,13 +237,13 @@ func ResolveMCPServerSecrets(server MCPServer) (MCPServer, error) {
 		for i, entry := range server.Env {
 			parts := strings.SplitN(entry, "=", 2)
 			if len(parts) != 2 {
-				resolved.Env[i], err = decryptSecretString(entry)
+				resolved.Env[i], err = decryptSecretString(cfg, entry)
 				if err != nil {
 					return MCPServer{}, fmt.Errorf("decrypt MCP env %d: %w", i, err)
 				}
 				continue
 			}
-			value, err := decryptSecretString(parts[1])
+			value, err := decryptSecretString(cfg, parts[1])
 			if err != nil {
 				return MCPServer{}, fmt.Errorf("decrypt MCP env %s[%d]: %w", parts[0], i, err)
 			}
@@ -250,7 +253,7 @@ func ResolveMCPServerSecrets(server MCPServer) (MCPServer, error) {
 	if len(server.Headers) > 0 {
 		resolved.Headers = cloneStringMap(server.Headers)
 		for key, value := range resolved.Headers {
-			resolved.Headers[key], err = decryptSecretString(value)
+			resolved.Headers[key], err = decryptSecretString(cfg, value)
 			if err != nil {
 				return MCPServer{}, fmt.Errorf("decrypt MCP header %s: %w", key, err)
 			}
@@ -258,29 +261,29 @@ func ResolveMCPServerSecrets(server MCPServer) (MCPServer, error) {
 	}
 	if server.Auth != nil {
 		auth := *server.Auth
-		auth.Token, err = decryptSecretString(server.Auth.Token)
+		auth.Token, err = decryptSecretString(cfg, server.Auth.Token)
 		if err != nil {
 			return MCPServer{}, fmt.Errorf("decrypt MCP auth token: %w", err)
 		}
-		auth.Username, err = decryptSecretString(server.Auth.Username)
+		auth.Username, err = decryptSecretString(cfg, server.Auth.Username)
 		if err != nil {
 			return MCPServer{}, fmt.Errorf("decrypt MCP auth username: %w", err)
 		}
-		auth.Password, err = decryptSecretString(server.Auth.Password)
+		auth.Password, err = decryptSecretString(cfg, server.Auth.Password)
 		if err != nil {
 			return MCPServer{}, fmt.Errorf("decrypt MCP auth password: %w", err)
 		}
-		auth.ClientKeyPassword, err = decryptSecretString(server.Auth.ClientKeyPassword)
+		auth.ClientKeyPassword, err = decryptSecretString(cfg, server.Auth.ClientKeyPassword)
 		if err != nil {
 			return MCPServer{}, fmt.Errorf("decrypt MCP auth client key password: %w", err)
 		}
 		if server.Auth.OAuth != nil {
 			oauth := *server.Auth.OAuth
-			oauth.ClientID, err = decryptSecretString(server.Auth.OAuth.ClientID)
+			oauth.ClientID, err = decryptSecretString(cfg, server.Auth.OAuth.ClientID)
 			if err != nil {
 				return MCPServer{}, fmt.Errorf("decrypt MCP auth oauth client id: %w", err)
 			}
-			oauth.ClientSecret, err = decryptSecretString(server.Auth.OAuth.ClientSecret)
+			oauth.ClientSecret, err = decryptSecretString(cfg, server.Auth.OAuth.ClientSecret)
 			if err != nil {
 				return MCPServer{}, fmt.Errorf("decrypt MCP auth oauth client secret: %w", err)
 			}
@@ -291,7 +294,12 @@ func ResolveMCPServerSecrets(server MCPServer) (MCPServer, error) {
 	return resolved, nil
 }
 
-func encryptSensitiveConfigFields(in *Config) (*Config, error) {
+// ResolveMCPServerSecrets decrypts a server with the keys of the configuration in effect.
+func ResolveMCPServerSecrets(server MCPServer) (MCPServer, error) {
+	return resolveMCPServerSecrets(Get(), server)
+}
+
+func encryptSensitiveConfigFields(cfg *Config, in *Config) (*Config, error) {
 	if in == nil {
 		return nil, nil
 	}
@@ -307,7 +315,7 @@ func encryptSensitiveConfigFields(in *Config) (*Config, error) {
 					cloned.Env[i] = entry
 					continue
 				}
-				encrypted, err := encryptSecretString(parts[1])
+				encrypted, err := encryptSecretString(cfg, parts[1])
 				if err != nil {
 					return nil, fmt.Errorf("encrypt MCP env %s[%d]: %w", name, i, err)
 				}
@@ -317,7 +325,7 @@ func encryptSensitiveConfigFields(in *Config) (*Config, error) {
 		if len(server.Headers) > 0 {
 			cloned.Headers = make(map[string]string, len(server.Headers))
 			for key, value := range server.Headers {
-				encrypted, err := encryptSecretString(value)
+				encrypted, err := encryptSecretString(cfg, value)
 				if err != nil {
 					return nil, fmt.Errorf("encrypt MCP header %s.%s: %w", name, key, err)
 				}
@@ -326,17 +334,17 @@ func encryptSensitiveConfigFields(in *Config) (*Config, error) {
 		}
 		if server.Auth != nil {
 			auth := *server.Auth
-			encToken, err := encryptSecretString(server.Auth.Token)
+			encToken, err := encryptSecretString(cfg, server.Auth.Token)
 			if err != nil {
 				return nil, fmt.Errorf("encrypt MCP auth token for %s: %w", name, err)
 			}
 			auth.Token = encToken
-			encPassword, err := encryptSecretString(server.Auth.Password)
+			encPassword, err := encryptSecretString(cfg, server.Auth.Password)
 			if err != nil {
 				return nil, fmt.Errorf("encrypt MCP auth password for %s: %w", name, err)
 			}
 			auth.Password = encPassword
-			encClientKeyPassword, err := encryptSecretString(server.Auth.ClientKeyPassword)
+			encClientKeyPassword, err := encryptSecretString(cfg, server.Auth.ClientKeyPassword)
 			if err != nil {
 				return nil, fmt.Errorf("encrypt MCP auth client key password for %s: %w", name, err)
 			}
@@ -345,7 +353,7 @@ func encryptSensitiveConfigFields(in *Config) (*Config, error) {
 			// flag are not secrets and are kept in clear.
 			if server.Auth.OAuth != nil {
 				oauth := *server.Auth.OAuth
-				encSecret, err := encryptSecretString(server.Auth.OAuth.ClientSecret)
+				encSecret, err := encryptSecretString(cfg, server.Auth.OAuth.ClientSecret)
 				if err != nil {
 					return nil, fmt.Errorf("encrypt MCP auth oauth client secret for %s: %w", name, err)
 				}
@@ -359,19 +367,19 @@ func encryptSensitiveConfigFields(in *Config) (*Config, error) {
 	}
 	out.InternalTools = in.InternalTools
 	var err error
-	out.InternalTools.BraveAPIKey, err = encryptSecretString(in.InternalTools.BraveAPIKey)
+	out.InternalTools.BraveAPIKey, err = encryptSecretString(cfg, in.InternalTools.BraveAPIKey)
 	if err != nil {
 		return nil, err
 	}
-	out.InternalTools.PerplexityAPIKey, err = encryptSecretString(in.InternalTools.PerplexityAPIKey)
+	out.InternalTools.PerplexityAPIKey, err = encryptSecretString(cfg, in.InternalTools.PerplexityAPIKey)
 	if err != nil {
 		return nil, err
 	}
-	out.InternalTools.ExaAPIKey, err = encryptSecretString(in.InternalTools.ExaAPIKey)
+	out.InternalTools.ExaAPIKey, err = encryptSecretString(cfg, in.InternalTools.ExaAPIKey)
 	if err != nil {
 		return nil, err
 	}
-	out.InternalTools.SourcegraphToken, err = encryptSecretString(in.InternalTools.SourcegraphToken)
+	out.InternalTools.SourcegraphToken, err = encryptSecretString(cfg, in.InternalTools.SourcegraphToken)
 	if err != nil {
 		return nil, err
 	}
@@ -380,7 +388,7 @@ func encryptSensitiveConfigFields(in *Config) (*Config, error) {
 		out.Providers = make(map[models.ModelProvider]Provider, len(in.Providers))
 		for name, p := range in.Providers {
 			cloned := p
-			cloned.APIKey, err = encryptSecretString(p.APIKey)
+			cloned.APIKey, err = encryptSecretString(cfg, p.APIKey)
 			if err != nil {
 				return nil, fmt.Errorf("encrypt provider %s APIKey: %w", name, err)
 			}
@@ -392,7 +400,7 @@ func encryptSensitiveConfigFields(in *Config) (*Config, error) {
 		out.ProviderAccounts = make([]ProviderAccount, len(in.ProviderAccounts))
 		copy(out.ProviderAccounts, in.ProviderAccounts)
 		for i, acc := range in.ProviderAccounts {
-			out.ProviderAccounts[i].APIKey, err = encryptSecretString(acc.APIKey)
+			out.ProviderAccounts[i].APIKey, err = encryptSecretString(cfg, acc.APIKey)
 			if err != nil {
 				return nil, fmt.Errorf("encrypt providerAccount %s APIKey: %w", acc.ID, err)
 			}
@@ -403,62 +411,62 @@ func encryptSensitiveConfigFields(in *Config) (*Config, error) {
 		out.Server.BasicAuth.Users = make([]BasicAuthUser, len(in.Server.BasicAuth.Users))
 		copy(out.Server.BasicAuth.Users, in.Server.BasicAuth.Users)
 		for i, user := range in.Server.BasicAuth.Users {
-			out.Server.BasicAuth.Users[i].Password, err = encryptSecretString(user.Password)
+			out.Server.BasicAuth.Users[i].Password, err = encryptSecretString(cfg, user.Password)
 			if err != nil {
 				return nil, fmt.Errorf("encrypt basic auth password for %s: %w", user.Username, err)
 			}
 		}
 	}
 	// Encrypt the model auto mode decision router API key
-	out.DecisionModel.Router.APIKey, err = encryptSecretString(in.DecisionModel.Router.APIKey)
+	out.DecisionModel.Router.APIKey, err = encryptSecretString(cfg, in.DecisionModel.Router.APIKey)
 	if err != nil {
 		return nil, fmt.Errorf("encrypt decisionModel router APIKey: %w", err)
 	}
 	// A legacy router (pre-decisionModel files) is kept encrypted until migrated.
 	if in.ModelAutoMode.LegacyRouter != nil {
 		legacy := *in.ModelAutoMode.LegacyRouter
-		legacy.APIKey, err = encryptSecretString(legacy.APIKey)
+		legacy.APIKey, err = encryptSecretString(cfg, legacy.APIKey)
 		if err != nil {
 			return nil, fmt.Errorf("encrypt legacy modelAutoMode router APIKey: %w", err)
 		}
 		out.ModelAutoMode.LegacyRouter = &legacy
 	}
 	// Encrypt remembrances embedding API keys
-	out.Remembrances.DocumentEmbeddingAPIKey, err = encryptSecretString(in.Remembrances.DocumentEmbeddingAPIKey)
+	out.Remembrances.DocumentEmbeddingAPIKey, err = encryptSecretString(cfg, in.Remembrances.DocumentEmbeddingAPIKey)
 	if err != nil {
 		return nil, err
 	}
-	out.Remembrances.CodeEmbeddingAPIKey, err = encryptSecretString(in.Remembrances.CodeEmbeddingAPIKey)
+	out.Remembrances.CodeEmbeddingAPIKey, err = encryptSecretString(cfg, in.Remembrances.CodeEmbeddingAPIKey)
 	if err != nil {
 		return nil, err
 	}
 	return &out, nil
 }
 
-func decryptSensitiveConfigFields(in *Config) error {
+func decryptSensitiveConfigFields(cfg *Config, in *Config) error {
 	if in == nil {
 		return nil
 	}
 	var err error
-	in.InternalTools.BraveAPIKey, err = decryptSecretString(in.InternalTools.BraveAPIKey)
+	in.InternalTools.BraveAPIKey, err = decryptSecretString(cfg, in.InternalTools.BraveAPIKey)
 	if err != nil {
 		return err
 	}
-	in.InternalTools.PerplexityAPIKey, err = decryptSecretString(in.InternalTools.PerplexityAPIKey)
+	in.InternalTools.PerplexityAPIKey, err = decryptSecretString(cfg, in.InternalTools.PerplexityAPIKey)
 	if err != nil {
 		return err
 	}
-	in.InternalTools.ExaAPIKey, err = decryptSecretString(in.InternalTools.ExaAPIKey)
+	in.InternalTools.ExaAPIKey, err = decryptSecretString(cfg, in.InternalTools.ExaAPIKey)
 	if err != nil {
 		return err
 	}
-	in.InternalTools.SourcegraphToken, err = decryptSecretString(in.InternalTools.SourcegraphToken)
+	in.InternalTools.SourcegraphToken, err = decryptSecretString(cfg, in.InternalTools.SourcegraphToken)
 	if err != nil {
 		return err
 	}
 	// Decrypt provider API keys (legacy map)
 	for name, p := range in.Providers {
-		decrypted, err := decryptSecretString(p.APIKey)
+		decrypted, err := decryptSecretString(cfg, p.APIKey)
 		if err != nil {
 			return fmt.Errorf("decrypt provider %s APIKey: %w", name, err)
 		}
@@ -467,7 +475,7 @@ func decryptSensitiveConfigFields(in *Config) error {
 	}
 	// Decrypt providerAccounts API keys (new format)
 	for i, acc := range in.ProviderAccounts {
-		decrypted, err := decryptSecretString(acc.APIKey)
+		decrypted, err := decryptSecretString(cfg, acc.APIKey)
 		if err != nil {
 			return fmt.Errorf("decrypt providerAccount %s APIKey: %w", acc.ID, err)
 		}
@@ -475,36 +483,36 @@ func decryptSensitiveConfigFields(in *Config) error {
 	}
 	// Decrypt basic-auth passwords
 	for i, user := range in.Server.BasicAuth.Users {
-		decrypted, err := decryptSecretString(user.Password)
+		decrypted, err := decryptSecretString(cfg, user.Password)
 		if err != nil {
 			return fmt.Errorf("decrypt basic auth password for %s: %w", user.Username, err)
 		}
 		in.Server.BasicAuth.Users[i].Password = decrypted
 	}
 	// Decrypt the model auto mode decision router API key
-	in.DecisionModel.Router.APIKey, err = decryptSecretString(in.DecisionModel.Router.APIKey)
+	in.DecisionModel.Router.APIKey, err = decryptSecretString(cfg, in.DecisionModel.Router.APIKey)
 	if err != nil {
 		return fmt.Errorf("decrypt decisionModel router APIKey: %w", err)
 	}
 	if in.ModelAutoMode.LegacyRouter != nil {
 		legacy := *in.ModelAutoMode.LegacyRouter
-		legacy.APIKey, err = decryptSecretString(legacy.APIKey)
+		legacy.APIKey, err = decryptSecretString(cfg, legacy.APIKey)
 		if err != nil {
 			return fmt.Errorf("decrypt legacy modelAutoMode router APIKey: %w", err)
 		}
 		in.ModelAutoMode.LegacyRouter = &legacy
 	}
 	// Decrypt remembrances embedding API keys
-	in.Remembrances.DocumentEmbeddingAPIKey, err = decryptSecretString(in.Remembrances.DocumentEmbeddingAPIKey)
+	in.Remembrances.DocumentEmbeddingAPIKey, err = decryptSecretString(cfg, in.Remembrances.DocumentEmbeddingAPIKey)
 	if err != nil {
 		return err
 	}
-	in.Remembrances.CodeEmbeddingAPIKey, err = decryptSecretString(in.Remembrances.CodeEmbeddingAPIKey)
+	in.Remembrances.CodeEmbeddingAPIKey, err = decryptSecretString(cfg, in.Remembrances.CodeEmbeddingAPIKey)
 	if err != nil {
 		return err
 	}
 	for name, server := range in.MCPServers {
-		updated, err := ResolveMCPServerSecrets(server)
+		updated, err := resolveMCPServerSecrets(cfg, server)
 		if err != nil {
 			return fmt.Errorf("decrypt MCP server %s: %w", name, err)
 		}

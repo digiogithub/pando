@@ -100,7 +100,7 @@ func RuntimeOverrides() map[string]any {
 //
 // An override of a locked path is skipped, not applied: an overlay that locks a
 // key is stating that nothing local may change it, and a flag is local.
-func applyRuntimeOverrides() {
+func applyRuntimeOverrides(cfg *Config) {
 	overrides := RuntimeOverrides()
 	if len(overrides) == 0 {
 		return
@@ -114,7 +114,7 @@ func applyRuntimeOverrides() {
 	sort.Strings(paths)
 
 	for _, path := range paths {
-		if IsKeyLocked(path) {
+		if isKeyLockedFor(cfg, path) {
 			logging.Warn("Runtime configuration override ignored, the key is managed by an extension",
 				"key", path)
 			continue

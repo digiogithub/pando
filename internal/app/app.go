@@ -942,7 +942,7 @@ func New(ctx context.Context, conn *sql.DB, opts ...AppOptions) (*App, error) {
 	// an idle loop). Default-off — only started when Enabled and at least one
 	// re-entry mode is set, otherwise it never subscribes (no overhead).
 	if app.MesnadaOrchestrator != nil && app.CoderAgent != nil {
-		delCfg := cfg.Mesnada.Delegation
+		delCfg := config.Get().Mesnada.Delegation
 		if delCfg.Enabled && (delCfg.InjectIntoLiveLoop || delCfg.ResurrectIdleLoop) {
 			resurrectionTimeout := 10 * time.Minute
 			if delCfg.ResurrectionTimeout != "" {
@@ -1073,7 +1073,7 @@ func convertMesnadaConfig(cfg *config.Config) mesnadaOrch.Config {
 		DefaultEngine:    appCfg.Orchestrator.DefaultEngine,
 		PersonaPath:      appCfg.Orchestrator.PersonaPath,
 		AppConfig:        appCfg,
-		ModelResolver:    makePandoModelResolver(cfg),
+		ModelResolver:    makePandoModelResolver(config.Get),
 	}
 
 	// Populate MCP servers from the pando application config so the orchestrator
@@ -1429,11 +1429,11 @@ func isWarmColdFallback(err error) bool {
 //  3. If modelID is non-empty but unknown, prepend the provider of the currently
 //     active AgentCoder model so that the pando CLI can look it up correctly.
 //  4. If modelID is empty, return the currently active AgentCoder model ID.
-func makePandoModelResolver(cfg *config.Config) func(string) string {
+func makePandoModelResolver(current func() *config.Config) func(string) string {
 	return func(modelID string) string {
 		// Determine the currently active model for the coder agent.
 		activeModel := ""
-		if cfg != nil {
+		if cfg := current(); cfg != nil {
 			if coderAgent, ok := cfg.Agents[config.AgentCoder]; ok && coderAgent.Model != "" {
 				activeModel = string(coderAgent.Model)
 			}

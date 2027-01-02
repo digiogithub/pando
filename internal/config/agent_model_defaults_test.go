@@ -11,10 +11,10 @@ import (
 // model seeds every agent that has none, and never overwrites an explicit one.
 func TestPropagateCoderModelFillsOnlyEmptyAgents(t *testing.T) {
 	isolateGlobalConfig(t)
-	previous := cfg
-	t.Cleanup(func() { cfg = previous })
+	previous := Get()
+	t.Cleanup(func() { current.Store(previous) })
 
-	cfg = &Config{
+	current.Store(&Config{
 		Providers: map[models.ModelProvider]Provider{
 			models.ProviderAnthropic: {APIKey: "sk-ant-test"},
 		},
@@ -22,17 +22,17 @@ func TestPropagateCoderModelFillsOnlyEmptyAgents(t *testing.T) {
 			AgentCoder: {Model: models.Claude4Sonnet},
 			AgentTitle: {Model: models.Claude35Haiku},
 		},
-	}
+	})
 
 	propagateCoderModel(models.Claude4Sonnet, false)
 
-	if got := cfg.Agents[AgentSummarizer].Model; got != models.Claude4Sonnet {
+	if got := Get().Agents[AgentSummarizer].Model; got != models.Claude4Sonnet {
 		t.Fatalf("summarizer should inherit the coder model, got %q", got)
 	}
-	if got := cfg.Agents[AgentTask].Model; got != models.Claude4Sonnet {
+	if got := Get().Agents[AgentTask].Model; got != models.Claude4Sonnet {
 		t.Fatalf("task should inherit the coder model, got %q", got)
 	}
-	if got := cfg.Agents[AgentTitle].Model; got != models.Claude35Haiku {
+	if got := Get().Agents[AgentTitle].Model; got != models.Claude35Haiku {
 		t.Fatalf("an explicitly configured agent must be preserved, got %q", got)
 	}
 }
@@ -42,26 +42,26 @@ func TestPropagateCoderModelFillsOnlyEmptyAgents(t *testing.T) {
 // while the coder has no model.
 func TestSetDefaultModelForAgentInheritsCoder(t *testing.T) {
 	isolateGlobalConfig(t)
-	previous := cfg
-	t.Cleanup(func() { cfg = previous })
+	previous := Get()
+	t.Cleanup(func() { current.Store(previous) })
 
-	cfg = &Config{
+	current.Store(&Config{
 		Providers: map[models.ModelProvider]Provider{},
 		Agents:    map[AgentName]Agent{},
-	}
+	})
 
-	if setDefaultModelForAgent(AgentSummarizer) {
+	if setDefaultModelForAgent(Get(), AgentSummarizer) {
 		t.Fatal("no coder model configured: summarizer must be left without a model")
 	}
-	if got := cfg.Agents[AgentSummarizer].Model; got != "" {
+	if got := Get().Agents[AgentSummarizer].Model; got != "" {
 		t.Fatalf("expected empty model, got %q", got)
 	}
 
-	cfg.Agents[AgentCoder] = Agent{Model: models.Claude4Sonnet}
-	if !setDefaultModelForAgent(AgentSummarizer) {
+	Get().Agents[AgentCoder] = Agent{Model: models.Claude4Sonnet}
+	if !setDefaultModelForAgent(Get(), AgentSummarizer) {
 		t.Fatal("summarizer should inherit the coder model")
 	}
-	if got := cfg.Agents[AgentSummarizer].Model; got != models.Claude4Sonnet {
+	if got := Get().Agents[AgentSummarizer].Model; got != models.Claude4Sonnet {
 		t.Fatalf("expected the coder model, got %q", got)
 	}
 }

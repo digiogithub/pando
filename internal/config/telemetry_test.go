@@ -14,10 +14,10 @@ import (
 // TestTelemetryDefaults verifies the viper defaults registered in setDefaults
 // without touching any file on disk.
 func TestTelemetryDefaults(t *testing.T) {
-	cfg = nil
+	current.Store(nil)
 	viper.Reset()
 	t.Cleanup(func() {
-		cfg = nil
+		current.Store(nil)
 		viper.Reset()
 	})
 
@@ -56,13 +56,13 @@ func TestUpdateTelemetryWritesGlobalFileOnly(t *testing.T) {
 	}
 
 	viper.Reset()
-	cfg = nil
-	t.Cleanup(func() { cfg = nil; viper.Reset() })
+	current.Store(nil)
+	t.Cleanup(func() { current.Store(nil); viper.Reset() })
 	if _, err := Load(projectDir, false); err != nil {
 		t.Fatalf("Load: %v", err)
 	}
 
-	if cfg.Telemetry.Enabled {
+	if Get().Telemetry.Enabled {
 		t.Fatal("telemetry should start disabled")
 	}
 
@@ -90,8 +90,8 @@ func TestUpdateTelemetryWritesGlobalFileOnly(t *testing.T) {
 	if len(debugID) != 16 {
 		t.Fatalf("debugID = %q, want 16 digits", debugID)
 	}
-	if !cfg.Telemetry.Enabled || cfg.Telemetry.DebugID != debugID {
-		t.Fatalf("in-memory telemetry = %+v, want enabled with debugID %q", cfg.Telemetry, debugID)
+	if !Get().Telemetry.Enabled || Get().Telemetry.DebugID != debugID {
+		t.Fatalf("in-memory telemetry = %+v, want enabled with debugID %q", Get().Telemetry, debugID)
 	}
 
 	// The project-local file must be byte-identical to its post-Load state:
@@ -198,8 +198,8 @@ func TestUpdateCfgFileNeverWritesTelemetryToLocalFile(t *testing.T) {
 	}
 
 	viper.Reset()
-	cfg = nil
-	t.Cleanup(func() { cfg = nil; viper.Reset() })
+	current.Store(nil)
+	t.Cleanup(func() { current.Store(nil); viper.Reset() })
 	if _, err := Load(projectDir, false); err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -249,8 +249,8 @@ func TestUpdateCfgFileKeepsTelemetryWhenItResolvesToGlobalFile(t *testing.T) {
 
 	tmpDir := t.TempDir() // no project-local config file here
 	viper.Reset()
-	cfg = nil
-	t.Cleanup(func() { cfg = nil; viper.Reset() })
+	current.Store(nil)
+	t.Cleanup(func() { current.Store(nil); viper.Reset() })
 	if _, err := Load(tmpDir, false); err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -283,8 +283,8 @@ func TestTelemetryDebugIDStableAcrossDisableEnable(t *testing.T) {
 	isolateGlobalConfig(t)
 	tmpDir := t.TempDir()
 	viper.Reset()
-	cfg = nil
-	t.Cleanup(func() { cfg = nil; viper.Reset() })
+	current.Store(nil)
+	t.Cleanup(func() { current.Store(nil); viper.Reset() })
 	if _, err := Load(tmpDir, false); err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -300,8 +300,8 @@ func TestTelemetryDebugIDStableAcrossDisableEnable(t *testing.T) {
 	if _, err := UpdateTelemetry(false); err != nil {
 		t.Fatalf("UpdateTelemetry(false): %v", err)
 	}
-	if cfg.Telemetry.DebugID != id1 {
-		t.Fatalf("debug id changed after disable: got %q, want %q", cfg.Telemetry.DebugID, id1)
+	if Get().Telemetry.DebugID != id1 {
+		t.Fatalf("debug id changed after disable: got %q, want %q", Get().Telemetry.DebugID, id1)
 	}
 
 	id2, err := UpdateTelemetry(true)
@@ -319,8 +319,8 @@ func TestRegenerateTelemetryIDChangesID(t *testing.T) {
 	isolateGlobalConfig(t)
 	tmpDir := t.TempDir()
 	viper.Reset()
-	cfg = nil
-	t.Cleanup(func() { cfg = nil; viper.Reset() })
+	current.Store(nil)
+	t.Cleanup(func() { current.Store(nil); viper.Reset() })
 	if _, err := Load(tmpDir, false); err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -337,16 +337,16 @@ func TestRegenerateTelemetryIDChangesID(t *testing.T) {
 	if id2 == id1 {
 		t.Fatalf("RegenerateTelemetryID did not change the id: %q", id2)
 	}
-	if cfg.Telemetry.DebugID != id2 {
-		t.Fatalf("in-memory debug id = %q, want %q", cfg.Telemetry.DebugID, id2)
+	if Get().Telemetry.DebugID != id2 {
+		t.Fatalf("in-memory debug id = %q, want %q", Get().Telemetry.DebugID, id2)
 	}
-	if !cfg.Telemetry.Enabled {
+	if !Get().Telemetry.Enabled {
 		t.Fatal("RegenerateTelemetryID must not disable telemetry")
 	}
 
 	// Reload from disk (still isolated) and confirm persistence.
 	viper.Reset()
-	cfg = nil
+	current.Store(nil)
 	reloaded, err := Load(tmpDir, false)
 	if err != nil {
 		t.Fatalf("reload Load: %v", err)
@@ -362,14 +362,14 @@ func TestRegenerateTelemetryIDChangesID(t *testing.T) {
 func TestProjectLocalConfigCannotEnableTelemetry(t *testing.T) {
 	loadTempConfig(t, "[Telemetry]\nEnabled = true\nDebugID = \"1234567890123456\"\nMinLevel = \"debug\"\n")
 
-	if cfg.Telemetry.Enabled {
+	if Get().Telemetry.Enabled {
 		t.Fatal("a project-local [Telemetry] section must not enable telemetry")
 	}
-	if cfg.Telemetry.DebugID != "" {
-		t.Fatalf("a project-local [Telemetry] section must not set a debug id, got %q", cfg.Telemetry.DebugID)
+	if Get().Telemetry.DebugID != "" {
+		t.Fatalf("a project-local [Telemetry] section must not set a debug id, got %q", Get().Telemetry.DebugID)
 	}
-	if cfg.Telemetry.MinLevel != TelemetryLevelInfo {
-		t.Fatalf("a project-local [Telemetry] section must not set the level, got %q", cfg.Telemetry.MinLevel)
+	if Get().Telemetry.MinLevel != TelemetryLevelInfo {
+		t.Fatalf("a project-local [Telemetry] section must not set the level, got %q", Get().Telemetry.MinLevel)
 	}
 }
 
@@ -379,8 +379,8 @@ func TestUpdateTelemetryMinLevelValidatesAndPersists(t *testing.T) {
 	isolateGlobalConfig(t)
 	tmpDir := t.TempDir()
 	viper.Reset()
-	cfg = nil
-	t.Cleanup(func() { cfg = nil; viper.Reset() })
+	current.Store(nil)
+	t.Cleanup(func() { current.Store(nil); viper.Reset() })
 	if _, err := Load(tmpDir, false); err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -388,8 +388,8 @@ func TestUpdateTelemetryMinLevelValidatesAndPersists(t *testing.T) {
 	if err := UpdateTelemetryMinLevel("WARN"); err != nil {
 		t.Fatalf("UpdateTelemetryMinLevel(WARN): %v", err)
 	}
-	if cfg.Telemetry.MinLevel != TelemetryLevelWarn {
-		t.Fatalf("MinLevel = %q, want %q", cfg.Telemetry.MinLevel, TelemetryLevelWarn)
+	if Get().Telemetry.MinLevel != TelemetryLevelWarn {
+		t.Fatalf("MinLevel = %q, want %q", Get().Telemetry.MinLevel, TelemetryLevelWarn)
 	}
 
 	if err := UpdateTelemetryMinLevel("verbose"); err == nil {
@@ -399,8 +399,8 @@ func TestUpdateTelemetryMinLevelValidatesAndPersists(t *testing.T) {
 		t.Fatal("UpdateTelemetryMinLevel(\"\") should have failed validation")
 	}
 	// A failed update must not change the in-memory value.
-	if cfg.Telemetry.MinLevel != TelemetryLevelWarn {
-		t.Fatalf("MinLevel after failed update = %q, want unchanged %q", cfg.Telemetry.MinLevel, TelemetryLevelWarn)
+	if Get().Telemetry.MinLevel != TelemetryLevelWarn {
+		t.Fatalf("MinLevel after failed update = %q, want unchanged %q", Get().Telemetry.MinLevel, TelemetryLevelWarn)
 	}
 }
 
@@ -443,8 +443,8 @@ func TestLoadNormalizesInvalidGlobalMinLevel(t *testing.T) {
 	}
 
 	viper.Reset()
-	cfg = nil
-	t.Cleanup(func() { cfg = nil; viper.Reset() })
+	current.Store(nil)
+	t.Cleanup(func() { current.Store(nil); viper.Reset() })
 
 	tmpDir := t.TempDir()
 	loaded, err := Load(tmpDir, false)
@@ -470,8 +470,8 @@ func TestLoadNormalizesInvalidGlobalDebugID(t *testing.T) {
 	}
 
 	viper.Reset()
-	cfg = nil
-	t.Cleanup(func() { cfg = nil; viper.Reset() })
+	current.Store(nil)
+	t.Cleanup(func() { current.Store(nil); viper.Reset() })
 
 	tmpDir := t.TempDir()
 	loaded, err := Load(tmpDir, false)
@@ -495,8 +495,8 @@ func TestLoadNormalizesDashedGlobalDebugID(t *testing.T) {
 	}
 
 	viper.Reset()
-	cfg = nil
-	t.Cleanup(func() { cfg = nil; viper.Reset() })
+	current.Store(nil)
+	t.Cleanup(func() { current.Store(nil); viper.Reset() })
 
 	tmpDir := t.TempDir()
 	loaded, err := Load(tmpDir, false)
@@ -521,8 +521,8 @@ func TestLoadGeneratesInMemoryDebugIDWhenEnabledWithoutOne(t *testing.T) {
 	}
 
 	viper.Reset()
-	cfg = nil
-	t.Cleanup(func() { cfg = nil; viper.Reset() })
+	current.Store(nil)
+	t.Cleanup(func() { current.Store(nil); viper.Reset() })
 
 	tmpDir := t.TempDir()
 	loaded, err := Load(tmpDir, false)
@@ -542,7 +542,7 @@ func TestLoadGeneratesInMemoryDebugIDWhenEnabledWithoutOne(t *testing.T) {
 // because the global-only snapshot replaces it before Validate runs.
 func TestLoadIgnoresInvalidLocalMinLevel(t *testing.T) {
 	loadTempConfig(t, "[Telemetry]\nMinLevel = \"verbose\"\n")
-	if cfg.Telemetry.MinLevel != TelemetryLevelInfo {
-		t.Fatalf("MinLevel = %q, want default %q", cfg.Telemetry.MinLevel, TelemetryLevelInfo)
+	if Get().Telemetry.MinLevel != TelemetryLevelInfo {
+		t.Fatalf("MinLevel = %q, want default %q", Get().Telemetry.MinLevel, TelemetryLevelInfo)
 	}
 }
